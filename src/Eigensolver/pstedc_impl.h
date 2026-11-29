@@ -62,6 +62,7 @@ struct PstedcVectorPlan
     int n = 0, ranks = 1, rank = 0, threads = 1, leaf = 1024, split = 0, strip = 16, root_chunk = 32;
     int ldy = 1, nblk = 1, scalar_bytes = 0;
     bool rank_leaf = false, block_leaf = false;
+    bool separate_leaf_blocks = false; // Nested local solves preserve globally scaled block support.
     bool borrow_q = false, borrow_q2 = false, profile = false;
 };
 template <class R>

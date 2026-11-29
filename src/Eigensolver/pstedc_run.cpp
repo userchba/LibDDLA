@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -179,23 +180,76 @@ void laed4(int n, int i, const double* d, const double* z, double* delta, const 
 
 namespace {
 
-// Both trees use the same scaling and rank-one tears. Keep the arithmetic
-// passes in this order so their leaf inputs remain bit-for-bit identical.
-template <typename rt>
-inline rt pstedc_scale(int n, rt* d, rt* e)
+// Exact zero off-diagonals separate invariant subspaces. An unrelated large
+// block must not set the scale (or the deflation tolerance) of a small block.
+template<class R, class F>
+void tridiagonal_blocks(int n, const R* d, const R* e, F&& visit)
 {
-    rt orgnrm = 0;
-    for (int i = 0; i < n; ++i)
-        orgnrm = std::max(orgnrm, static_cast<rt>(std::fabs(d[i])));
-    for (int i = 0; i + 1 < n; ++i)
-        orgnrm = std::max(orgnrm, static_cast<rt>(std::fabs(e[i])));
-    if (orgnrm == rt(0))
-        orgnrm = rt(1); // zero matrix: leaves give Y = I
-    for (int i = 0; i < n; ++i)
-        d[i] /= orgnrm;
-    for (int i = 0; i + 1 < n; ++i)
-        e[i] /= orgnrm;
-    return orgnrm;
+    int first = 0;
+    R maximum = 0;
+    for (int i = 0; i < n; ++i) {
+        maximum = std::max(maximum, std::abs(d[i]));
+        if (i+1 < n && e[i] != R(0)) {
+            maximum = std::max(maximum, std::abs(e[i]));
+        } else {
+            visit(first, i+1, maximum);
+            first = i+1;
+            maximum = 0;
+        }
+    }
+}
+
+template<class R>
+bool block_scales(int n, const R* d, const R* e, R& scale, bool& diagonal)
+{
+    R smallest = std::numeric_limits<R>::max();
+    scale = 0;
+    diagonal = true;
+    tridiagonal_blocks(n,d,e,[&](int first, int end, R maximum) {
+        diagonal = diagonal && end-first==1;
+        scale = std::max(scale, maximum);
+        if (maximum > 0) smallest = std::min(smallest, maximum);
+    });
+    if (scale == 0) scale = 1;
+    return smallest < scale;
+}
+
+template<class R>
+void scale_block(int first, int end, R* d, R* e, R scale)
+{
+    for (int i = first; i < end; ++i) d[i] /= scale;
+    for (int i = first; i+1 < end; ++i) e[i] /= scale;
+}
+
+// LAPACK may choose any basis for a repeated eigenvalue. When blocks have
+// different original units, enforce exact block support inside native leaves.
+template<class R>
+void leaf_vectors(int n, R* d, R* e, R* z, R* work, int lw, int* iw, int liw,
+                  int& info, bool separate)
+{
+    if (!separate || n<2 || std::find(e,e+n-1,R(0)) == e+n-1) {
+        spectral_impl::stedc('I',n,d,e,z,n,work,lw,iw,liw,info);
+        return;
+    }
+    std::fill_n(z,std::size_t(n)*n,R(0));
+    tridiagonal_blocks(n,d,e,[&](int first,int end,R) {
+        if (info) return;
+        if (end-first==1) {
+            z[first+std::size_t(first)*n]=1;
+            return;
+        }
+        spectral_impl::stedc('I',end-first,d+first,e+first,z+first+std::size_t(first)*n,
+                             n,work,lw,iw,liw,info);
+    });
+    if (info) return;
+    for (int j=0; j<n; ++j) iw[j]=j;
+    std::sort(iw,iw+n,[&](int a,int b){ return d[a]==d[b] ? a<b : d[a]<d[b]; });
+    for (int j=0; j<n; ++j) work[j]=d[iw[j]];
+    std::copy_n(work,n,d);
+    for (int row=0; row<n; ++row) {
+        for (int j=0; j<n; ++j) work[j]=z[row+std::size_t(iw[j])*n];
+        for (int j=0; j<n; ++j) z[row+std::size_t(j)*n]=work[j];
+    }
 }
 
 template <typename rt>
@@ -493,6 +547,35 @@ __global__ void pstedc_fill_s_kernel(rt* __restrict__ S, int lds, const rt* __re
     }
 }
 
+template<class R>
+__global__ void write_permuted_identity(R* z, int ld, int rows, int first,
+                                        const int* origins)
+{
+    R* col=z+std::size_t(blockIdx.x)*ld;
+    const int origin=origins[blockIdx.x]-first;
+    for (unsigned row=threadIdx.x; row<static_cast<unsigned>(rows); row+=blockDim.x)
+        col[row]=static_cast<int>(row)==origin ? R(1) : R(0);
+}
+
+// A normalized eigenvector has an entry at least 1/sqrt(n) in magnitude.
+// Find a qualifying local row for each column without transferring its slab.
+template<class R>
+__global__ void find_support_rows(const R* q, int ld, int rows, R threshold, int* owners)
+{
+    __shared__ int first;
+    if (threadIdx.x == 0) first=rows;
+    __syncthreads();
+    const R* col=q+std::size_t(blockIdx.x)*ld;
+    for (unsigned i=threadIdx.x; i<static_cast<unsigned>(rows); i+=blockDim.x) {
+        if (col[i]>=threshold || col[i]<=-threshold) {
+            atomicMin(&first,static_cast<int>(i));
+            break;
+        }
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) owners[blockIdx.x]=first;
+}
+
 #endif // CUDA/HIP
 
 } // namespace
@@ -539,8 +622,6 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
     const int ld = std::max(nrl, 1);
 
 
-    // ---- scale by the max-norm (as ?STEDC does per unreduced block) ---------
-    const rt orgnrm = pstedc_scale(n, d, e);
 
     // ---- scratch (pstedc_workspace_size) ---------------------------------------------------------------
     // The backend buffers, then the host arrays: host memory on a GPU handle, after the backend buffers on a CPU
@@ -585,7 +666,53 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
     int* const start = take<int>(hw, nsub);
     int* const indxq = take<int>(hw, n);
     std::size_t* const offsets = take<std::size_t>(hw, mine + 1);
+    rt* const row_scale = take<rt>(hw, n);
     char* const phase = hw;
+
+    rt orgnrm;
+    bool diagonal;
+    const bool independent = block_scales(n,d,e,orgnrm,diagonal);
+    if (diagonal) {
+        for (int j=0; j<n; ++j) indxq[j]=j;
+        std::sort(indxq,indxq+n,[&](int a,int b){ return d[a]==d[b] ? a<b : d[a]<d[b]; });
+        for (int j=0; j<n; ++j) row_scale[j]=d[indxq[j]];
+        std::copy_n(row_scale,n,w);
+        if (nrl) {
+            rt* const out = policy.borrow_q ? scratch : dY;
+            const int stride = policy.borrow_q ? ld : ldy;
+            if constexpr (kGpu) {
+#if DDLA_HAS_GPU
+                DDLA_CHECK(ddlaMemcpy(handle,dPerm,indxq,std::size_t(n)*sizeof(int)));
+                write_permuted_identity<rt><<<n,256,0,st>>>(out,stride,nrl,lo,dPerm);
+                DDLA_CHECK(ddlaGetLastError(handle));
+#endif
+            } else {
+                detail::host_parallel_for(n,8,nth,[&](long long first,long long end) {
+                    for (auto j=first; j<end; ++j) {
+                        rt* col=out+std::size_t(j)*stride;
+                        std::fill_n(col,nrl,rt(0));
+                        if (indxq[j]>=lo && indxq[j]-lo<nrl) col[indxq[j]-lo]=1;
+                    }
+                });
+            }
+            if (policy.borrow_q)
+                DDLA_CHECK(ddlaMemcpy2D(handle,dY,std::size_t(ldy)*sizeof(rt),
+                                        out,std::size_t(ld)*sizeof(rt),nrl*sizeof(rt),n));
+        }
+        sync();
+        resources.completed();
+        return;
+    }
+    const bool separate = independent || policy.separate_leaf_blocks;
+    if (independent) {
+        tridiagonal_blocks(n,d,e,[&](int first, int end, rt norm) {
+            if (norm == 0) norm = 1;
+            std::fill(row_scale+first,row_scale+end,norm);
+            scale_block(first,end,d,e,norm);
+        });
+    } else {
+        scale_block(0,n,d,e,orgnrm);
+    }
 
     for (int i = 0; i < nsub; ++i)
         sizes[i] = pstedc_leaf_geometry(policy, i, start + i);
@@ -613,8 +740,22 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
                 work = local.plan.backend_bytes <= detail::padded_bytes<rt>(slab)
                     ? static_cast<void*>(dQ) : static_cast<void*>(phase);
             int info = 0;
-            stedc_run<B,rt>(handle,local.plan,local.resources,d + first,e + first,
-                dQ2,m,info,work,phase,dQ);
+            if constexpr (kGpu) {
+                auto local_plan = local.plan;
+                local_plan.rows.separate_leaf_blocks = separate;
+                stedc_run<B,rt>(handle,local_plan,local.resources,d+first,e+first,
+                                dQ2,m,info,work,phase,dQ);
+            } else if (separate) {
+                char* cursor = static_cast<char*>(work);
+                rt* native = take<rt>(cursor,local.plan.lwork);
+                int* iwork = take<int>(cursor,local.plan.liwork);
+                detail::ScopedBlasThreads threads(handle->host_threads);
+                leaf_vectors(m,d+first,e+first,dQ2,native,local.plan.lwork,iwork,
+                             local.plan.liwork,info,true);
+            } else {
+                stedc_run<B,rt>(handle,local.plan,local.resources,d+first,e+first,
+                                dQ2,m,info,work,phase,dQ);
+            }
             if (info) throw std::runtime_error("pstedc: local STEDC failed, info=" + std::to_string(info));
         });
         DDLA_CHECK(ddlaMemset(handle,dQ,0,slab*sizeof(rt)));
@@ -699,8 +840,8 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
                         rt* block = blocks + offsets[j];
                         // STEDC('I') initializes its output eigenvectors.
                         int li = 0;
-                        stedc('I', m, dl, el, block, m, lapack, int(leaf_work_count - 2 * maxsz), iw,
-                              int(leaf_iwork_count), li);
+                        leaf_vectors(m,dl,el,block,lapack,int(leaf_work_count-2*maxsz),iw,
+                                     int(leaf_iwork_count),li,separate);
                         std::copy_n(dl, m, d + s0);
                         errs[j] = li;
                     }
@@ -1164,8 +1305,52 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
     // ---- ascending eigenvalues and the matching columns -----------------------
     // Local STEDC overwrites D with the sorted values. The final permutation
     // must read an intact source; the last merge's lambda scratch is dead now.
+    if (independent) {
+        // Every normalized column has at least one entry >= 1/sqrt(n).
+        // Exact splits keep each vector supported on a single original block,
+        // even when two normalized blocks have the same eigenvalues. Associate
+        // each column with that block before sorting in the original units.
+        sync();
+        char* finish = phase;
+        rt* const scales = take<rt>(finish,n);
+        const rt threshold = rt(0.5)/std::sqrt(rt(n));
+        std::fill_n(scales,n,rt(0));
+        if constexpr (kGpu) {
+#if DDLA_HAS_GPU
+            int* const support = take<int>(finish,n);
+            if (nrl) {
+                find_support_rows<rt><<<n,256,0,st>>>(dQ,ld,nrl,threshold,dPerm);
+                DDLA_CHECK(ddlaGetLastError(handle));
+                DDLA_CHECK(ddlaMemcpy(handle,support,dPerm,std::size_t(n)*sizeof(int)));
+                sync();
+                for (int j=0; j<n; ++j)
+                    if (support[j]<nrl) scales[j]=row_scale[lo+support[j]];
+            }
+#endif
+        } else {
+            for (int j=0; j<n; ++j) {
+                const rt* col = dQ + std::size_t(j)*ld;
+                for (int i=0; i<nrl; ++i) {
+                    if (std::abs(col[i]) >= threshold) {
+                        scales[j] = row_scale[lo+i];
+                        break;
+                    }
+                }
+            }
+        }
+        assert(fits(finish));
+        if (P>1) MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,scales,n,mt,MPI_MAX,comm));
+        for (int j=0; j<n; ++j) d[j] *= scales[j];
+        std::sort(indxq,indxq+n,[&](int a,int b) {
+            return d[a-1] == d[b-1] ? a < b : d[a-1] < d[b-1];
+        });
+        orgnrm = 1;
+    }
     const rt* values = d;
-    if (w == d && nsub > 1) {
+    if (independent && w == d) {
+        std::copy_n(d,n,row_scale);
+        values = row_scale;
+    } else if (w == d && nsub > 1) {
         std::copy_n(d, n, lam);
         values = lam;
     }
@@ -1269,8 +1454,39 @@ void pstedc_run(const DdlaHandle_t& handle, const PstedcPlan& policy, rt* d, rt*
         // eigenvalue-only coverage counters (printed with DDLA_EIG_PROFILE=1)
         long long c_rot = 0, c_mixed = 0, c_k0 = 0, c_recomp = 0, c_lamonly = 0;
 
-        // ---- scale by the max-norm (as ?STEDC does per unreduced block) -------
-        const rt orgnrm = pstedc_scale(n, d, e);
+        rt orgnrm;
+        bool diagonal;
+        const bool independent = block_scales(n,d,e,orgnrm,diagonal);
+        if (diagonal) {
+            std::memmove(w,d,std::size_t(n)*sizeof(rt));
+            std::sort(w,w+n);
+            return;
+        }
+        if (independent) {
+            // Every rank knows the cuts. Assign each block to exactly one
+            // rank and combine the disjoint eigenvalue segments in place.
+            int info = 0, owner = 0;
+            tridiagonal_blocks(n,d,e,[&](int first, int end, rt norm) {
+                const bool mine = owner == me;
+                owner = owner+1 == P ? 0 : owner+1;
+                if (!mine) {
+                    std::fill(d+first,d+end,rt(0));
+                } else if (!info && end-first > 1) {
+                    scale_block(first,end,d,e,norm);
+                    rt unused = 0;
+                    int iw = 0;
+                    stedc('N',end-first,d+first,e+first,static_cast<rt*>(nullptr),
+                          1,&unused,1,&iw,1,info);
+                    for (int i=first; i<end; ++i) d[i] *= norm;
+                }
+            });
+            agree_or_throw(comm,std::abs(info),"pstedc","split block ?STEDC");
+            if (P>1) MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,d,n,mt,MPI_SUM,comm));
+            std::sort(d,d+n);
+            std::memmove(w,d,std::size_t(n)*sizeof(rt));
+            return;
+        }
+        scale_block(0,n,d,e,orgnrm);
 
         // Frozen leaf size and bounded root-delta cache.
         const int leaf = policy.rows.leaf, keep_mb = policy.keep_mb;

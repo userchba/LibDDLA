@@ -59,7 +59,11 @@ void stedc_rows_workspace_size(const DdlaHandle_t& h, const PstedcVectorPlan& p,
                 2 * padded_bytes<int>(n) + 2 * padded_bytes<int>(p.ranks) + padded_bytes<int>(p.root_chunk) +
                 2 * padded_bytes<int>(split) + padded_bytes<char>(split);
     }
-    std::size_t host = kept + std::max(leaf, merge);
+    // Per-row original units survive the tree. The exceptional final pass
+    // overlays the completed leaf/merge scratch, including GPU support indices.
+    const std::size_t finish = padded_bytes<R>(n) +
+        (gpu ? padded_bytes<int>(n) : 0);
+    std::size_t host = kept + padded_bytes<R>(n) + std::max({leaf, merge, finish});
     if (!gpu) {
         backend += host;
         host = 0;
