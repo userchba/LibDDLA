@@ -10,7 +10,7 @@ namespace ddla{
 inline int indxg2p(int indxglob, int nb,
                               int isrcproc, int nprocs)
 {
-    return (isrcproc + indxglob / nb) % nprocs;
+    return static_cast<int>((static_cast<long long>(isrcproc) + indxglob / nb) % nprocs);
 }
 
 inline int indxg2l(int indxglob, int nb, int nprocs)
