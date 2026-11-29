@@ -247,10 +247,11 @@ identical results).  Rules for a threaded run:
   forty allowed CPUs also receive ten. Partially overlapping masks share only
   their common CPUs. The budget is fixed when `ddlaSet` sets up the handle;
   later environment or affinity changes take effect after another `ddlaSet`.
-- Each CPU vector `pstedc` rank calls native LAPACK STEDC once, temporarily using
-  the handle's host-thread budget for BLAS. The previous count is restored on
-  return or exception. GPU local STEDC keeps CPU leaf BLAS serial while its
-  independent small leaves run on host workers; vector updates run on the GPU.
+- Each nonempty CPU rank normally makes one native LAPACK STEDC call for its
+  local eigenvectors. Independent blocks with different scales can require
+  separate calls. The native solves use the handle's host-thread budget for
+  BLAS and restore the previous count on return or exception. GPU local STEDC
+  keeps BLAS serial within each host leaf and runs vector updates on the GPU.
 - The vendor thread setting is process-global. Run one solver call per process, with no overlapping
   solves or unrelated concurrent BLAS calls while the guard is active. The guard recognizes
   OpenBLAS/MKL get/set control pairs; unsupported libraries retain their configuration. The validation
@@ -1120,16 +1121,25 @@ eigenvalues on every rank. For 'N', z and ldz are ignored and z may be null.
 The former `descZ` overload and its automatic row-to-2D redistribution have
 been removed. Callers must allocate the row layout described above.
 With one rank, vector `pstedc` uses local `stedc` on the selected backend.
-With multiple ranks, every nonempty rank solves one contiguous local problem
-through the backend-selected `stedc` implementation, then participates in the
-row-distributed divide-and-conquer merges. The required positive `nblk` balances
-contiguous descriptor blocks: n=1000, nblk=128 and two ranks give 512/488.
+In the usual multi-rank eigenvector solve, each nonempty rank solves a
+contiguous local problem on the selected backend. The ranks then merge the
+local results with row-distributed divide and conquer. The required positive
+`nblk` balances contiguous descriptor blocks. For example, `n=1000` and
+`nblk=128` give a 512/488 split on two ranks.
 If blocks are too large to balance local factors within the existing row slabs,
 the solver uses equal contiguous row cuts. Local output and factors reuse the
 outer scratch slabs, and bounded host panels scatter only rows belonging to other ranks.
 No full global eigenvector matrix is gathered or replicated. `DDLA_EIG_DC_LEAF`
 is no longer used. The local GPU engine and eigenvalues-only tree keep internal
 bounded leaf sizes; `nblk` does not set that numerical grain.
+
+An exact zero off-diagonal entry separates independent tridiagonal blocks.
+When the nonzero block norms differ, the distributed solver scales each block
+independently and returns eigenvalues in their original units. In eigenvalues-only
+mode, it assigns whole blocks to ranks and calls host LAPACK STEDC. In
+eigenvector mode, it keeps row-distributed output and sorts the eigenvector
+columns together with the rescaled eigenvalues. A diagonal input can be
+sorted directly, with the corresponding permuted identity in eigenvector mode.
 
 The Hermitian one-stage and two-stage drivers use the same row-distributed
 D&C solver. Each rank owns a contiguous share of rows and all
