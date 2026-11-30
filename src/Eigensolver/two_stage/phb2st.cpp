@@ -2395,9 +2395,13 @@ void phb2st_band_run(const DdlaHandle_t& h,const Phb2stBandPlan& p,const T* A,T*
 {
     try {
         if(!p.n)return;
-        const std::size_t elements=phb2st_band_count(p);char* w=static_cast<char*>(backend_work);
-        T* band=detail::take<T>(w,elements);T* temporary=detail::take<T>(w,elements);
-        assert(std::size_t(w-static_cast<char*>(backend_work))<=backend_bytes);(void)backend_bytes;
+        const std::size_t elements=phb2st_band_count(p);
+        T* band=host;
+        if constexpr(Backend==DdlaBackend::GPU) {
+            assert(backend_bytes>=detail::padded_bytes<T>(elements));
+            band=static_cast<T*>(backend_work);
+        }
+        (void)backend_work;(void)backend_bytes;
         const int n=p.n,nbw=p.band,nb=p.nb,lld=p.lld,npr=p.nprows,npc=p.npcols,myprow=p.myprow,mypcol=p.mypcol;
         DDLA_CHECK(ddlaMemset(h,band,0,elements*sizeof(T)));
         if constexpr(Backend==DdlaBackend::CPU) {
@@ -2419,10 +2423,11 @@ void phb2st_band_run(const DdlaHandle_t& h,const Phb2stBandPlan& p,const T* A,T*
         }
         for(std::size_t offset=0;offset<elements;) {
             const int count=static_cast<int>(std::min(elements-offset,std::size_t(INT_MAX/2)));
-            commAllReduce<Backend>(h,CommScope::Grid,band+offset,temporary+offset,count,cclSum);offset+=count;
+            commAllReduce<Backend>(h,CommScope::Grid,band+offset,band+offset,count,cclSum);offset+=count;
         }
-        if constexpr(Backend==DdlaBackend::CPU)std::memcpy(host,temporary,elements*sizeof(T));
-        else {DDLA_CHECK(ddlaMemcpy(h,host,temporary,elements*sizeof(T)));DDLA_CHECK(ddlaSynchronize(h));}
+        if constexpr(Backend==DdlaBackend::GPU) {
+            DDLA_CHECK(ddlaMemcpy(h,host,band,elements*sizeof(T)));DDLA_CHECK(ddlaSynchronize(h));
+        }
     } catch (...) {
         // Retire queued host reads before the caller reuses or releases scratch.
         if (ddlaGetBackend(h) == DdlaBackend::GPU)

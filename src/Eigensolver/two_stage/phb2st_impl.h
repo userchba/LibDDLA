@@ -35,10 +35,9 @@ inline char* phb2st_band_align(char* p)
     const auto at=reinterpret_cast<std::uintptr_t>(p);
     return p+(phb2st_band_alignment-at%phb2st_band_alignment)%phb2st_band_alignment;
 }
-// Backend bytes of phb2st_band_run, in carving order: the band entries this
-// rank owns (zero elsewhere) and the grid sum of them (band count each).
+// The CPU packs and reduces in the host output. The GPU uses one device band.
 template<class T>void phb2st_band_workspace_size(const Phb2stBandPlan& p,std::size_t* backend_bytes)
-{*backend_bytes=p.n?2*detail::padded_bytes<T>(phb2st_band_count(p)):0;}
+{*backend_bytes=p.n && p.backend==DdlaBackend::GPU?detail::padded_bytes<T>(phb2st_band_count(p)):0;}
 // The full band on every rank, written to the host array band (band count
 // elements). Collective over the grid.
 template<DdlaBackend B,class T>void phb2st_band_run(const DdlaHandle_t&,const Phb2stBandPlan&,const T* A,T* band,

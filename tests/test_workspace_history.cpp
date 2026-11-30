@@ -96,6 +96,7 @@ template<DdlaBackend B,class T>void extraction_case(DdlaHandle_t h,int n,int ban
     std::size_t bytes=0;spectral_impl::phb2st_band_workspace_size<T>(p,&bytes);Arena arena(h,bytes,0);
     // The band is the caller's host array; guards around it catch writes past its count.
     const std::size_t count=spectral_impl::phb2st_band_count(p);std::vector<T> outside(count+16,T(-919));T* const result=outside.data()+8;
+    require_close(h,"band extraction uses one GPU band buffer",bytes==(B==DdlaBackend::GPU?detail::padded_bytes<T>(count):0)?0:1,0);
     for(int repeat=0;repeat<2;++repeat) {
         workspace_test::Scope scope;
         spectral_impl::phb2st_band_run<B,T>(h,p,A.ptr,result,arena.backend(),bytes);
