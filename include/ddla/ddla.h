@@ -2894,10 +2894,10 @@ void ptrtrm(const DdlaHandle_t& handle, char uplo_a, char transa, char uplo_b, c
  * block-diagonal scaling. Const input factors are copied to distributed
  * storage only when pivot conversion or descriptor normalization requires it;
  * RHS temporaries are also distributed. IPIV and INFO remain host data.
- * Other GPU LDL variants stage arithmetic through host LAPACK. Real
- * distributed SY calls use the distributed HE path (real SY == HE); complex
- * distributed SY factors/solves still gather leading blocks to rank 0 with
- * quadratic root storage. Local GPU hetrs/hetrs_nopiv also retain host staging.
+ * Distributed SY and HE use the same block-cyclic factor and solve engines.
+ * Complex SY uses transpose updates and complex diagonal blocks. Complex HE
+ * uses conjugate-transpose updates and real diagonal entries. Local GPU
+ * hetrs/hetrs_nopiv use host staging.
  * Flags/global metadata must agree across ranks.
  */
 template <typename T>
