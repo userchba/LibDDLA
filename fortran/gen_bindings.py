@@ -537,7 +537,8 @@ int ddla_c_bcast_dims(int f_comm, int* m, int* n, int* type_char, int root)
 {
     MPI_Comm comm = MPI_Comm_f2c(static_cast<MPI_Fint>(f_comm));
     int buf[3] = {*m, *n, *type_char};
-    MPI_Bcast(buf, 3, MPI_INT, root, comm);
+    if (MPI_Bcast(buf, 3, MPI_INT, root, comm) != MPI_SUCCESS)
+        return DDLA_C_STATUS_INTERNAL_ERROR;
     *m = buf[0];
     *n = buf[1];
     *type_char = buf[2];
