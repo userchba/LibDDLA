@@ -116,20 +116,19 @@ long long env_ll(const char* name, long long dflt, long long lo)
 // ---------------------------------------------------------------------------------------------------------------------
 // Tile kernels.  X points at a tile: n rows of kW lanes (real) or n rows of [kW real | kW imaginary] lanes (complex).
 // The dominoes of a block are stored in application order: domino o has gcnt[o] members on the row pairs
-// (top-p-1, top-p), p = 0..cnt-1, coefficients at woff[o] + p; the carried row stays in registers.
+// (top-p-1, top-p), p = 0..cnt-1. The coefficients are contiguous in this same order.
 // ---------------------------------------------------------------------------------------------------------------------
 template <typename rt, int W>
-HS_CLONES void apply_block_real(rt* __restrict X, int nw, const int* gjlo, const int* gcnt, const std::int32_t* woff, const rt* cs,
+HS_CLONES void apply_block_real(rt* __restrict X, int nw, const int* gjlo, const int* gcnt, const rt* cs,
                                 const rt* sn)
 {
     for (int o = 0; o < nw; ++o) {
         const int cnt = gcnt[o], top = gjlo[o];
-        const std::int32_t w0 = woff[o];
         rt x[W];
         const rt* src = X + static_cast<std::size_t>(top) * W;
         for (int k = 0; k < W; ++k) x[k] = src[k];
         for (int p = 0; p < cnt; ++p) {
-            const rt c = cs[w0 + p], s = sn[w0 + p];
+            const rt c = cs[p], s = sn[p];
             rt* rb = X + static_cast<std::size_t>(top - p) * W;
             const rt* ra = rb - W;
 #pragma GCC ivdep
@@ -143,23 +142,24 @@ HS_CLONES void apply_block_real(rt* __restrict X, int nw, const int* gjlo, const
         }
         rt* last = X + static_cast<std::size_t>(top - cnt) * W;
         for (int k = 0; k < W; ++k) last[k] = x[k];
+        cs += cnt;
+        sn += cnt;
     }
 }
 
 template <typename rt, int W>
-HS_CLONES void apply_block_cplx(rt* __restrict X, int nw, const int* gjlo, const int* gcnt, const std::int32_t* woff, const rt* cs,
+HS_CLONES void apply_block_cplx(rt* __restrict X, int nw, const int* gjlo, const int* gcnt, const rt* cs,
                                 const rt* sn)
 {
     constexpr std::size_t RS = 2 * static_cast<std::size_t>(W);
     for (int o = 0; o < nw; ++o) {
         const int cnt = gcnt[o], top = gjlo[o];
-        const std::int32_t w0 = woff[o];
         rt xr[W], xi[W];
         const rt* src = X + static_cast<std::size_t>(top) * RS;
         for (int k = 0; k < W; ++k) { xr[k] = src[k]; xi[k] = src[W + k]; }
         for (int p = 0; p < cnt; ++p) {
-            const rt c = cs[w0 + p];
-            const rt sr = sn[2 * (w0 + p)], si = sn[2 * (w0 + p) + 1];
+            const rt c = cs[p];
+            const rt sr = sn[2 * p], si = sn[2 * p + 1];
             rt* rb = X + static_cast<std::size_t>(top - p) * RS;
             const rt* ra = rb - RS;
 #pragma GCC ivdep
@@ -180,6 +180,8 @@ HS_CLONES void apply_block_cplx(rt* __restrict X, int nw, const int* gjlo, const
         }
         rt* last = X + static_cast<std::size_t>(top - cnt) * RS;
         for (int k = 0; k < W; ++k) { last[k] = xr[k]; last[W + k] = xi[k]; }
+        cs += cnt;
+        sn += 2 * cnt;
     }
 }
 
@@ -193,25 +195,25 @@ struct StepGen {
     int i = 1, k, j1, j2;
     long long nrots = 0;      // records generated so far (the next record's stream position)
     long long begin = 0;      // stream position of the block's first record
-    std::size_t slots;
+    std::size_t slots, domino_capacity;
     int *run_j0, *run_len, *run_w;
     int *gj, *gc;             // dominoes of the block: j0 of the first member, member count
     std::int32_t *first, *last, *next;   // per-domino first/last and per-record next offsets, all relative to begin
     int nw = 0;               // dominoes of the block
 
-    // Bytes the generator carves: run_j0, run_len, run_w (slots each), then gj, gc, first, last, next (records each).
-    static std::size_t bytes(std::size_t slots, std::size_t records)
+    static std::size_t bytes(std::size_t slots, std::size_t dominoes, std::size_t records)
     {
-        return 3 * detail::padded_bytes<int>(slots) + 2 * detail::padded_bytes<int>(records) +
-               3 * detail::padded_bytes<std::int32_t>(records);
+        return 3 * detail::padded_bytes<int>(slots) + 2 * detail::padded_bytes<int>(dominoes) +
+               2 * detail::padded_bytes<std::int32_t>(dominoes) + detail::padded_bytes<std::int32_t>(records);
     }
 
-    StepGen(int n_, int kd, int K_, std::size_t slots_, std::size_t records, char* cursor)
-        : n(n_), kd1(kd + 1), kdn(std::min(n_ - 1, kd)), K(K_), k(kdn + 1), j1(kdn + 2), j2(1), slots(slots_)
+    StepGen(int n_, int kd, int K_, std::size_t slots_, std::size_t dominoes, std::size_t records, char* cursor)
+        : n(n_), kd1(kd + 1), kdn(std::min(n_ - 1, kd)), K(K_), k(kdn + 1), j1(kdn + 2), j2(1),
+          slots(slots_), domino_capacity(dominoes)
     {
         run_j0 = detail::take<int>(cursor, slots); run_len = detail::take<int>(cursor, slots); run_w = detail::take<int>(cursor, slots);
-        gj = detail::take<int>(cursor, records); gc = detail::take<int>(cursor, records);
-        first = detail::take<std::int32_t>(cursor, records); last = detail::take<std::int32_t>(cursor, records);
+        gj = detail::take<int>(cursor, dominoes); gc = detail::take<int>(cursor, dominoes);
+        first = detail::take<std::int32_t>(cursor, dominoes); last = detail::take<std::int32_t>(cursor, dominoes);
         next = detail::take<std::int32_t>(cursor, records);
         std::fill(run_j0, run_j0 + slots, 0); std::fill(run_len, run_len + slots, 0); std::fill(run_w, run_w + slots, 0);
     }
@@ -244,6 +246,7 @@ struct StepGen {
                 ++run_len[ts];
                 gc[w] = run_len[ts];
             } else {
+                assert(std::size_t(nw) < domino_capacity);
                 const int w = nw++;
                 gj[w] = j;
                 gc[w] = 1;
@@ -292,7 +295,7 @@ public:
     void mark_chase_done() override { chase_done_.store(1, std::memory_order_release); }
     std::atomic<long long>* fallback_emitted() override { return &fb_emitted_; }
     const std::exception_ptr& consumer_error() const override { return error_; }
-    long long scheduled_rotations() const override { return detail::Hb2stWaveGen::count_records(n_, kd_); }
+    long long scheduled_rotations() const override { return plan_.total; }
 
 private:
     struct Block {
@@ -300,7 +303,6 @@ private:
         long long begin = 0, end = 0;
         int* gjlo = nullptr;
         int* gcnt = nullptr;
-        std::int32_t* woff = nullptr;
         rt* c = nullptr;                      // coefficients in application order; s: complex = (re, im) pairs
         rt* s = nullptr;
         std::atomic<int> done{0};             // workers through with this block
@@ -341,7 +343,6 @@ private:
     std::mutex err_mu_;
     std::exception_ptr error_;
     int* last_ = nullptr;
-    int* level_ = nullptr;
     Key* keys_ = nullptr;
     char* gen_work_ = nullptr;                    // the step generator's arrays (StepGen::bytes)
     double plan_s_ = 0.0, copy_s_ = 0.0, wait_s_ = 0.0;
@@ -389,17 +390,19 @@ template<class T>void Hb2stAccumHost<T>::reset_run(void* backend_work,std::size_
 {
     join_roles();
     // this run's state, carved in the order hb2st_accum_host_workspace_size counts it
-    const std::size_t rec=plan_.record_capacity,all=rec*std::size_t(blk_slots_);
+    const std::size_t rec=plan_.record_capacity,dominoes=plan_.domino_capacity;
+    const std::size_t all=rec*std::size_t(blk_slots_),all_dominoes=dominoes*std::size_t(blk_slots_);
     char* w=align_tiles(static_cast<char*>(backend_work));
     qb_=detail::take<rt>(w,std::size_t(ntiles_)*tile_elems_);
-    int* gjlo=detail::take<int>(w,all);int* gcnt=detail::take<int>(w,all);std::int32_t* woff=detail::take<std::int32_t>(w,all);
+    int* gjlo=detail::take<int>(w,all_dominoes);int* gcnt=detail::take<int>(w,all_dominoes);
     rt* c=detail::take<rt>(w,all);rt* s=detail::take<rt>(w,all*(kReal?1:2));
     for(int i=0;i<blk_slots_;++i){auto& b=blocks_[std::size_t(i)];const auto off=std::size_t(i)*rec;
-        b.gjlo=gjlo+off;b.gcnt=gcnt+off;b.woff=woff+off;b.c=c+off;b.s=s+off*(kReal?1:2);
+        b.gjlo=gjlo+std::size_t(i)*dominoes;b.gcnt=gcnt+std::size_t(i)*dominoes;
+        b.c=c+off;b.s=s+off*(kReal?1:2);
         b.nw=0;b.begin=b.end=0;b.done.store(0,std::memory_order_relaxed);
     }
-    last_=detail::take<int>(w,std::size_t(n_)+1);level_=detail::take<int>(w,rec);keys_=detail::take<Key>(w,rec);
-    gen_work_=w;w+=StepGen::bytes(plan_.slot_capacity,rec);
+    last_=detail::take<int>(w,std::size_t(n_)+1);keys_=detail::take<Key>(w,dominoes);
+    gen_work_=w;w+=StepGen::bytes(plan_.slot_capacity,dominoes,rec);
     assert(w-static_cast<char*>(backend_work)<=static_cast<std::ptrdiff_t>(backend_bytes));(void)backend_bytes;
     published_.store(0);planner_done_.store(0);failed_.store(0);chase_done_.store(0);fb_emitted_.store(0);
     error_=nullptr;std::fill(last_,last_+n_+1,0);plan_s_=copy_s_=wait_s_=0;nblocks_=0;
@@ -491,9 +494,9 @@ void Hb2stAccumHost<T>::apply_tile(int t, const Block& B)
 {
     rt* X = tile(t);
     if constexpr (kReal)
-        apply_block_real<rt, kW>(X, B.nw, B.gjlo, B.gcnt, B.woff, B.c, B.s);
+        apply_block_real<rt, kW>(X, B.nw, B.gjlo, B.gcnt, B.c, B.s);
     else
-        apply_block_cplx<rt, kW>(X, B.nw, B.gjlo, B.gcnt, B.woff, B.c, B.s);
+        apply_block_cplx<rt, kW>(X, B.nw, B.gjlo, B.gcnt, B.c, B.s);
 }
 
 template <typename T>
@@ -517,7 +520,6 @@ template <typename T>
 void Hb2stAccumHost<T>::build_block(StepGen& gen, Block& B)
 {
     const int nw0 = gen.nw;
-    const int K = gen.K;
     B.begin = gen.begin;
     B.end = gen.nrots;
     if (nrl_ == 0 || nw0 == 0) {   // nothing to apply on this rank: the records are only consumed
@@ -533,7 +535,7 @@ void Hb2stAccumHost<T>::build_block(StepGen& gen, Block& B)
         for (int r = lo; r <= top; ++r) lv = std::max(lv, last_[static_cast<std::size_t>(r)]);
         ++lv;
         for (int r = lo; r <= top; ++r) last_[static_cast<std::size_t>(r)] = lv;
-        level_[static_cast<std::size_t>(w)] = lv;
+        keys_[w].level = lv;
         maxlevel = std::max(maxlevel, lv);
         maxcnt = std::max(maxcnt, gen.gc[static_cast<std::size_t>(w)]);
     }
@@ -547,8 +549,9 @@ void Hb2stAccumHost<T>::build_block(StepGen& gen, Block& B)
     const long long off = skew * maxlevel;
     const long long nbands = (off + n_) / rb_ + 2;
     for (int w = 0; w < nw0; ++w) {
-        const long long u = gen.gj[static_cast<std::size_t>(w)] - skew * level_[static_cast<std::size_t>(w)] + off;
-        keys_[static_cast<std::size_t>(w)] = Key{nbands - 1 - u / rb_, level_[static_cast<std::size_t>(w)], gen.gj[static_cast<std::size_t>(w)], w};
+        const int level = keys_[w].level, top = gen.gj[w];
+        const long long u = top - skew * level + off;
+        keys_[w] = Key{nbands - 1 - u / rb_, level, top, w};
     }
     std::sort(keys_, keys_ + nw0, [](const Key& a, const Key& b) {
         if (a.bandrev != b.bandrev) return a.bandrev < b.bandrev;
@@ -564,7 +567,6 @@ void Hb2stAccumHost<T>::build_block(StepGen& gen, Block& B)
         const int top = gen.gj[static_cast<std::size_t>(w)], cnt = gen.gc[static_cast<std::size_t>(w)];
         B.gjlo[static_cast<std::size_t>(o)] = top;
         B.gcnt[static_cast<std::size_t>(o)] = cnt;
-        B.woff[static_cast<std::size_t>(o)] = acc;
         auto member = gen.first[w];
         for (int p = 0; p < cnt; ++p) {
             const long long pos = gen.begin + member; member = gen.next[member];
@@ -591,7 +593,7 @@ template <typename T>
 void Hb2stAccumHost<T>::planner_body()
 {
     const int K = std::max(1, std::min(kd_, 64));
-    StepGen gen(n_, kd_, K, plan_.slot_capacity, plan_.record_capacity, gen_work_);
+    StepGen gen(n_, kd_, K, plan_.slot_capacity, plan_.domino_capacity, plan_.record_capacity, gen_work_);
     const int R = blk_slots_;
     long long b = 0;
     for (;; ++b) {
@@ -673,6 +675,7 @@ namespace detail {
 
 Hb2stAccumHostPlan hb2st_accum_host_check(const DdlaHandle_t& h,int n,int kd,int threads)
 {
+    int requested_slots=0;
     auto p=agree_check(h,"Hb2stAccumHost",[&](Agree& agreement){agreement.mode("spectral operation",3142);
         if(!h||ddlaGetBackend(h)!=DdlaBackend::CPU||n<3||kd<=1||kd>=std::numeric_limits<int>::max()||threads<1)
             throw std::invalid_argument("Hb2stAccumHost: invalid handle, dimensions or worker budget");
@@ -682,17 +685,37 @@ Hb2stAccumHostPlan hb2st_accum_host_check(const DdlaHandle_t& h,int n,int kd,int
         const auto slots=env_ll("DDLA_EIG_HOST_ACCUM_SLOTS",3,2),rb=env_ll("DDLA_EIG_HOST_ACCUM_RB",512,8);
         if(slots>std::numeric_limits<int>::max()||rb>std::numeric_limits<int>::max()||r.block_records>std::numeric_limits<std::int32_t>::max())
             throw std::overflow_error("Hb2stAccumHost: tuning parameter exceeds supported count");
-        r.block_slots=int(slots);r.rows_per_band=int(rb);r.total=Hb2stWaveGen::count_records(n,kd);r.profile=eig_profile_enabled();
-        // the largest block the planner cuts (whole chase steps until block_records) and the chase's slot count
-        ChaseCursor cursor(n,kd);std::size_t block=0;
-        while(!cursor.done()){block+=std::size_t(cursor.count());cursor.next();
-            if(block>=std::size_t(r.block_records)||cursor.done()){r.record_capacity=std::max(r.record_capacity,block);block=0;}}
+        requested_slots=int(slots);r.rows_per_band=int(rb);r.profile=eig_profile_enabled();
+        ChaseCursor cursor(n,kd);
+        const int max_run=std::min(kd,64);
+        std::size_t block=0,dominoes=0;
+        int previous_first=0,previous_count=0,run_steps=0,active_slots=0;
+        while(!cursor.done()){
+            const int first=cursor.first(),count=cursor.count();
+            // Count new slots in each descending run. Cutting all slots at
+            // max_run steps bounds the number of dominoes the generator
+            // makes by cutting each individual slot at max_run records.
+            if(first!=previous_first-1||run_steps==max_run)run_steps=0;
+            dominoes+=run_steps==0 ? count : std::max(0,count-previous_count);
+            ++run_steps;
+            block+=count;
+            previous_first=first;previous_count=count;
+            cursor.next();
+            if(block&&(block>=std::size_t(r.block_records)||cursor.done())){
+                r.record_capacity=std::max(r.record_capacity,block);
+                r.domino_capacity=std::max(r.domino_capacity,dominoes);
+                if(active_slots<requested_slots)++active_slots;
+                block=0;dominoes=0;run_steps=0;
+            }
+        }
+        r.block_slots=std::max(1,active_slots);
+        r.total=cursor.base;
         r.slot_capacity=std::size_t(n)/(std::size_t(kd)+1)+2;
         if(r.record_capacity>std::size_t(std::numeric_limits<std::int32_t>::max()))
             throw std::overflow_error("Hb2stAccumHost: block member offsets exceed int32");
         return r;
     });
-    const int signature[]={3142,n,kd,p.npr,p.npc,int(p.major),int(p.block_records),p.block_slots,p.rows_per_band,p.profile?1:0};
+    const int signature[]={3142,n,kd,p.npr,p.npc,int(p.major),int(p.block_records),requested_slots,p.rows_per_band,p.profile?1:0};
     agree_signature(h,"Hb2stAccumHost policy",signature);return p;
 }
 template<class T>void hb2st_accum_host_qband_workspace_size(const DdlaHandle_t&,const Hb2stAccumHostPlan& p,std::size_t* backend_bytes)
@@ -703,11 +726,12 @@ template<class T>void hb2st_accum_host_qband_workspace_size(const DdlaHandle_t&,
 }
 template<class T>void hb2st_accum_host_workspace_size(const DdlaHandle_t& h,const Hb2stAccumHostPlan& p,std::size_t* backend_bytes)
 {
-    using R=typename real_type<T>::type;const std::size_t rec=p.record_capacity,all=rec*std::size_t(p.block_slots);
+    using R=typename real_type<T>::type;const std::size_t rec=p.record_capacity,dominoes=p.domino_capacity;
+    const std::size_t all=rec*std::size_t(p.block_slots),all_dominoes=dominoes*std::size_t(p.block_slots);
     std::size_t bytes=0;hb2st_accum_host_qband_workspace_size<T>(h,p,&bytes);
-    bytes+=3*padded_bytes<int>(all)+padded_bytes<R>(all)+padded_bytes<R>(all*(std::is_same<T,R>::value?1:2));
-    bytes+=padded_bytes<int>(std::size_t(p.n)+1)+padded_bytes<int>(rec)+padded_bytes<Key>(rec);
-    *backend_bytes=bytes+StepGen::bytes(p.slot_capacity,rec);
+    bytes+=2*padded_bytes<int>(all_dominoes)+padded_bytes<R>(all)+padded_bytes<R>(all*(std::is_same<T,R>::value?1:2));
+    bytes+=padded_bytes<int>(std::size_t(p.n)+1)+padded_bytes<Key>(dominoes);
+    *backend_bytes=bytes+StepGen::bytes(p.slot_capacity,dominoes,rec);
 }
 template<class T>std::unique_ptr<Hb2stAccumHostResources<T>> hb2st_accum_host_prepare(const DdlaHandle_t& h,const Hb2stAccumHostPlan& p)
 {return std::unique_ptr<Hb2stAccumHostResources<T>>(new Hb2stAccumHost<T>(h,p));}

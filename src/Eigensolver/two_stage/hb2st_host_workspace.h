@@ -41,17 +41,17 @@ template<class T>void hb2st_finish_host_run(const DdlaHandle_t&,const Hb2stFinis
 struct Hb2stAccumHostPlan {
     int n=0,kd=1,threads=1,npr=1,npc=1,mypr=0,mypc=0,rank=0,P=1,nrl=0,row_lo=0;
     long long block_records=524288,total=0;int block_slots=3,rows_per_band=512;char major='C';bool profile=false;
-    std::size_t record_capacity=0,slot_capacity=0;   // records of the largest block; chase slots
+    std::size_t record_capacity=0,domino_capacity=0,slot_capacity=0;
 };
 Hb2stAccumHostPlan hb2st_accum_host_check(const DdlaHandle_t&,int,int,int);
 // Backend bytes (CPU handle) of a run of the CPU sink, ONE buffer from
 // reset_run through finish_rows_run: 64 bytes of alignment slack and the
 // Q_band tiles (live until finish_rows_run returned), then the planner's
-// scratch (dead once drain_stage2_run returned): per block slot gjlo, gcnt,
-// woff, cosines and sines (record_capacity each, sines twice for complex);
-// the level state last (n+1), level and the sort keys (record_capacity each);
+// scratch (dead once drain_stage2_run returned): per active block slot, gjlo
+// and gcnt per domino, cosines and sines per record (sines twice for complex);
+// the level state last (n+1) and one sort key per domino;
 // the step generator's slot runs run_j0, run_len, run_w (slot_capacity each)
-// and its domino lists gj, gc, first, last, next (record_capacity each).
+// and its domino lists gj, gc, first, last, plus one next offset per record.
 template<class T>void hb2st_accum_host_workspace_size(const DdlaHandle_t&,const Hb2stAccumHostPlan&,std::size_t* backend_bytes);
 // The front of that buffer which stays live until finish_rows_run returned
 // (alignment slack and Q_band); a caller may overlay the rest after

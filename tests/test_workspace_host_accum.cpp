@@ -27,6 +27,8 @@ template<class T>T phase(int i){using R=typename real_type<T>::type;
 template<class R>R yentry(int i,int j,int repeat){return R((i*7+j*11+repeat*13)%31-15)/R(32);}
 template<class T>void accum_case(DdlaHandle_t h,int n,int kd){
     using R=typename real_type<T>::type;const auto p=detail::hb2st_accum_host_check(h,n,kd,4);
+    if(p.total<=p.block_records)require_close(h,"short accumulation uses one block slot",p.block_slots==1?0:1,0);
+    if(n>=145)require_close(h,"accumulator indexes groups of rotations",p.domino_capacity<p.record_capacity/2?0:1,0);
     std::size_t sink_bytes=0,qband=0;detail::hb2st_accum_host_workspace_size<T>(h,p,&sink_bytes);detail::hb2st_accum_host_qband_workspace_size<T>(h,p,&qband);
     int desc[DDLA_DLEN_];DDLA_CHECK(ddlaDescInit(desc,h,n+2,n+3,4,4,(h->nprows_>1?1:0),(h->npcols_>1?1:0)));desc[DDLA_LLD_]+=2+h->myid;
     const auto initial=make_local<T>(h,desc,[](int,int){return T(-919);});std::vector<T>Z(initial),phases(std::max(0,n-1));
