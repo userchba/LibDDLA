@@ -441,6 +441,71 @@ void scatter(const DdlaHandle_t& handle, int m, int n,
              int root, const T* src, int ldsrc);
 
 /**
+ * @brief Redistribute a rectangular submatrix between layouts on one grid.
+ *
+ * Copies A(ia:ia+m-1,ja:ja+n-1) to B(ib:ib+m-1,jb:jb+n-1), using one-based
+ * global indices. This overload uses handle for execution and both grids;
+ * block sizes, sources, matrix extents and local leading dimensions may differ.
+ * Data is copied exactly, without arithmetic. Entries outside the destination
+ * region, its padding and the source are preserved, except where A and B alias.
+ * A local packed source snapshot permits overlapping source/destination storage.
+ * Empty regions access no matrix data but still validate collective metadata.
+ * Descriptor block/grid products and owner-index arithmetic must fit int;
+ * unsupported layouts throw collectively before index calculations.
+ *
+ * @param handle Execution handle; every rank of its communicator participates.
+ * @param m Number of rows copied, nonnegative.
+ * @param n Number of columns copied, nonnegative.
+ * @param A Distributed source in backend memory, read-only except for aliasing.
+ * @param ia First source row, one-based.
+ * @param ja First source column, one-based.
+ * @param descA Source ScaLAPACK int[9] descriptor; CTXT is ignored.
+ * @param B Distributed destination in backend memory.
+ * @param ib First destination row, one-based.
+ * @param jb First destination column, one-based.
+ * @param descB Destination ScaLAPACK int[9] descriptor; CTXT is ignored.
+ */
+template <typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n,
+             const T* A, int ia, int ja, const int* descA,
+             T* B, int ib, int jb, const int* descB);
+
+/**
+ * @brief Redistribute a submatrix between independent process grids.
+ *
+ * The execution handle selects the backend, communication policy and union
+ * communicator. All its ranks call, including ranks in neither matrix grid.
+ * The source and destination communicators must be subgroups of this union;
+ * they may overlap, be disjoint, use different rank ordering or different
+ * rectangular process grids. source_handle/destination_handle are null on
+ * nonmembers; the corresponding matrix pointer and descriptor are ignored
+ * there and may be null. On members, grid handles must use the execution
+ * backend and the same local GPU device. Distinct GPU queues are synchronized.
+ * Grid membership, global descriptors and operation metadata are validated
+ * collectively before transfer; descriptor CTXT fields do not identify grids.
+ *
+ * Both regions use one-based indices and the exact-copy, alias and preservation
+ * rules of the one-grid overload. Local data may be null when no selected
+ * entries belong to the rank. The routine completes the required transfers
+ * before returning. Additional storage is O(local selected source + local
+ * selected destination), plus local transfer metadata and O(P) rank maps;
+ * host staging uses the same local-payload bound. The algorithm uses no extra
+ * global-matrix gather or replication; the requested layouts can inherently
+ * make ownership uneven. Each rank's total selected source and destination
+ * payload must fit an int MPI count/displacement (INT_MAX elements each);
+ * exceeding this capacity throws collectively before transfer.
+ *
+ * @param handle Execution handle on the union communicator, nonnull on all ranks.
+ * @param source_handle Source-grid handle, or null outside that grid.
+ * @param destination_handle Destination-grid handle, or null outside that grid.
+ */
+template <typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n,
+             const T* A, int ia, int ja, const int* descA,
+             T* B, int ib, int jb, const int* descB,
+             const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
+
+/**
  * @brief Distributed LU factorization with partial (row) pivoting:
  *        A = P * L * U.
  *

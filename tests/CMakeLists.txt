@@ -1058,3 +1058,6 @@ if(DDLA_HAS_GPU)
     set_tests_properties(test_stedc_gpu_mpi PROPERTIES LABELS gpu
         PROCESSORS ${DDLA_TEST_NP} TIMEOUT 180)
 endif()
+
+add_test_executable(test_pgemr2d)
+target_link_libraries(test_pgemr2d PRIVATE ${CMAKE_DL_LIBS})

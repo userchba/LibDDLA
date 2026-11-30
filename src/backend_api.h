@@ -84,6 +84,12 @@ template <DdlaBackend Backend, typename T>
 void scatter(const DdlaHandle_t& handle, int m, int n, T* A, int ia, int ja, const int* descA, int root, const T* src, int ldsrc);
 
 template <DdlaBackend Backend, typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB);
+
+template <DdlaBackend Backend, typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
+
+template <DdlaBackend Backend, typename T>
 void pgetrf(const DdlaHandle_t& handle, int m, int n, T* A, int ia, int ja, const int* descA, int* ipiv, int& info);
 
 template <DdlaBackend Backend, typename T>

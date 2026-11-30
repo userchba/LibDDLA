@@ -372,6 +372,36 @@ template void scatter<std::complex<float>>(const DdlaHandle_t& handle, int m, in
 template void scatter<std::complex<double>>(const DdlaHandle_t& handle, int m, int n, std::complex<double>* A, int ia, int ja, const int* descA, int root, const std::complex<double>* src, int ldsrc);
 
 template <typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgemr2d<DdlaBackend::GPU, T>(handle, m, n, A, ia, ja, descA, B, ib, jb, descB);
+#endif
+    return pgemr2d<DdlaBackend::CPU, T>(handle, m, n, A, ia, ja, descA, B, ib, jb, descB);
+}
+
+template void pgemr2d<float>(const DdlaHandle_t& handle, int m, int n, const float* A, int ia, int ja, const int* descA, float* B, int ib, int jb, const int* descB);
+template void pgemr2d<double>(const DdlaHandle_t& handle, int m, int n, const double* A, int ia, int ja, const int* descA, double* B, int ib, int jb, const int* descB);
+template void pgemr2d<std::complex<float>>(const DdlaHandle_t& handle, int m, int n, const std::complex<float>* A, int ia, int ja, const int* descA, std::complex<float>* B, int ib, int jb, const int* descB);
+template void pgemr2d<std::complex<double>>(const DdlaHandle_t& handle, int m, int n, const std::complex<double>* A, int ia, int ja, const int* descA, std::complex<double>* B, int ib, int jb, const int* descB);
+
+template <typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgemr2d<DdlaBackend::GPU, T>(handle, m, n, A, ia, ja, descA, B, ib, jb, descB, source_handle, destination_handle);
+#endif
+    return pgemr2d<DdlaBackend::CPU, T>(handle, m, n, A, ia, ja, descA, B, ib, jb, descB, source_handle, destination_handle);
+}
+
+template void pgemr2d<float>(const DdlaHandle_t& handle, int m, int n, const float* A, int ia, int ja, const int* descA, float* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
+template void pgemr2d<double>(const DdlaHandle_t& handle, int m, int n, const double* A, int ia, int ja, const int* descA, double* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
+template void pgemr2d<std::complex<float>>(const DdlaHandle_t& handle, int m, int n, const std::complex<float>* A, int ia, int ja, const int* descA, std::complex<float>* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
+template void pgemr2d<std::complex<double>>(const DdlaHandle_t& handle, int m, int n, const std::complex<double>* A, int ia, int ja, const int* descA, std::complex<double>* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
+
+template <typename T>
 void pgetrf(const DdlaHandle_t& handle, int m, int n, T* A, int ia, int ja, const int* descA, int* ipiv, int& info)
 {
 #if DDLA_HAS_GPU

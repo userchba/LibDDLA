@@ -28,6 +28,7 @@ target_sources(ddla_lib PRIVATE
     plapiv.cpp
     pswap.cpp
     pgeadd.cpp
+    pgemr2d.cpp
     pdam.cpp
 )
 # Source properties are looked up in the directory of ddla_lib (src/), so set
