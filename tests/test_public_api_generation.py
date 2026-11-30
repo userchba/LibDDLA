@@ -101,6 +101,18 @@ class PublicApiGenerationTest(unittest.TestCase):
             self.assertIn('invalid dispatch_handle', err)
             self.assertFalse((self.root / GEN.BACKEND).exists())
 
+    def test_binding_generator_keeps_auxiliary_handles_distinct(self):
+        binding_path = MODULE_PATH.parents[1] / 'fortran/gen_bindings.py'
+        spec = importlib.util.spec_from_file_location('gen_bindings_test', str(binding_path))
+        bindings = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bindings)
+        for scalar in ('s', 'd', 'c', 'z'):
+            wrapper = bindings.gen_cpp().split('extern "C" int ddla_' + scalar + '_pgemr2d(', 1)[1].split('\n}', 1)[0]
+            self.assertIn('source_handle_h = static_cast<ddla::DdlaHandle_t>(source_handle)', wrapper)
+            self.assertIn('destination_handle_h = static_cast<ddla::DdlaHandle_t>(destination_handle)', wrapper)
+            self.assertIn('descB, source_handle_h, destination_handle_h);', wrapper)
+            self.assertNotIn('descB, hh, hh);', wrapper)
+
     def test_nonvoid_workspace_query_preserves_return_in_instantiation(self):
         header = (self.root / GEN.HEADER).read_text()
         header = header.replace('template <typename T> void pstedc',

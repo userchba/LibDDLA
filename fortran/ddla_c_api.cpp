@@ -575,6 +575,50 @@ extern "C" int ddla_z_scatter(void* handle, int m, int n, void* A, int ia, int j
     });
 }
 
+extern "C" int ddla_s_pgemr2d(void* handle, int m, int n, const void* A, int ia, int ja, const int* descA, void* B, int ib, int jb, const int* descB, void* source_handle, void* destination_handle)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const ddla::DdlaHandle_t source_handle_h = static_cast<ddla::DdlaHandle_t>(source_handle);
+        const ddla::DdlaHandle_t destination_handle_h = static_cast<ddla::DdlaHandle_t>(destination_handle);
+        ddla::pgemr2d<float>(hh, m, n, static_cast<const float*>(A), ia, ja, descA, static_cast<float*>(B), ib, jb, descB, source_handle_h, destination_handle_h);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_pgemr2d(void* handle, int m, int n, const void* A, int ia, int ja, const int* descA, void* B, int ib, int jb, const int* descB, void* source_handle, void* destination_handle)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const ddla::DdlaHandle_t source_handle_h = static_cast<ddla::DdlaHandle_t>(source_handle);
+        const ddla::DdlaHandle_t destination_handle_h = static_cast<ddla::DdlaHandle_t>(destination_handle);
+        ddla::pgemr2d<double>(hh, m, n, static_cast<const double*>(A), ia, ja, descA, static_cast<double*>(B), ib, jb, descB, source_handle_h, destination_handle_h);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pgemr2d(void* handle, int m, int n, const void* A, int ia, int ja, const int* descA, void* B, int ib, int jb, const int* descB, void* source_handle, void* destination_handle)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const ddla::DdlaHandle_t source_handle_h = static_cast<ddla::DdlaHandle_t>(source_handle);
+        const ddla::DdlaHandle_t destination_handle_h = static_cast<ddla::DdlaHandle_t>(destination_handle);
+        ddla::pgemr2d<std::complex<float>>(hh, m, n, static_cast<const std::complex<float>*>(A), ia, ja, descA, static_cast<std::complex<float>*>(B), ib, jb, descB, source_handle_h, destination_handle_h);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pgemr2d(void* handle, int m, int n, const void* A, int ia, int ja, const int* descA, void* B, int ib, int jb, const int* descB, void* source_handle, void* destination_handle)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const ddla::DdlaHandle_t source_handle_h = static_cast<ddla::DdlaHandle_t>(source_handle);
+        const ddla::DdlaHandle_t destination_handle_h = static_cast<ddla::DdlaHandle_t>(destination_handle);
+        ddla::pgemr2d<std::complex<double>>(hh, m, n, static_cast<const std::complex<double>*>(A), ia, ja, descA, static_cast<std::complex<double>*>(B), ib, jb, descB, source_handle_h, destination_handle_h);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
 extern "C" int ddla_s_pgetrf(void* handle, int m, int n, void* A, int ia, int ja, const int* descA, void* ipiv, int* info)
 {
     return ddla_c_run(handle, [&]() -> int {

@@ -510,6 +510,46 @@ except AttributeError:
 
 
 try:
+    _fn = getattr(lib, "ddla_s_pgemr2d")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgemr2d", "s")] = _fn
+    _ROUTINE_ARGS[("pgemr2d", "s")] = [('h', 'handle'), ('i', 'm'), ('i', 'n'), ('pm_i', 'A'), ('i', 'ia'), ('i', 'ja'), ('d', 'descA'), ('pm_io', 'B'), ('i', 'ib'), ('i', 'jb'), ('d', 'descB'), ('h', 'source_handle'), ('h', 'destination_handle')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_pgemr2d")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgemr2d", "d")] = _fn
+    _ROUTINE_ARGS[("pgemr2d", "d")] = [('h', 'handle'), ('i', 'm'), ('i', 'n'), ('pm_i', 'A'), ('i', 'ia'), ('i', 'ja'), ('d', 'descA'), ('pm_io', 'B'), ('i', 'ib'), ('i', 'jb'), ('d', 'descB'), ('h', 'source_handle'), ('h', 'destination_handle')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_pgemr2d")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgemr2d", "c")] = _fn
+    _ROUTINE_ARGS[("pgemr2d", "c")] = [('h', 'handle'), ('i', 'm'), ('i', 'n'), ('pm_i', 'A'), ('i', 'ia'), ('i', 'ja'), ('d', 'descA'), ('pm_io', 'B'), ('i', 'ib'), ('i', 'jb'), ('d', 'descB'), ('h', 'source_handle'), ('h', 'destination_handle')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_pgemr2d")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgemr2d", "z")] = _fn
+    _ROUTINE_ARGS[("pgemr2d", "z")] = [('h', 'handle'), ('i', 'm'), ('i', 'n'), ('pm_i', 'A'), ('i', 'ia'), ('i', 'ja'), ('d', 'descA'), ('pm_io', 'B'), ('i', 'ib'), ('i', 'jb'), ('d', 'descB'), ('h', 'source_handle'), ('h', 'destination_handle')]
+except AttributeError:
+    pass
+
+
+try:
     _fn = getattr(lib, "ddla_s_pgetrf")
     _fn.restype = ctypes.c_int
     _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]

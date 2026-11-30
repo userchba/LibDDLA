@@ -58,6 +58,11 @@ FUNCS = [
                         ("i","ja"),("d","descA"),("i","root"),("pm_io","dst"),("i","lddst")], {}),
     ("scatter", "all4", [("h","handle"),("i","m"),("i","n"),("pm_io","A"),("i","ia"),
                          ("i","ja"),("d","descA"),("i","root"),("pm_i","src"),("i","ldsrc")], {}),
+    # The general redistribution form uses the execution handle plus two grids.
+    ("pgemr2d", "all4", [("h","handle"),("i","m"),("i","n"),("pm_i","A"),
+                         ("i","ia"),("i","ja"),("d","descA"),("pm_io","B"),
+                         ("i","ib"),("i","jb"),("d","descB"),
+                         ("h","source_handle"),("h","destination_handle")], {}),
     # ---------------- distributed: LU family ----------------
     ("pgetrf", "all4", [("h","handle"),("i","m"),("i","n"),("pm_io","A"),("i","ia"),
                         ("i","ja"),("d","descA"),("pi_io","ipiv"),("ip","info")], {}),
@@ -625,7 +630,7 @@ def cpp_param(kind, name, t):
 def cpp_expr(kind, name, t):
     ST = t[1]
     if kind == "h":
-        return "hh"
+        return "hh" if name == "handle" else name + "_h"
     if kind in ("c", "i", "i64", "b"):
         return name
     if kind == "s":
@@ -676,6 +681,9 @@ def gen_cpp():
             lines.append("{")
             lines.append("    return ddla_c_run(handle, [&]() -> int {")
             lines.append("        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);")
+            for kind, arg_name in sig_args:
+                if kind == "h" and arg_name != "handle":
+                    lines.append("        const ddla::DdlaHandle_t %s_h = static_cast<ddla::DdlaHandle_t>(%s);" % (arg_name, arg_name))
             lines.extend(decls)
             lines.append("        ddla::%s<%s>(%s);" % (name, ST, call_args))
             lines.append("        return DDLA_C_STATUS_SUCCESS;")
