@@ -60,6 +60,47 @@ class PublicApiGenerationTest(unittest.TestCase):
             result = GEN.main(['--root', str(self.root)] + list(args))
         return result, out.getvalue(), err.getvalue()
 
+    def add_multi_handle_api(self):
+        path = self.root / GEN.HEADER
+        path.write_text(path.read_text().replace('template <typename T> void pstedc',
+            'template <typename T> void redistribute(const DdlaHandle_t& source, '
+            'const DdlaHandle_t& execution, T* a);\n'
+            'template <typename T> void pstedc'))
+        entry = policy('redistribute', ['double'])
+        self.manifest['overloads'].append(entry)
+        return entry
+
+    def test_multiple_handles_require_an_explicit_dispatch_selector(self):
+        self.add_multi_handle_api()
+        self.write_manifest()
+        result, out, err = self.run_generator()
+        self.assertEqual(result, 2)
+        self.assertIn('needs exactly one handle: redistribute', err)
+        self.assertFalse((self.root / GEN.BACKEND).exists())
+
+    def test_explicit_dispatch_handle_is_preserved_and_used(self):
+        entry = self.add_multi_handle_api()
+        entry['dispatch_handle'] = 'execution'
+        self.write_manifest()
+        self.assertEqual(self.run_generator()[0], 0)
+        dispatcher = (self.root / GEN.DISPATCH).read_text()
+        self.assertIn('if (execution && execution->backend == DdlaBackend::GPU)', dispatcher)
+        self.assertIn('redistribute<DdlaBackend::GPU, T>(source, execution, a)', dispatcher)
+        self.assertIn('redistribute<DdlaBackend::CPU, T>(source, execution, a)', dispatcher)
+        rewritten = json.loads((self.root / GEN.MANIFEST).read_text())
+        self.assertEqual(rewritten['overloads'][-1]['dispatch_handle'], 'execution')
+        self.assertEqual(self.run_generator('--check')[0], 0)
+
+    def test_invalid_dispatch_selector_fails_before_writing(self):
+        entry = self.add_multi_handle_api()
+        for selector in ('missing', 'a', None):
+            entry['dispatch_handle'] = selector
+            self.write_manifest()
+            result, out, err = self.run_generator()
+            self.assertEqual(result, 2)
+            self.assertIn('invalid dispatch_handle', err)
+            self.assertFalse((self.root / GEN.BACKEND).exists())
+
     def test_nonvoid_workspace_query_preserves_return_in_instantiation(self):
         header = (self.root / GEN.HEADER).read_text()
         header = header.replace('template <typename T> void pstedc',
