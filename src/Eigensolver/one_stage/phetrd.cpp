@@ -456,7 +456,8 @@ void factor_one(const DdlaHandle_t& h, int j, T* a, bool lower, int nb, int ld, 
             }
         });
         // Every row agrees on nr. Even an empty row receives its tau entry.
-        commBcast<B>(h, (lower ? CommScope::Col : CommScope::Row), v, nr + 1, owner);
+        if (pc > 1)
+            commBcast<B>(h, lower ? CommScope::Col : CommScope::Row, v, nr + 1, owner);
         DDLA_CHECK(ddlaMemcpy(h, tau, v + nr, sizeof(T)));
         return;
     }
@@ -468,23 +469,18 @@ void factor_one(const DdlaHandle_t& h, int j, T* a, bool lower, int nb, int ld, 
         if (mc != owner)
             return;
         if constexpr (B == DdlaBackend::CPU) {
-            DDLA_CHECK(ddlaMemset(h, v, 0, static_cast<std::size_t>(nr + 1) * sizeof(T)));
             if (nr) {
-                if (lower)
-                    blas_impl::geam_run<B, T>(h, 'C', 'C', nr, 1, T(1), a + triangle_offset(lower, ld, 0, localj),
-                                              ld, T(0), a + triangle_offset(lower, ld, 0, localj), ld, v,
-                                              nr);
-                else
-                    DDLA_CHECK(ddlaMemcpy(h, v, a + triangle_offset(lower, ld, 0, localj),
-                                          static_cast<std::size_t>(nr) * sizeof(T)));
+                const T* column = a + triangle_offset(lower, ld, 0, localj);
+                if (lower) {
+                    for (int i = 0; i < nr; ++i)
+                        v[i] = detail::host_conj(column[std::size_t(i) * ld]);
+                } else {
+                    std::copy_n(column, nr, v);
+                }
             }
-            DDLA_CHECK(ddlaMemset(h, norm_work, 0, sizeof(R)));
             if (tail)
-                blas_impl::nrm2_run<B, T>(h, tail, v, 1, norm_work);
-            DDLA_CHECK(ddlaMemcpy(h, packet, norm_work, sizeof(R)));
-            T endpoint = 0;
-            if (mr == pivot_owner)
-                DDLA_CHECK(ddlaMemcpy(h, &endpoint, v + tail, sizeof(T)));
+                blas_impl::nrm2_run<B, T>(h, tail, v, 1, packet);
+            const T endpoint = mr == pivot_owner ? v[tail] : T(0);
             packet[1] = std::real(endpoint);
             packet[2] = std::imag(endpoint);
         } else {
@@ -503,15 +499,18 @@ void factor_one(const DdlaHandle_t& h, int j, T* a, bool lower, int nb, int ld, 
     R xnorm = 0;
     T alpha = 0;
     if (mc == owner) {
-        MPI_CHECK(MPI_Allgather(packet, 3, std::is_same<R, double>::value ? MPI_DOUBLE : MPI_FLOAT, gathered,
-                                3, std::is_same<R, double>::value ? MPI_DOUBLE : MPI_FLOAT,
-                                lower ? h->row_comm : h->col_comm));
+        const R* packets = packet;
+        if (pr > 1) {
+            const auto type = std::is_same<R, double>::value ? MPI_DOUBLE : MPI_FLOAT;
+            MPI_CHECK(MPI_Allgather(packet, 3, type, gathered, 3, type, lower ? h->row_comm : h->col_comm));
+            packets = gathered;
+        }
         for (int r = 0; r < pr; ++r)
-            xnorm = std::hypot(xnorm, gathered[3 * r]);
+            xnorm = std::hypot(xnorm, packets[3 * r]);
         if constexpr (std::is_same<T, R>::value)
-            alpha = gathered[3 * pivot_owner + 1];
+            alpha = packets[3 * pivot_owner + 1];
         else
-            alpha = T(gathered[3 * pivot_owner + 1], gathered[3 * pivot_owner + 2]);
+            alpha = T(packets[3 * pivot_owner + 1], packets[3 * pivot_owner + 2]);
     }
     T t = 0, denominator = 1;
     R beta = std::real(alpha), beta_for_v = 1;
@@ -579,7 +578,8 @@ void factor_one(const DdlaHandle_t& h, int j, T* a, bool lower, int nb, int ld, 
     });
     // Tau occupies the first inactive V entry (or U[0] when nr reaches
     // capacity). The copy completes on the stream before that slot is reused.
-    commBcast<B>(h, (lower ? CommScope::Col : CommScope::Row), v, nr + 1, owner);
+    if (pc > 1)
+        commBcast<B>(h, lower ? CommScope::Col : CommScope::Row, v, nr + 1, owner);
     DDLA_CHECK(ddlaMemcpy(h, tau, v + nr, sizeof(T)));
 }
 
@@ -602,7 +602,8 @@ void transpose_vector(const DdlaHandle_t& h, const T* src, int ls, T* dst, int l
         else
             DDLA_CHECK(ddlaMemcpy(h, dst, src, static_cast<std::size_t>(count) * sizeof(T)));
     }
-    commBcast<B>(h, reverse ? (lower ? CommScope::Col : CommScope::Row) : (lower ? CommScope::Row : CommScope::Col), dst, count, reverse ? mr : mc);
+    if (pr > 1)
+        commBcast<B>(h, reverse ? (lower ? CommScope::Col : CommScope::Row) : (lower ? CommScope::Row : CommScope::Col), dst, count, reverse ? mr : mc);
 }
 
 // A strict off-diagonal rectangle contributes to both vector layouts. Only
@@ -715,20 +716,14 @@ void triangle_update(const DdlaHandle_t& h, int lo, int hi, int pending, T* a, b
     triangle_update<B, T>(h, mid, hi, pending, a, lower, nb, ld, pr, pc, mr, mc, rows, lr, cols, lc);
 }
 
-// The scratch of reduce on the logical grid of TriangleLayout (lr x lc local, swapped
-// for the stored lower triangle).  Backend, in carving order: the pending rows [V|U]
-// (lr x 2*cap) and columns [Uc|Vc] (lc x 2*cap), the A v partials and their sum (ly
-// each: the column layout's lc for the full matrix on a square GPU grid, else lr), the
-// dot partials and sums (2*cap each), the column-layout partials and sums (lc each,
-// stored triangle), the partial vectors of the GPU triangle tiles (stored triangle off
-// the square-grid diagonal), the norm packets (4 * (pr + 1)), the packed diagonals
-// (2n), the device invalid flag (native CCL), then the vector transposes' (n x 1).
-// Host: the gathered norm packets (3 * pr).
+// The pending [V|U] panels and the matrix-vector products use logical row and
+// column distributions. AllReduce replaces each local partial in-place. Only
+// GPUs need separate norm packets and a device copy of the packed diagonals.
 template <class T>
 void reduce_workspace_size(const DdlaHandle_t& h, const spectral_impl::HetrdPlan& p,
                            std::size_t* backend_bytes, std::size_t* host_bytes) {
     using R = typename real_type<T>::type;
-    constexpr std::size_t cap = 32;
+    const int cap = std::min(32, std::max(1, p.n - 1));
     const bool lower = p.stored_only && p.uplo == 'L';
     const int pr = lower ? p.pc : p.pr, pc = lower ? p.pr : p.pc, mr = lower ? p.mc : p.mr,
               mc = lower ? p.mr : p.mc;
@@ -739,24 +734,40 @@ void reduce_workspace_size(const DdlaHandle_t& h, const spectral_impl::HetrdPlan
     const std::size_t ldr = lower ? lc : lr, ldc = lower ? lr : lc;
     const bool tiles = p.stored_only && p.backend == DdlaBackend::GPU && (pr != pc || mr != mc);
     std::size_t transpose = 0;
-    spectral_impl::ptranspose_vectors_workspace_size<T>(h, p.n, 1, nb, &transpose);
+    if (pr != pc)
+        spectral_impl::ptranspose_vectors_workspace_size<T>(h, p.n, 1, nb, &transpose);
     *backend_bytes =
-        padded_bytes<T>(lr * 2 * cap) + padded_bytes<T>(lc * 2 * cap) + 2 * padded_bytes<T>(ly) +
-        2 * padded_bytes<T>(2 * cap) + (p.stored_only ? 2 * padded_bytes<T>(lc) : 0) +
+        padded_bytes<T>(lr * 2 * cap) + padded_bytes<T>(lc * 2 * cap) + padded_bytes<T>(ly) +
+        padded_bytes<T>(2 * cap) + (p.stored_only ? padded_bytes<T>(lc) : 0) +
         (tiles ? padded_bytes<T>(ldr * ((ldc + 31) / 32)) + padded_bytes<T>(ldc * ((ldr + 31) / 32)) : 0) +
-        padded_bytes<R>(4 * (std::size_t(pr) + 1)) + padded_bytes<R>(2 * std::size_t(p.n)) + transpose;
+        (p.backend == DdlaBackend::GPU ? padded_bytes<R>(4 * (std::size_t(pr) + 1)) +
+                                         padded_bytes<R>(2 * std::size_t(p.n)) : 0) + transpose;
 #if defined(DDLA_USE_CCL)
     if (p.backend == DdlaBackend::GPU && h->communication() == DdlaCommunication::CCL)
         *backend_bytes += padded_bytes<int>(1);
 #endif
-    *host_bytes = padded_bytes<R>(3 * std::size_t(pr));
+    *host_bytes = pr > 1 && (p.backend == DdlaBackend::CPU || p.communication != DdlaCommunication::CCL)
+        ? padded_bytes<R>(3 * std::size_t(pr)) : 0;
+}
+
+// Apply y -= left * (right^H * x) to this rank's contribution before AllReduce.
+template <DdlaBackend B, class T>
+inline void apply_pending_correction(const DdlaHandle_t& h, int pending, int nout, int nin,
+                                     const T* left, int ld_left, const T* right, int ld_right,
+                                     const T* x, T* dot, T* y) {
+    if (!pending || !nin)
+        return;
+    const int width = 2 * pending;
+    blas_impl::gemv_run<B, T>(h, 'C', nin, width, T(1), right, ld_right, x, 1, T(0), dot, 1);
+    if (nout)
+        blas_impl::gemv_run<B, T>(h, 'N', nout, width, T(-1), left, ld_left, dot, 1, T(1), y, 1);
 }
 
 template <bool StoredOnly, DdlaBackend B, class T>
 void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* tau,
             typename real_type<T>::type* de, spectral_impl::HetrdResources& resources, void* backend_work,
             std::size_t backend_bytes, void* host_work, std::size_t host_bytes) {
-    constexpr int cap = 32;
+    const int cap = std::min(32, std::max(1, n - 1));
     const bool lower = StoredOnly && uplo == 'L';
     int pr, pc, mr, mc;
     ddlaGetGridDims(h, pr, pc);
@@ -773,16 +784,17 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
     char* w = base;
     T* rows = take<T>(w, std::size_t(lr) * 2 * cap);
     T* cols = take<T>(w, std::size_t(lc) * 2 * cap);
-    T* yp = take<T>(w, ly);
     T* y = take<T>(w, ly);
-    T* dotp = take<T>(w, 2 * cap);
     T* dot = take<T>(w, 2 * cap);
-    T* ycp = take<T>(w, StoredOnly ? lc : 0);
     T* yc = take<T>(w, StoredOnly ? lc : 0);
     T* partial_r = take<T>(w, tiles ? std::size_t(ldr) * ((ldc + 31) / 32) : 0);
     T* partial_c = take<T>(w, tiles ? std::size_t(ldc) * ((ldr + 31) / 32) : 0);
-    R* norm_work = take<R>(w, 4 * (std::size_t(pr) + 1));
-    R* packed = take<R>(w, std::size_t(2) * n);
+    R* norm_work = nullptr;
+    R* packed = de;
+    if constexpr (B == DdlaBackend::GPU) {
+        norm_work = take<R>(w, 4 * (std::size_t(pr) + 1));
+        packed = take<R>(w, std::size_t(2) * n);
+    }
     int* invalid = nullptr;
 #if defined(DDLA_USE_CCL)
     if constexpr (B == DdlaBackend::GPU)
@@ -791,9 +803,9 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
     assert(static_cast<std::size_t>(w - base) <= backend_bytes);
     void* const transpose_work = w;
     const std::size_t transpose_bytes = backend_bytes - static_cast<std::size_t>(w - base);
-    char* hw = static_cast<char*>(host_work);
-    R* gathered = take<R>(hw, std::size_t(3) * pr);
-    assert(static_cast<std::size_t>(hw - static_cast<char*>(host_work)) <= host_bytes);
+    R* gathered = static_cast<R*>(host_work);
+    assert(pr == 1 || (B == DdlaBackend::GPU && h->communication() == DdlaCommunication::CCL) ||
+           padded_bytes<R>(std::size_t(3) * pr) <= host_bytes);
     (void)host_bytes;
     detail::agree_local(h,"one-stage eigensolver", [&] {
         resources.begin_reduction();
@@ -855,22 +867,16 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
         factor_one<B, T>(h, j, a, lower, nb, ld, pr, pc, mr, mc, v, tau + j - 1, norm_work, gathered, invalid);
         transpose_vector<B, T>(h, v, lr, vc, lc, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes);
         if constexpr (StoredOnly) {
-            triangle_av<B, T>(h, j, a, lower, nb, ld, pr, pc, mr, mc, v, vc, yp, ycp, partial_r, ldr, partial_c, ldc);
-            // Pending corrections are a full Hermitian product, independent of
-            // which half stores A. Apply local column contributions before SUM.
-            if (pending && nc) {
-                blas_impl::gemv_run<B, T>(h, 'C', nc, 2 * pending, T(1), cols, lc, vc, 1, T(0), dotp, 1);
-                if (nr)
-                    blas_impl::gemv_run<B, T>(h, 'N', nr, 2 * pending, T(-1), rows, lr, dotp, 1, T(1), yp, 1);
-            }
-            commAllReduce<B>(h, (lower ? CommScope::Col : CommScope::Row), yp, y, nr, cclSum);
-            commAllReduce<B>(h, (lower ? CommScope::Row : CommScope::Col), ycp, yc, nc, cclSum);
+            triangle_av<B, T>(h, j, a, lower, nb, ld, pr, pc, mr, mc, v, vc, y, yc, partial_r, ldr, partial_c, ldc);
+            apply_pending_correction<B>(h, pending, nr, nc, rows, lr, cols, lc, vc, dot, y);
+            if (pc > 1) commAllReduce<B>(h, lower ? CommScope::Col : CommScope::Row, y, y, nr, cclSum);
+            if (pr > 1) commAllReduce<B>(h, lower ? CommScope::Row : CommScope::Col, yc, yc, nc, cclSum);
             transpose_vector<B, T>(h, yc, lc, y, lr, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes, true, true);
             if (nr)
-                blas_impl::dotc_run<B, T>(h, nr, v, 1, y, 1, dotp);
+                blas_impl::dotc_run<B, T>(h, nr, v, 1, y, 1, dot);
             else
-                DDLA_CHECK(ddlaMemset(h, dotp, 0, sizeof(T)));
-            commAllReduce<B>(h, (lower ? CommScope::Row : CommScope::Col), dotp, dot, 1, cclSum);
+                DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
+            if (pr > 1) commAllReduce<B>(h, lower ? CommScope::Row : CommScope::Col, dot, dot, 1, cclSum);
             form_u<B, T>(h, nr, v, y, tau + j - 1, dot, u);
             transpose_vector<B, T>(h, u, lr, uc, lc, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes);
         } else {
@@ -878,52 +884,42 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
                 // A_current^H = A_base^H - Cols*Rows^H. Reduce the column
                 // layout, then form U there before its single reverse broadcast.
                 if (nr && nc)
-                    blas_impl::gemv_run<B, T>(h, 'C', nr, nc, T(1), a, ld, v, 1, T(0), yp, 1);
+                    blas_impl::gemv_run<B, T>(h, 'C', nr, nc, T(1), a, ld, v, 1, T(0), y, 1);
                 else if (nc)
-                    DDLA_CHECK(ddlaMemset(h, yp, 0, static_cast<std::size_t>(nc) * sizeof(T)));
-                if (pending && nr) {
-                    blas_impl::gemv_run<B, T>(h, 'C', nr, 2 * pending, T(1), rows, lr, v, 1, T(0), dotp, 1);
-                    if (nc)
-                        blas_impl::gemv_run<B, T>(h, 'N', nc, 2 * pending, T(-1), cols, lc, dotp, 1, T(1), yp,
-                                                  1);
-                }
-                commAllReduce<B>(h, CommScope::Col, yp, y, nc, cclSum);
+                    DDLA_CHECK(ddlaMemset(h, y, 0, static_cast<std::size_t>(nc) * sizeof(T)));
+                apply_pending_correction<B>(h, pending, nc, nr, cols, lc, rows, lr, v, dot, y);
+                if (pr > 1) commAllReduce<B>(h, CommScope::Col, y, y, nc, cclSum);
                 if (nc)
-                    blas_impl::dotc_run<B, T>(h, nc, vc, 1, y, 1, dotp);
+                    blas_impl::dotc_run<B, T>(h, nc, vc, 1, y, 1, dot);
                 else
-                    DDLA_CHECK(ddlaMemset(h, dotp, 0, sizeof(T)));
-                commAllReduce<B>(h, CommScope::Row, dotp, dot, 1, cclSum);
+                    DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
+                if (pc > 1) commAllReduce<B>(h, CommScope::Row, dot, dot, 1, cclSum);
                 form_u<B, T>(h, nc, vc, y, tau + j - 1, dot, uc);
                 if (nr) {
                     if (mr == mc)
                         DDLA_CHECK(ddlaMemcpy(h, u, uc, static_cast<std::size_t>(nr) * sizeof(T)));
-                    commBcast<B>(h, CommScope::Row, u, nr, mr);
+                    if (pc > 1) commBcast<B>(h, CommScope::Row, u, nr, mr);
                 }
             } else {
                 // One CPU rank holds the whole Hermitian trailing block. HEMV reads
                 // one triangle: half the memory traffic of the full GEMV, and it
                 // threads far better (n=6000 on 40 cores: 12.0 -> 3.2 s real).
                 if (nr && nc && B == DdlaBackend::CPU && pr == 1 && pc == 1)
-                    blas_impl::hemv_run<B, T>(h, 'L', nr, T(1), a, ld, vc, 1, T(0), yp, 1);
+                    blas_impl::hemv_run<B, T>(h, 'L', nr, T(1), a, ld, vc, 1, T(0), y, 1);
                 else if (nr && nc)
-                    blas_impl::gemv_run<B, T>(h, 'N', nr, nc, T(1), a, ld, vc, 1, T(0), yp, 1);
+                    blas_impl::gemv_run<B, T>(h, 'N', nr, nc, T(1), a, ld, vc, 1, T(0), y, 1);
                 else if (nr)
-                    DDLA_CHECK(ddlaMemset(h, yp, 0, static_cast<std::size_t>(nr) * sizeof(T)));
+                    DDLA_CHECK(ddlaMemset(h, y, 0, static_cast<std::size_t>(nr) * sizeof(T)));
                 // A_current = A_base - Rows*Cols^H. Apply each process column's
                 // correction before summing its partial Av; no separate coefficient
                 // reduction is needed (ELPA's local correction schedule).
-                if (pending && nc) {
-                    blas_impl::gemv_run<B, T>(h, 'C', nc, 2 * pending, T(1), cols, lc, vc, 1, T(0), dotp, 1);
-                    if (nr)
-                        blas_impl::gemv_run<B, T>(h, 'N', nr, 2 * pending, T(-1), rows, lr, dotp, 1, T(1), yp,
-                                                  1);
-                }
-                commAllReduce<B>(h, CommScope::Row, yp, y, nr, cclSum);
+                apply_pending_correction<B>(h, pending, nr, nc, rows, lr, cols, lc, vc, dot, y);
+                if (pc > 1) commAllReduce<B>(h, CommScope::Row, y, y, nr, cclSum);
                 if (nr)
-                    blas_impl::dotc_run<B, T>(h, nr, v, 1, y, 1, dotp);
+                    blas_impl::dotc_run<B, T>(h, nr, v, 1, y, 1, dot);
                 else
-                    DDLA_CHECK(ddlaMemset(h, dotp, 0, sizeof(T)));
-                commAllReduce<B>(h, CommScope::Col, dotp, dot, 1, cclSum);
+                    DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
+                if (pr > 1) commAllReduce<B>(h, CommScope::Col, dot, dot, 1, cclSum);
                 form_u<B, T>(h, nr, v, y, tau + j - 1, dot, u);
                 transpose_vector<B, T>(h, u, lr, uc, lc, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes);
             }
@@ -958,7 +954,8 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
     }
     int failed = 0;
     detail::agree_local(h,"one-stage eigensolver", [&] {
-        DDLA_CHECK(ddlaMemcpy(h, de, packed, static_cast<std::size_t>(2) * n * sizeof(R)));
+        if constexpr (B == DdlaBackend::GPU)
+            DDLA_CHECK(ddlaMemcpy(h, de, packed, static_cast<std::size_t>(2) * n * sizeof(R)));
         if (invalid)
             DDLA_CHECK(ddlaMemcpy(h, &failed, invalid, sizeof(int)));
         DDLA_CHECK(ddlaSynchronize(h));
@@ -1077,19 +1074,23 @@ template<class T>std::array<std::size_t,2> phetrd_staging_bytes(const DdlaHandle
         if(pr!=pc) {
             const auto g=ptranspose_vectors_geometry(h,p.backend,n,1,nb,reverse?lc:lr,reverse?lr:lc,false,lower!=reverse);
             pblas::staging_max(high,ptranspose_vectors_staging_bytes(h,g,sizeof(T)));
-        } else broadcast(num_loc(n,nb,reverse?mr:mc,0,pr));
+        } else if(pr>1) broadcast(num_loc(n,nb,reverse?mr:mc,0,pr));
     };
     for(int j=p.n-1;j>=1;--j) {
         const int nr=num_loc(j,nb,mr,0,pr),nc=num_loc(j,nb,mc,0,pc);
-        broadcast(std::size_t(nr)+1); // factor_one: packed V and tau, even nr=0
+        if(pc>1)broadcast(std::size_t(nr)+1); // factor_one: packed V and tau, even nr=0
         transpose(j,false);
         if(p.stored_only) {
-            reduce(nr);reduce(nc);transpose(j,true);reduce(1);transpose(j,false);
+            if(pc>1)reduce(nr);
+            if(pr>1){reduce(nc);reduce(1);}
+            transpose(j,true);transpose(j,false);
         } else if(pr==pc) {
-            reduce(nc);reduce(1);
-            if(nr)broadcast(nr); // adjoint_av's reverse U broadcast
+            if(pr>1)reduce(nc);
+            if(pc>1){reduce(1);broadcast(nr);} // adjoint_av's reverse U broadcast
         } else {
-            reduce(nr);reduce(1);transpose(j,false);
+            if(pc>1)reduce(nr);
+            if(pr>1)reduce(1);
+            transpose(j,false);
         }
     }
     return high;
