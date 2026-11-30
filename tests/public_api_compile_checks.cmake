@@ -25,6 +25,8 @@ void client(ddla::DdlaHandle_t h) {
     ddla::rscl(h,0,1.,p,1);
     ddla::rscl<std::complex<double>>(h,0,2.,z,1);
     ddla::rscl(h,0,std::complex<float>(2,1),c,1);
+    ddla::pgemr2d(h,0,0,p,1,1,nullptr,p,1,1,nullptr);
+    ddla::pgemr2d<std::complex<double>>(h,0,0,z,1,1,nullptr,z,1,1,nullptr,h,h);
     ddla::gelqf(h,0,0,p,1,p);
     ddla::gerqf<std::complex<double>>(h,0,0,z,1,z);
     ddla::pgelqf(h,0,0,p,nullptr,p,info);
