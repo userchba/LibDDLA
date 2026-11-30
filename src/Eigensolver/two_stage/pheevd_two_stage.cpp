@@ -295,19 +295,6 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
                                 : p.engine == PheevdEngine::AccumHost ? Phb2stOutput::Sink
                                                                       : Phb2stOutput::History,
                                 sink);
-        // Short streams need no storage beyond their complete record count;
-        // a sink also keeps one step of the existing publication look-ahead.
-        // Larger streams retain the original bounded-ring capacities.
-        if (p.chase.local.bounded)
-        {
-            const auto lookahead =
-                p.chase.output == Phb2stOutput::Sink ? static_cast<long long>(n) / (p.band + 1) + 2 : 0;
-            p.chase.local.record_capacity =
-                std::min(p.chase.local.record_capacity, std::max(1LL, p.chase.rotations + lookahead));
-        }
-        if (p.chase.output == Phb2stOutput::History && p.chase.spatial.ring_capacity)
-            p.chase.spatial.ring_capacity =
-                std::min(p.chase.spatial.ring_capacity, std::max(1LL, p.chase.rotations));
         if (reduction_backend == DdlaBackend::GPU)
         {
             p.chase.device_chase = true;
@@ -317,7 +304,7 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
             p.chase.team.consumers = false;
             p.chase.team.elastic = false;
             p.chase.team.ring_request = p.chase.output == Phb2stOutput::History
-                                           ? p.chase.local.record_capacity : 1;
+                                           ? p.chase.local.record_capacity : 0;
         }
     }
     p.backup = detail::pheevd_reflector_backup_check<T>(h, n, A, da, Z, job == 'V' ? dz : nullptr, 'A', nev);

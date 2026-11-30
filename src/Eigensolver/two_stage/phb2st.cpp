@@ -1331,7 +1331,7 @@ struct ChaseTeam {
     bool has_handoff() const noexcept{return handoff_run||bool(handoff);}
     void publish(long long end) const {if(handoff_run)handoff_run(handoff_context,end);else handoff(end);}
     bool profile=false,prefault=false;
-    long long batch_records = detail::DistributedHistory<T>::chunk_size;
+    long long batch_records = 0;
     bool is_member = true;       // node_rank < participants
     int members = 1;             // participants * tpr
     ChaseTeamControl* ctl = nullptr;
@@ -1339,7 +1339,7 @@ struct ChaseTeam {
     T* band = nullptr;                        // (kd+1)*n, column-major
     typename real_type<T>::type* dc = nullptr;   // n+2
     T* wc = nullptr;                          // n+2
-    hb2st_rot<T>* rots = nullptr;             // n^2/2 + 64 slots
+    hb2st_rot<T>* rots = nullptr;             // capacity slots when rotations are consumed
     typename real_type<T>::type* diag_array = nullptr;   // n
     typename real_type<T>::type* e_arr = nullptr;   // n (slot n-1 unused)
     T* ph_arr = nullptr;                      // n
@@ -1402,24 +1402,6 @@ inline bool chase_team_prefault_enabled()
 constexpr std::size_t kChaseRingGuardWords = 512;
 constexpr unsigned long long kChaseRingGuardPattern = 0xA5C3E1F00F1E3C5Aull;
 
-// Eigenvalue-only runs (jobz = 'N') read none of the rotation stream, so their chase window need not hold it: the record area
-// is a ring of DDLA_EIG_CHASE_RING_RECORDS slots (default 8 x 262144 = 6.3 MB x 8 = ~50 MB of real doubles instead of
-// n^2/2 x 24 B, i.e. 19 GB at n=40000), written round-robin.  Runs that keep or consume the stream never ask for a ring.
-// A ring must hold several steps (a step records up to n/(kd+1)+2 slots): never below 4 steps.  0 disables the ring (A/B).
-inline long long chase_ring_records(int n, int kd)
-{
-    const long long maxt = static_cast<long long>(n) / (kd + 1) + 2;
-    long long rec = 8LL * 262144;
-    if (const char* s = std::getenv("DDLA_EIG_CHASE_RING_RECORDS")) {
-        if (*s != '\0') {
-            const long long v = std::strtoll(s, nullptr, 10);
-            if (v <= 0) return 0;
-            rec = v;
-        }
-    }
-    return std::max(rec, 4 * maxt);
-}
-
 // Split the handle's communicator into node groups, allocate the shared
 // window (the node leader allocates, all ranks query). reset_run stages
 // the gathered band after preparation.  Collective over handle->comm and node_comm.
@@ -1438,7 +1420,7 @@ bool chase_team_setup(const DdlaHandle_t& handle,
     tm.node_comm = split;
     // the allocation-failure fallback only works if a failed
     // MPI_Win_allocate_shared RETURNS instead of aborting the job (the
-    // window is n^2/2 * 24 B -- ~19 GB at n=40000)
+    // window may exceed the node's shared-memory limit)
     MPI_Comm_set_errhandler(tm.node_comm, MPI_ERRORS_RETURN);
     tm.myid = handle->myid;
     MPI_Comm_rank(split, &tm.node_rank);
@@ -1461,12 +1443,12 @@ bool chase_team_setup(const DdlaHandle_t& handle,
         return false;
     }
 
-    // the record area: the whole stream (n^2/2 + 64 slots) or, when the caller asked for a ring and it is smaller, the
-    // ring.  The leader's value defines the layout for the whole node.
-    long long ring_in[3] = {plan.ring_request, plan.consumers ? 1 : 0, plan.elastic ? 1 : 0};
-    MPI_Bcast(ring_in, 3, MPI_LONG_LONG, 0, tm.node_comm);
+    // Only a chase with a consumer needs rotation storage. The node leader
+    // defines whether it keeps a ring or the complete stream.
+    long long ring_in[4] = {plan.ring_request, plan.consumers, plan.elastic, plan.records};
+    MPI_CHECK(MPI_Bcast(ring_in, 4, MPI_LONG_LONG, 0, tm.node_comm));
     const long long ring = ring_in[0];
-    const long long full_capacity = static_cast<long long>(n) * n / 2 + 64;
+    const long long full_capacity = ring_in[3] ? static_cast<long long>(n) * n / 2 + 64 : 0;
     tm.ring_records = (ring > 0 && ring < full_capacity) ? ring : 0;
     tm.ring_consumers = (tm.ring_records > 0 && ring_in[1] != 0) ? tm.node_size : 0;
     // an elastic ring needs its consumers' watermarks: without them it is just a plain window
@@ -1546,7 +1528,7 @@ bool chase_team_setup(const DdlaHandle_t& handle,
     tm.consumed = reinterpret_cast<ChaseTeamFlag*>(p + off_cons);
     tm.dc = reinterpret_cast<typename real_type<T>::type*>(p + off_dc);
     tm.wc = reinterpret_cast<T*>(p + off_wc);
-    tm.rots = reinterpret_cast<hb2st_rot<T>*>(p + off_rots);
+    tm.rots = tm.capacity ? reinterpret_cast<hb2st_rot<T>*>(p + off_rots) : nullptr;
     tm.diag_array = reinterpret_cast<typename real_type<T>::type*>(p + off_d);
     tm.guard = tm.ring_records > 0 ? reinterpret_cast<unsigned long long*>(
                                          tm.elastic ? p + off_rots + static_cast<std::size_t>(tm.ring_records) * sizeof(hb2st_rot<T>) : p + off_guard)
@@ -1628,7 +1610,7 @@ void chase_team_teardown(ChaseTeam<T>& tm)
 // bit-identity argument); only the work division differs.  After the last
 // step's barrier the leader (m == 0) runs host_chase_tail into the window's
 // d/e/phase arrays; a closing barrier lets every member copy them out.
-template <typename T>
+template <typename T, bool KeepRecords>
 void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
 {
     using rt = typename real_type<T>::type;
@@ -1703,14 +1685,14 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
                                    ? (j2t - (j1m - 1) + kd1 - 1) / kd1 : 0;
             const int t_n = (n > j1m - 1)
                                 ? (n - (j1m - 1) + kd1 - 1) / kd1 : 0;
-            const int nrec = std::min(t_span, t_n);
+            const int nrec = KeepRecords ? std::min(t_span, t_n) : 0;
             const long long stepbase = base;
             // record slot of step slot t: the stream position itself, or its position in the ring (a step never records more
             // than a quarter of the ring, so one wrap-around subtraction suffices); one division per step
             // An elastic ring is left for good at switch_pos (set by member 0 at the end of the step before it, ahead of the barrier every
             // member passed): from there on position g sits at ext_offset + (g - switch_pos) and never wraps.
-            const long long sw = v.elastic ? ctl->switch_pos.v.load(std::memory_order_acquire) : std::numeric_limits<long long>::max();
-            const bool in_ring = ring_R > 0 && stepbase < sw;
+            const long long sw = KeepRecords && v.elastic ? ctl->switch_pos.v.load(std::memory_order_acquire) : std::numeric_limits<long long>::max();
+            const bool in_ring = KeepRecords && ring_R > 0 && stepbase < sw;
             const long long rbase = in_ring ? stepbase % ring_R : (ring_R > 0 ? v.ext_offset + (stepbase - sw) : stepbase);
             auto slot_of = [rbase, ring_R, in_ring](int t) -> long long {
                 const long long s = rbase + t;
@@ -1805,7 +1787,7 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
                     }
                 }
                 // ---- record the Q rotation into its fixed slot ----
-                if (slot >= 0) {
+                if (KeepRecords && slot >= 0) {
                     hb2st_rot<T> rec{};  // value-init: zero the padding after j0
                     rec.j0 = idx;
                     rec.c = dc[idx];
@@ -1954,14 +1936,16 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
                     late_read(j1m - 1, nr_new == 1, nrec > 0 ? slot_of(0) : -1);
                     do_create(j1m - 1, nullptr, nullptr);
                 }
-                for (int t = nr_new; t < nrec; ++t) {
-                    const int idx = j1m - 1 + t * kd1;
-                    hb2st_rot<T> rec{};  // value-init: zero the padding after j0
-                    rec.j0 = idx;
-                    rec.c = dc[idx];
-                    if constexpr (is_real_v<T>) rec.s = wc[idx];
-                    else                        rec.s = std::conj(wc[idx]);
-                    chase_record_store(rots,slot_of(t),rec);
+                if constexpr (KeepRecords) {
+                    for (int t = nr_new; t < nrec; ++t) {
+                        const int idx = j1m - 1 + t * kd1;
+                        hb2st_rot<T> rec{};  // value-init: zero the padding after j0
+                        rec.j0 = idx;
+                        rec.c = dc[idx];
+                        if constexpr (is_real_v<T>) rec.s = wc[idx];
+                        else                        rec.s = std::conj(wc[idx]);
+                        chase_record_store(rots,slot_of(t),rec);
+                    }
                 }
                 if (prof) c_tail += chase_cycles() - tt;
             }
@@ -2000,14 +1984,15 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
                 c_barrier += chase_cycles() - tb;
                 ++prof_steps;
             }
-            if (m == 0)
-                ctl->progress.v.store(stepbase + nrec, std::memory_order_release);
-            if (v.has_handoff() && (stepbase+nrec-handed >= v.batch_records || (i==n-2 && k==2))) {
-                // Each rank's original application thread enters MPI. Extra
-                // numerical members wait; no shared slot can be overwritten.
-                if (m % v.tpr == 0) v.publish(stepbase+nrec);
-                handed=stepbase+nrec;
-                if (!barrier()) return;
+            if constexpr (KeepRecords) {
+                if (m == 0)
+                    ctl->progress.v.store(stepbase + nrec, std::memory_order_release);
+                if (v.has_handoff() && (stepbase+nrec-handed >= v.batch_records || (i==n-2 && k==2))) {
+                    // Every rank's application thread enters MPI before slots can be reused.
+                    if (m % v.tpr == 0) v.publish(stepbase+nrec);
+                    handed=stepbase+nrec;
+                    if (!barrier()) return;
+                }
             }
 
             nr_old = nr_new - (exit_ ? 1 : 0);
@@ -2046,6 +2031,13 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
                     ru1.ru_majflt - ru0.ru_majflt,
                     ru1.ru_nivcsw - ru0.ru_nivcsw);
     }
+}
+
+template <typename T>
+void host_chase_team(const ChaseTeam<T>& team, int n, int kd, int member)
+{
+    if (team.rots) host_chase_team<T, true>(team, n, kd, member);
+    else           host_chase_team<T, false>(team, n, kd, member);
 }
 
 // Run the team on this node: the rank's main thread is member
@@ -2212,7 +2204,7 @@ public:
         // MPI_Aint-addressable mapping.
         if(!wanted())return;using R=typename real_type<T>::type;
         const long double n=p.n,full=n*n/2+64,ring=static_cast<long double>(p.ring_request);
-        const long double records=p.elastic?2*full+kChaseRingGuardWords:ring>0&&ring<full?ring:full;
+        const long double records=!p.records?0:p.elastic?2*full+kChaseRingGuardWords:ring>0&&ring<full?ring:full;
         const long double bytes=records*sizeof(hb2st_rot<T>)+(p.band+1.0L)*n*sizeof(T)+(n+2)*(sizeof(R)+sizeof(T))+
             n*(2*sizeof(R)+sizeof(T))+kChaseRingGuardWords*sizeof(unsigned long long)+
             (static_cast<long double>(p.participants)*p.tpr+p.node_size+16)*128+127;
@@ -2227,7 +2219,7 @@ public:
     void reset_run(const T* band) override {
         assert(available_);MPI_CHECK(MPI_Barrier(team_.node_comm));
         if(team_.node_rank==0){const auto count=(std::size_t(p_.band)+1)*std::size_t(p_.n);
-            std::memcpy(team_.band,band,count*sizeof(T));
+            if(band!=team_.band) std::memcpy(team_.band,band,count*sizeof(T));
             if constexpr(!is_real_v<T>)for(int col=0;col<p_.n;++col){auto& x=team_.band[std::size_t(col)*(p_.band+1)+p_.band];x=T(x.real(),0);}
             std::fill_n(team_.dc,std::size_t(p_.n)+2,typename real_type<T>::type(0));std::fill_n(team_.wc,std::size_t(p_.n)+2,T(0));
             team_.ctl->progress.v.store(0,std::memory_order_relaxed);team_.ctl->switch_pos.v.store(std::numeric_limits<long long>::max(),std::memory_order_relaxed);
@@ -2455,14 +2447,20 @@ Phb2stPlan phb2st_policy(const DdlaHandle_t& h,const Phb2stBandPlan& b,const Phb
             throw std::invalid_argument("phb2st: band is too wide for distributed storage");
     });
     p.input=b;p.output=output;p.sink=sink;p.spatial_enabled=topology.groups()>1;p.spatial=phb2st_spatial_geometry(h,b,topology,output==Phb2stOutput::History,output==Phb2stOutput::Sink,sink.chunk);
-    detail::ChaseCursor cursor(b.n,b.band);while(!cursor.done())cursor.next();p.rotations=cursor.base;
-    const auto maxt=static_cast<long long>(b.n)/(b.band+1)+2;const long long batch=detail::DistributedHistory<float>::chunk_size;
+    p.rotations=p.spatial.rotations;
+    const auto maxt=static_cast<long long>(b.n)/(b.band+1)+2;const long long batch=p.spatial.batch;
     p.local.n=b.n;p.local.band=b.band;p.local.records=output!=Phb2stOutput::None;
     p.local.bounded=output==Phb2stOutput::History||output==Phb2stOutput::Sink;
     p.local.record_capacity=output==Phb2stOutput::History?std::max(batch+maxt,4*maxt):0;
     if(output==Phb2stOutput::Sink){const auto chunks=std::max(std::size_t(8),chase_size_add(std::size_t(sink.chunk),std::size_t(2*maxt)+std::size_t(sink.chunk)-1)/std::size_t(sink.chunk));
         const auto cap=chase_size_mul(chunks,std::size_t(sink.chunk));if(cap>std::size_t(LLONG_MAX))throw std::overflow_error("phb2st: sink ring exceeds int64");
         p.local.record_capacity=static_cast<long long>(cap);}
+    // A short stream fits in its entirety. A threaded sink also reserves
+    // the next chase step for its producer/consumer watermark.
+    if(p.local.bounded) {
+        const auto limit=p.rotations+(output==Phb2stOutput::Sink?maxt:0);
+        p.local.record_capacity=std::min(p.local.record_capacity,std::max(1LL,limit));
+    }
     p.local.threads=p.local.bounded?1:chase_thread_count();
     auto& t=p.team;t.n=b.n;t.band=b.band;t.node_rank=topology.node_rank();t.node_size=topology.node_size();
     const int workers=h->host_threads;
@@ -2476,7 +2474,7 @@ Phb2stPlan phb2st_policy(const DdlaHandle_t& h,const Phb2stBandPlan& b,const Phb
         if(cap<=0)cap=std::max(1,4/t.tpr);t.participants=std::min(t.node_size,cap);}
     t.enabled=chase_team_enabled()&&!p.spatial_enabled;t.profile=eig_profile_enabled();t.prefault=chase_team_prefault_enabled();
     t.debug_maps=std::getenv("DDLA_EIG_CHASE_TEAM_DEBUG_MAPS")!=nullptr;t.fallback_threads=p.local.threads;t.sink_roles=sink.roles_in_team?sink.max_roles:0;
-    t.ring_request=output==Phb2stOutput::None?chase_ring_records(b.n,b.band):p.local.bounded?p.local.record_capacity:0;
+    t.records=p.local.records;t.ring_request=p.local.record_capacity;
     t.consumers=output==Phb2stOutput::Sink;t.elastic=false;
     const int signature[]={3143,b.n,b.band,int(output),int(b.backend),p.spatial.groups,t.enabled?1:0,p.local.threads,
         sink.ring_allowed?1:0,sink.roles_in_team?1:0};detail::agree_signature(h,"phb2st policy",signature);
@@ -2526,30 +2524,38 @@ template<DdlaBackend B,class T>void phb2st_run(const DdlaHandle_t& h,const Phb2s
     phase_count=0;if(!p.input.n)return;const auto& b=p.input;const auto& grid=*static_cast<const SpatialGrid*>(p.spatial.topology);
     if(p.spatial_enabled){phb2st_spatial_run<B,T>(h,p.spatial,A,d,e,resources.history(),phases,phase_count,sink,
         backend_work,backend_bytes,host_work,host_bytes);return;}
-    // The band, then one region: the gather's scratch, then the replicated
-    // chase's record ring and scratch.
+    auto* team=resources.team();assert(team);
     char* const host_base=static_cast<char*>(host_work);char* hw=phb2st_band_align(host_base);
-    const std::size_t band_count=phb2st_band_count(b);T* band=detail::take<T>(hw,band_count);
+    T* band=team->available()?team->band_data():detail::take<T>(hw,phb2st_fallback_band_count(p));
     const std::size_t rest=host_bytes-std::size_t(hw-host_base);
     phb2st_spatial_gather_run<B,T>(h,p.spatial,A,band,backend_work,backend_bytes,hw,rest);
-    auto* team=resources.team();assert(team);
+    auto broadcast_band=[&]{
+        std::size_t bytes=phb2st_band_count(b)*sizeof(T);auto* data=reinterpret_cast<unsigned char*>(band);
+        while(bytes){const auto count=int(std::min(bytes,std::size_t(INT_MAX)));MPI_CHECK(MPI_Bcast(data,count,MPI_BYTE,0,h->comm));data+=count;bytes-=count;}
+    };
+    auto broadcast_tridiagonal=[&]{
+        using R=typename real_type<T>::type;
+        MPI_CHECK(MPI_Bcast(d,b.n,detail::mpi_datatype<R>(),0,h->comm));
+        if(b.n>1) MPI_CHECK(MPI_Bcast(e,b.n-1,detail::mpi_datatype<R>(),0,h->comm));
+        if constexpr(!std::is_same<T,R>::value) {
+            phase_count=std::size_t(b.n-1);
+            if(phase_count) MPI_CHECK(MPI_Bcast(phases,b.n-1,detail::mpi_datatype<T>(),0,h->comm));
+        }
+    };
 #if DDLA_HAS_GPU
     if(p.device_chase) {
         if constexpr(B==DdlaBackend::GPU) {
-            T* reduced=band;hb2st_rot<T>* records=nullptr;long long capacity=0;
+            hb2st_rot<T>* records=nullptr;long long capacity=0;
             if(team->available()) {
-                team->reset_run(band);reduced=team->band_data();
+                team->reset_run(band);
                 const auto stream=team->stream();records=stream.records;capacity=stream.capacity;
             } else {
-                MPI_CHECK(MPI_Bcast(band,int(band_count),detail::mpi_datatype<T>(),0,h->comm));
+                broadcast_band();
                 if(p.output==Phb2stOutput::History){records=detail::take<hb2st_rot<T>>(hw,std::size_t(p.local.record_capacity));capacity=p.local.record_capacity;}
             }
-            resources.device_run(h,p,reduced,records,capacity);
-            if(h->myid==0)phase_count=host_chase_tail<T>(reduced,b.band,b.n,d,e,phases);
-            MPI_CHECK(MPI_Bcast(d,b.n,detail::mpi_datatype<typename real_type<T>::type>(),0,h->comm));
-            MPI_CHECK(MPI_Bcast(e,std::max(0,b.n-1),detail::mpi_datatype<typename real_type<T>::type>(),0,h->comm));
-            phase_count=std::is_same<T,typename real_type<T>::type>::value?0:std::size_t(std::max(0,b.n-1));
-            if(phase_count)MPI_CHECK(MPI_Bcast(phases,int(phase_count),detail::mpi_datatype<T>(),0,h->comm));
+            resources.device_run(h,p,band,records,capacity);
+            if(h->myid==0)phase_count=host_chase_tail<T>(band,b.band,b.n,d,e,phases);
+            broadcast_tridiagonal();
             return;
         }
     }
@@ -2565,13 +2571,17 @@ template<DdlaBackend B,class T>void phb2st_run(const DdlaHandle_t& h,const Phb2s
         void (*capture)(void*,long long)=[](void* pointer,long long end){auto& c=*static_cast<Handoff*>(pointer);MPI_CHECK(MPI_Barrier(c.topology.node));
             c.history.capture(c.handed,end,c.producer.records,c.producer.capacity);MPI_CHECK(MPI_Barrier(c.topology.node));c.handed=end;};
         try{team->run(sink,p.output==Phb2stOutput::History?&handoff:nullptr,p.output==Phb2stOutput::History?capture:nullptr,
-            detail::DistributedHistory<T>::chunk_size);}
+            resources.history().chunk_size);}
         catch(...){if(sink)sink->cancel_run();throw;}
         if(sink)sink->mark_chase_done();team->outputs_run(d,e,phases,phase_count,nullptr);
+    }else if(p.output==Phb2stOutput::None && h->nprocs>1) {
+        detail::agree_local(h->comm,"phb2st host chase",[&]{
+            if(!grid.local_rank) phb2st_host_run<T>(p.local,&team->workers(),band,d,e,nullptr,phases,
+                phase_count,nullptr,nullptr,nullptr,hw,rest);
+        });
+        broadcast_tridiagonal();
     }else{
-        // the node leader gathered the whole band (one group): replicate it
-        std::size_t bytes=band_count*sizeof(T);auto* data=reinterpret_cast<unsigned char*>(band);
-        while(bytes){const auto count=int(std::min(bytes,std::size_t(INT_MAX)));MPI_CHECK(MPI_Bcast(data,count,MPI_BYTE,0,h->comm));data+=count;bytes-=count;}
+        if(h->nprocs>1) broadcast_band();
         hb2st_rot<T>* local_records=p.local.bounded?detail::take<hb2st_rot<T>>(hw,std::size_t(p.local.record_capacity)):nullptr;
         const std::size_t local_bytes=host_bytes-std::size_t(hw-host_base);
         StreamWindow window;window.ring=p.local.record_capacity;window.consumed=&consumed;
@@ -2579,7 +2589,7 @@ template<DdlaBackend B,class T>void phb2st_run(const DdlaHandle_t& h,const Phb2s
         struct Publish {const Phb2stPlan& p;detail::DistributedHistory<T>& history;std::atomic<long long>& emitted;std::atomic<long long>& consumed;
             std::atomic<int>& aborted;long long handed=0;};Publish publish{p,resources.history(),emitted,consumed,aborted};
         auto emit=[](void* pointer,long long end,const hb2st_rot<T>* ring,bool last){auto& c=*static_cast<Publish*>(pointer);
-            if(c.p.output==Phb2stOutput::History){if(end-c.handed>=detail::DistributedHistory<T>::chunk_size||last){c.history.capture(c.handed,end,ring,c.p.local.record_capacity);c.handed=end;}}
+            if(c.p.output==Phb2stOutput::History){if(end-c.handed>=c.history.chunk_size||last){c.history.capture(c.handed,end,ring,c.p.local.record_capacity);c.handed=end;}}
             else if(c.p.output==Phb2stOutput::Sink){const auto maxt=static_cast<long long>(c.p.input.n)/(c.p.input.band+1)+2;c.emitted.store(end,std::memory_order_release);
                 while(end+maxt-c.consumed.load(std::memory_order_acquire)>c.p.local.record_capacity){if(c.aborted.load(std::memory_order_acquire))throw std::runtime_error("phb2st: sink aborted");std::this_thread::yield();}}};
         try{phb2st_host_run<T>(p.local,&team->workers(),band,d,e,local_records,phases,phase_count,nullptr,&publish,emit,hw,local_bytes);}

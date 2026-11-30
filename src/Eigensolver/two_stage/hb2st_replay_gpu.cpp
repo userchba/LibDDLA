@@ -235,7 +235,7 @@ template<class T>Hb2stReplayGpuPlan hb2st_replay_gpu_geometry(const DdlaHandle_t
     p.width=std::max(1,std::min(p.nev,static_cast<int>(std::max<std::size_t>(1,std::min<std::size_t>(512,target/(4*std::size_t(n)*sizeof(T)))))));
     if(p.width>=p.nb)p.width=(p.width/p.nb)*p.nb;
     if(panel_columns>0)p.width=std::max(1,std::min(p.width,panel_columns));
-    constexpr long long chunk=DistributedHistory<T>::chunk_size;
+    const long long chunk=distributed_history_chunk_size(total,p.P);
     p.record_capacity=static_cast<int>(std::min(chunk,std::max(0LL,total)));
     const int available=std::max(1,p.record_capacity);
     p.rcmax=replay_records>0?std::min(available,replay_records):available;p.pipeline=total>p.rcmax;
@@ -496,7 +496,7 @@ void hb2st_replay_gpu_run(const DdlaHandle_t& h,const Hb2stReplayGpuPlan& p,Hb2s
         int upload_slot=0;
         for(long long q=history.chunks();q-->0;) {
             DistributedHistoryHeader checkpoint;
-            const int fetched=static_cast<int>(std::min(DistributedHistory<T>::chunk_size,history.total-q*DistributedHistory<T>::chunk_size));
+            const int fetched=static_cast<int>(std::min(history.chunk_size,history.total-q*history.chunk_size));
             history.fetch(q,h->comm,records,&checkpoint,true);
             for(int end=fetched;end>0;) {
                 const int begin=std::max(0,end-rcmax),count=end-begin;

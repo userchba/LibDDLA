@@ -236,8 +236,8 @@ template<class T> struct SpatialRecords {
     std::size_t bound;   // records per exchange buffer: one history chunk plus a step
     hb2st_rot<T> *send=nullptr,*receive=nullptr;
     int *counts=nullptr,*displs=nullptr,*position=nullptr,*send_counts=nullptr,*send_displs=nullptr;
-    SpatialRecords(const SpatialGrid& g,const SpatialChase<T>& d,int n_,int kd_,char*& w):grid(g),domain(d),n(n_),kd(kd_),cursor(n,kd){
-        bound=detail::DistributedHistory<T>::chunk_size+static_cast<std::size_t>(n)/(kd+1)+2;
+    SpatialRecords(const SpatialGrid& g,const SpatialChase<T>& d,int n_,int kd_,std::size_t capacity,char*& w):grid(g),domain(d),n(n_),kd(kd_),cursor(n,kd){
+        bound=capacity;
         spatial_bytes(bound,sizeof(hb2st_rot<T>));
         send=detail::take<hb2st_rot<T>>(w,bound);receive=detail::take<hb2st_rot<T>>(w,bound);
         counts=detail::take<int>(w,grid.ranks);displs=detail::take<int>(w,grid.ranks);position=detail::take<int>(w,grid.ranks);
@@ -355,11 +355,20 @@ Phb2stSpatialPlan phb2st_spatial_geometry(const DdlaHandle_t&,const Phb2stBandPl
     p.offset=g.local_rank==0?std::max(0,p.core_lo-p.halo):p.core_lo;
     p.width=g.local_rank==0&&p.core_hi>p.core_lo?int(std::min<std::int64_t>(b.n,std::int64_t(p.core_hi)+p.halo))-p.offset:0;
     if(g.groups==1){p.core_lo=0;p.core_hi=g.local_rank==0?b.n:0;p.offset=0;p.width=p.core_hi;}
-    if((keep||sink)&&b.band>1&&b.n>2){const auto maxt=std::size_t(b.n)/(std::size_t(b.band)+1)+2;
-        const auto batch=std::size_t(detail::DistributedHistory<float>::chunk_size);p.chunk=sink?std::max(1LL,chunk):0;
-        const auto capacity=sink?std::max(chase_size_mul(8,std::size_t(p.chunk)),
-            chase_size_add(chase_size_add(std::size_t(p.chunk),batch),chase_size_mul(2,maxt))):chase_size_add(batch,maxt);
-        if(capacity>std::size_t(LLONG_MAX))throw std::overflow_error("phb2st: spatial ring exceeds int64");p.ring_capacity=static_cast<long long>(capacity);}
+    if(keep||sink) {
+        detail::ChaseCursor cursor(b.n,b.band);
+        while(!cursor.done()) cursor.next();
+        p.rotations=cursor.base;
+        p.batch=detail::distributed_history_chunk_size(p.rotations,g.ranks);
+        if(p.rotations) {
+            const auto maxt=std::size_t(b.n)/(std::size_t(b.band)+1)+2;
+            const auto batch=std::size_t(p.batch);
+            const auto sink_chunk=std::size_t(std::max(1LL,chunk));
+            const auto capacity=sink?std::max(chase_size_mul(8,sink_chunk),
+                chase_size_add(chase_size_add(sink_chunk,batch),chase_size_mul(2,maxt))):chase_size_add(batch,maxt);
+            p.ring_capacity=static_cast<long long>(std::min(capacity,std::size_t(p.rotations)));
+        }
+    }
     // The gather: every band entry this rank owns (all groups' columns),
     // and the entries of the core a leader assembles.
     spatial_visit(b.myprow,b.mypcol,0,b.n,b.band,b.nb,b.lld,b.nprows,b.npcols,0,0,[&](int,int,std::size_t){++p.indices;});
@@ -396,7 +405,7 @@ template<class T>void phb2st_spatial_workspace_size(const Phb2stSpatialPlan& p,s
         std::size_t main=8*detail::padded_bytes<int>(lists)+detail::padded_bytes<R>(std::size_t(p.width)+2)+detail::padded_bytes<T>(std::size_t(p.width)+2);
         if(p.node_rank==0)main+=detail::padded_bytes<unsigned char>(std::max(std::size_t(1),send_bytes))+
             detail::padded_bytes<unsigned char>(std::max(std::size_t(1),receive_bytes));
-        if(p.ring_capacity){const auto bound=std::size_t(detail::DistributedHistory<T>::chunk_size)+std::size_t(b.n)/(std::size_t(b.band)+1)+2;
+        if(p.ring_capacity){const auto bound=std::size_t(std::min(p.ring_capacity,p.batch+static_cast<long long>(b.n)/(b.band+1)+2));
             spatial_bytes(bound,sizeof(hb2st_rot<T>));main+=2*detail::padded_bytes<hb2st_rot<T>>(bound)+5*detail::padded_bytes<int>(ranks);}
         const std::size_t tail=2*detail::padded_bytes<int>(ranks)+detail::padded_bytes<T>(std::max(std::size_t(1),2*std::size_t(p.core_hi-p.core_lo)))+
             detail::padded_bytes<T>(2*std::size_t(b.n));
@@ -449,7 +458,8 @@ template<DdlaBackend B,class T>void phb2st_spatial_run(const DdlaHandle_t& h,con
     domain.context=&halo;domain.before_run=[](void* c,T* a,R* d,T* x){static_cast<SpatialHalo<T>*>(c)->before(a,d,x);};
     domain.finish_run=[](void* c,T* a,R* d,R* e,T* ph){return static_cast<SpatialHalo<T>*>(c)->finish(a,d,e,ph);};
     if(p.ring_capacity){
-        SpatialRecords<T> records(g,domain,b.n,b.band,hw);
+        const auto bound=std::size_t(std::min(p.ring_capacity,p.batch+static_cast<long long>(b.n)/(b.band+1)+2));
+        SpatialRecords<T> records(g,domain,b.n,b.band,bound,hw);
         assert(std::size_t(std::max(hw,tail)-host_base)<=host_bytes);
         std::atomic<long long> emitted{0},consumed{0};std::atomic<int> aborted{0};StreamWindow window;window.ring=p.ring_capacity;window.consumed=&consumed;
         if(sink){try{detail::agree_local(g.world,"phb2st spatial allocation",[&]{sink->start_stager_run(ring,p.ring_capacity,&emitted,&window,&aborted,1,false);});}
@@ -458,11 +468,11 @@ template<DdlaBackend B,class T>void phb2st_spatial_run(const DdlaHandle_t& h,con
             hb2st_rot<T>* ring;Hb2stSink<T>* sink;std::atomic<long long>& emitted;std::atomic<long long>& consumed;long long handed=0;};
         Publish state{p,records,history,ring,sink,emitted,consumed};BoundedChaseOutput<T> output;output.capacity=p.ring_capacity;output.context=&state;
         output.publish_run=[](void* pointer,long long end,const hb2st_rot<T>*,bool last){auto& s=*static_cast<Publish*>(pointer);
-            constexpr long long batch=detail::DistributedHistory<T>::chunk_size;const auto maxt=static_cast<long long>(s.p.input.n)/(s.p.input.band+1)+2;
+            const auto batch=s.p.batch,maxt=static_cast<long long>(s.p.input.n)/(s.p.input.band+1)+2;
             if(end-s.handed<batch&&!last)return;
             if(s.p.keep&&!s.sink)s.record_exchange.distribute(end,s.ring,s.p.ring_capacity,s.history);
             else{s.record_exchange.collect(end,s.ring,s.p.ring_capacity);if(s.p.keep)s.history.capture(s.handed,end,s.ring,s.p.ring_capacity);}
-            if(s.sink){s.emitted.store(end,std::memory_order_release);while(end+batch+maxt-s.consumed.load(std::memory_order_acquire)>s.p.ring_capacity)std::this_thread::yield();}
+            if(s.sink){s.emitted.store(end,std::memory_order_release);while(std::min(s.p.rotations,end+batch+maxt)-s.consumed.load(std::memory_order_acquire)>s.p.ring_capacity)std::this_thread::yield();}
             s.handed=end;
         };
         try{host_chase<T,true,true,true>(band,b.n,b.band,diagonal,off,ring,phases,phase_count,nullptr,&output,&domain,dc,wc);}

@@ -689,7 +689,7 @@ template<class T>void cpu_replay_pack_check(const CpuReplayPackPlan& p,const typ
     }
     if(p.source==CpuReplaySource::Records&&(record_count!=p.records||(record_count&&!records)))throw std::invalid_argument("CPU replay pack: incompatible records");
     if(p.source==CpuReplaySource::Shared&&(!shared||!shared->ok||(shared->nw&&(!shared->gjlo||!shared->gcnt||!shared->woff||!shared->wrec))))throw std::invalid_argument("CPU replay pack: incompatible shared schedule");
-    if(p.source==CpuReplaySource::Distributed&&(!history||!history->ready||history->n!=p.n||history->kd!=p.kd||p.records!=std::size_t(std::min(history->total,262144LL))))throw std::invalid_argument("CPU replay pack: incompatible history");
+    if(p.source==CpuReplaySource::Distributed&&(!history||!history->ready||history->n!=p.n||history->kd!=p.kd||p.records!=std::size_t(std::min(history->total,history->chunk_size))))throw std::invalid_argument("CPU replay pack: incompatible history");
 }
 template<class T>void cpu_replay_pack_workspace_size(const CpuReplayPackPlan& p,std::size_t* host_bytes)
 {
@@ -876,7 +876,8 @@ inline void replay_output_counts(const Hb2stCpuReplayPlan& p,std::size_t* send,s
     *send=std::max(std::size_t(1),std::size_t(replay_count(static_cast<long long>(p.n)*std::min(m.width,m.ncs))));
     *recv=std::max(std::size_t(1),std::size_t(replay_count(static_cast<long long>(m.outrows)*std::min(m.width,num_loc(p.n,m.nb,m.pc,m.csrc,m.npc)))));
 }
-inline std::size_t replay_record_count(const Hb2stCpuReplayPlan& p){return std::size_t(std::min(p.total,262144LL));}
+inline std::size_t replay_record_count(const Hb2stCpuReplayPlan& p)
+{return std::size_t(std::min(p.total,distributed_history_chunk_size(p.total,p.columns.P)));}
 // The front of the buffer, the same for both runs: the layout and the tiled block.
 template<class T>std::size_t replay_front_bytes(const Hb2stCpuReplayPlan& p)
 {return cpu_replay_layout_bytes(p.columns)+tile_alignment+padded_bytes<typename real_type<T>::type>(replay_block_count<T>(p));}

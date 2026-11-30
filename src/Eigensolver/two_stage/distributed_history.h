@@ -43,6 +43,17 @@ struct ChaseCursor {
 
 struct DistributedHistoryHeader {ChaseCursor cursor;int offset=0,count=0;};
 struct DistributedHistoryPlan {int n=0,kd=1,rank=0,ranks=1;};
+inline constexpr long long history_max_chunk_size=262144;
+// Give each rank a chunk in each round, including short histories. A single
+// rank keeps the original transport batch size for long streams.
+inline long long distributed_history_chunk_size(long long total,int ranks)
+{
+    if(total<=0)return 1;
+    if(ranks==1)return std::min(total,history_max_chunk_size);
+    const long long share=1+(total-1)/ranks;
+    const long long rounds=1+(share-1)/history_max_chunk_size;
+    return 1+(share-1)/rounds;
+}
 inline DistributedHistoryPlan distributed_history_check(int n,int kd,int rank,int ranks)
 {
     if(n<0||kd<1||ranks<1||rank<0||rank>=ranks)
@@ -52,15 +63,16 @@ inline DistributedHistoryPlan distributed_history_check(int n,int kd,int rank,in
 // The checkpoint of every chunk this rank owns: chunk q belongs to rank
 // q % ranks and is its header q / ranks.
 inline void distributed_history_headers(const DistributedHistoryPlan& p,long long chunks,
-    long long total,DistributedHistoryHeader* headers)
+    long long total,long long chunk_size,DistributedHistoryHeader* headers)
 {
     ChaseCursor cursor(p.n,p.kd);long long q=0;
     while(!cursor.done()) {
         const auto end=cursor.base+cursor.count();
-        while(q<chunks&&q*262144<end) {
+        while(q<chunks&&q*chunk_size<end) {
             if(q%p.ranks==p.rank) {
                 auto& h=headers[static_cast<std::size_t>(q/p.ranks)];h.cursor=cursor;
-                h.offset=static_cast<int>(q*262144-cursor.base);h.count=static_cast<int>(std::min(262144LL,total-q*262144));
+                h.offset=static_cast<int>(q*chunk_size-cursor.base);
+                h.count=static_cast<int>(std::min(chunk_size,total-q*chunk_size));
             }
             ++q;
         }
@@ -71,17 +83,17 @@ inline void distributed_history_headers(const DistributedHistoryPlan& p,long lon
 template<class T> class DistributedHistory {
 public:
     using rt = typename real_type<T>::type;
-    static constexpr long long chunk_size = 262144;
+    static constexpr long long max_chunk_size = history_max_chunk_size;
     using Header=DistributedHistoryHeader;
     bool ready = false;
-    long long total = 0;
+    long long total = 0, chunk_size = 1;
     int rank = 0, ranks = 1, n = 0, kd = 0;
     std::vector<Header> headers;
     std::unique_ptr<rt[]> cosines;
     std::unique_ptr<T[]> sines;
     std::size_t local_count = 0;
 
-    void clear() { ready=false; total=0; local_count=0; headers.clear(); cosines.reset(); sines.reset(); }
+    void clear() { ready=false; total=0; chunk_size=1; local_count=0; headers.clear(); cosines.reset(); sines.reset(); }
     long long chunks() const { return (total+chunk_size-1)/chunk_size; }
     void prepare(int n_, int kd_, MPI_Comm comm) {
         clear(); n=n_; kd=kd_;
@@ -92,6 +104,7 @@ public:
         ChaseCursor cursor(n,kd);
         while (!cursor.done()) cursor.next();
         total=cursor.base;
+        chunk_size=distributed_history_chunk_size(total,ranks);
         const long long nc=chunks();
         const long long own=nc>rank ? (nc-1-rank)/ranks+1 : 0;
         headers.resize(static_cast<std::size_t>(own));
@@ -104,7 +117,7 @@ public:
             throw std::overflow_error("distributed history: local byte count overflow");
         cosines.reset(new rt[std::max<std::size_t>(local_count,1)]);
         sines.reset(new T[std::max<std::size_t>(local_count,1)]);
-        distributed_history_headers(plan,nc,total,headers.data());
+        distributed_history_headers(plan,nc,total,chunk_size,headers.data());
         ready=true;
         } catch(...) { failure=std::current_exception(); }
         int ok=failure?0:1,all_ok=0;

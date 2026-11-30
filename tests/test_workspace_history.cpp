@@ -32,8 +32,6 @@ public:
 // Rotations of the chase of an order-n band of width kd, and the records one
 // history chunk holds.
 long long rotation_count(int n,int kd){detail::ChaseCursor cursor(n,kd);long long total=0;while(!cursor.done()){total+=cursor.count();cursor.next();}return total;}
-template<class T>std::size_t chunk_records(long long total)
-{return std::size_t(std::max(1LL,std::min(detail::DistributedHistory<T>::chunk_size,total)));}
 template<class T>T sine(long long g,int repeat) {
     using R=typename real_type<T>::type;const auto x=g+repeat*19;
     if constexpr(std::is_same<T,R>::value)return R(x%17-8)/R(32);
@@ -45,12 +43,15 @@ template<class T>void history_case(DdlaHandle_t h,int n,int kd) {
     History history;history.prepare(n,kd,h->comm);
     require_close(h,"history shards over the handle communicator",history.rank==h->myid&&history.ranks==h->nprocs?0:1,0);
     const long long maximum_step=static_cast<long long>(n)/(kd+1)+2;
-    const auto capacity=std::max(1LL,History::chunk_size+maximum_step);
+    const auto capacity=history.chunk_size+maximum_step;
     // One chunk of records, sized up front: fetch then reuses its storage.
-    const auto fetch_count=std::max(1LL,std::min(History::chunk_size,history.total));
+    const auto fetch_count=history.chunk_size;
     std::vector<Record> ring(static_cast<std::size_t>(capacity)),records(static_cast<std::size_t>(fetch_count));
     uint64_t local=history.local_count,total=0;MPI_Allreduce(&local,&total,1,MPI_UINT64_T,MPI_SUM,h->comm);
     require_close(h,"history coefficients have exactly one global owner",total==static_cast<uint64_t>(history.total)?0:1,0);
+    const auto share=(history.total+history.ranks-1)/history.ranks;
+    const auto rounds=std::max(1LL,(share+History::max_chunk_size-1)/History::max_chunk_size);
+    require_close(h,"history per-rank coefficients fit a balanced share",local<=std::uint64_t(share+rounds-1)?0:1,0);
     for(int repeat=0;repeat<2;++repeat) {
         bool correct=true;workspace_test::Scope scope;
         detail::ChaseCursor cursor(n,kd);long long handed=0;
@@ -60,15 +61,15 @@ template<class T>void history_case(DdlaHandle_t h,int n,int kd) {
                 r.j0=cursor.first()+j*(kd+1);r.c=R(r.j0);r.s=sine<T>(g,repeat);
             }
             const auto end=cursor.base+cursor.count();cursor.next();
-            if(end-handed>=History::chunk_size||cursor.done()) {
+            if(end-handed>=history.chunk_size||cursor.done()) {
                 history.capture(handed,end,ring.data(),capacity);handed=end;
             }
         }
         for(bool compact:{false,true})for(long long chunk=history.chunks();chunk-->0;) {
             detail::DistributedHistoryHeader header;
             history.fetch(chunk,h->comm,records,&header,compact);
-            const auto first=chunk*History::chunk_size;
-            const int count=static_cast<int>(std::min(History::chunk_size,history.total-first));
+            const auto first=chunk*history.chunk_size;
+            const int count=static_cast<int>(std::min(history.chunk_size,history.total-first));
             correct=correct&&header.cursor.base+header.offset==first&&header.count==count&&
                 records.size()==static_cast<std::size_t>(count);
             for(int i=0;i<count;++i)correct=correct&&records[i].c==R(records[i].j0)&&records[i].s==sine<T>(first+i,repeat);
@@ -205,7 +206,7 @@ template<DdlaBackend B,class T>void spatial_case(DdlaHandle_t h,spectral_impl::P
     std::size_t reference_bytes=0;spectral_impl::phb2st_host_workspace_size<T>(reference_plan,&reference_bytes);Arena reference_work(h,0,reference_bytes);
     std::vector<T>band(std::size_t(kd+1)*n,T(0)),phases(std::max(1,n-1)),expected_phases(phases.size()),gathered(spectral_impl::phb2st_spatial_band_count(p));
     std::vector<R>d(n),e(std::max(1,n-1)),expected_d(n),expected_e(e.size());const auto total=rotation_count(n,kd);
-    std::vector<hb2st_rot<T>>records(keep?std::size_t(total):0),fetched(chunk_records<T>(total));
+    std::vector<hb2st_rot<T>>records(keep?std::size_t(total):0),fetched(detail::distributed_history_chunk_size(total,h->nprocs));
     MPI_Barrier(h->comm);bool pure=true;if(!h->myid){workspace_test::Scope scope(true);std::size_t bb=0,hb=0;spectral_impl::phb2st_spatial_workspace_size<T>(p,&bb,&hb);
         const auto t=scope.finish();pure=clean(t)&&!t.copies&&!t.launches&&!t.syncs&&!t.collectives;}
     MPI_Barrier(h->comm);require_close(h,"compact spatial query pure and rank-local",pure?0:1,0);
@@ -241,7 +242,8 @@ template<DdlaBackend B,class T>void spatial_case(DdlaHandle_t h,spectral_impl::P
     if(n==17) {
         Arena gather_work(h,gather_backend,gather_host);workspace_test::Scope trace;
         spectral_impl::phb2st_spatial_gather_run<B,T>(h,p,A.ptr,gathered.data(),gather_work.backend(),gather_backend,gather_work.host(),gather_host);
-        require_close(h,"exactly sized spatial gather has no workspace growth",clean(trace.finish())?0:1,0);gather_work.verify();
+        const auto snapshot=trace.finish();
+        require_close(h,"exactly sized spatial gather has no workspace growth",clean(snapshot)?0:1,0);gather_work.verify();
     }
     if(!h->myid)std::cout<<"spatial chase memory n="<<n<<" groups="<<p.groups<<" rank0_band="<<spectral_impl::phb2st_spatial_band_count(p)*sizeof(T)<<" ring="<<p.ring_capacity
         <<" gather="<<gather_host<<" reserved="<<host_bytes<<std::endl;
@@ -252,7 +254,7 @@ template<DdlaBackend B,class T>void main_chase_case(DdlaHandle_t h,spectral_impl
     auto input=make_local<T>(h,desc,[](int,int){return T(-919);});DeviceBuffer<T>A(h,input.size());
     const auto total=rotation_count(n,kd);
     std::vector<R>d(n),e(std::max(1,n-1)),expected_d(n),expected_e(e.size());std::vector<T>phases(std::max(1,n-1)),expected_phases(phases.size()),band(std::size_t(kd+1)*n);
-    std::vector<hb2st_rot<T>> expected_records(output==spectral_impl::Phb2stOutput::None?0:std::size_t(total)),fetched(chunk_records<T>(total));
+    std::vector<hb2st_rot<T>> expected_records(output==spectral_impl::Phb2stOutput::None?0:std::size_t(total)),fetched(detail::distributed_history_chunk_size(total,h->nprocs));
     const auto p=spectral_impl::phb2st_check<T>(h,B,n,kd,A.ptr,desc,d.data(),e.data(),phases.data(),phases.size(),topology,output);
     MPI_Barrier(h->comm);bool pure=true;if(!h->myid){workspace_test::Scope scope(true);std::size_t bb=0,hb=0;spectral_impl::phb2st_workspace_size<T>(p,&bb,&hb);const auto t=scope.finish();
         pure=clean(t)&&!t.copies&&!t.launches&&!t.syncs&&!t.collectives;}
