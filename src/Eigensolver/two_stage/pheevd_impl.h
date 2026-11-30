@@ -141,7 +141,7 @@ inline char *pheevd_align(void *p)
 // The scratch of pheevd_run on this rank (none for n == 0), in carving order.
 // Host: d, e and the eigenvalues (n reals each) and the phases (n - 1 for
 // complex T), live through the whole solve; then the host region.  Backend:
-// stage 1's T factors (band x band per panel), live until stage 5; with the
+// stage 1's T factors (band x band per panel for stage 5, one panel otherwise); with the
 // CPU sink the front of its buffer (its Q_band), live until stage 4 returned;
 // then the backend region.  The stages take the regions in turn:
 //  - the completion, then the reduction: their backend and host scratch;
