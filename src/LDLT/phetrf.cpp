@@ -132,7 +132,7 @@ template <DdlaBackend B, bool H, bool Pivot, class T> class DistributedFactor
     {
         if constexpr (Pivot)
             if (gathered)
-                stored_update<B, H, T>(h, u, n, da, matrix, ld, a, da[DDLA_LLD_]);
+                detail::update_stored_triangle<B, H, T>(h, u, n, da, matrix, ld, a, da[DDLA_LLD_]);
         DDLA_CHECK(ddlaSynchronize(h));
     }
 
@@ -329,7 +329,7 @@ template <DdlaBackend B, bool H, bool Pivot, class T> class DistributedFactor
                     const int width = std::min(capacity, cend - col);
                     blas_impl::gemm_run<B, T>(h, 'N', H ? 'C' : 'T', r1 - r0, width, q, T(1), lr.data() + r0,
                                               ldp, wc.data() + col, ldw, T(0), product.data(), ldp);
-                    stored_update<B, H, T>(h, uplo, n, df, product.data(), ldp, matrix, ld, r0, col,
+                    detail::update_stored_triangle<B, H, T>(h, uplo, n, df, product.data(), ldp, matrix, ld, r0, col,
                                         r1 - r0, width, true);
                 }
         }
@@ -450,7 +450,7 @@ template <DdlaBackend B, bool H, bool Pivot, class T> class DistributedFactor
             if (q)
             {
                 if (h->myid == owner)
-                    stored_update<B, H, T>(h, u, n, df, d, capacity, matrix, ld, row + inside,
+                    detail::update_stored_triangle<B, H, T>(h, u, n, df, d, capacity, matrix, ld, row + inside,
                                         col + inside, q, q);
                 const int first = u == 'L' ? pivot_start + q : 0;
                 const int count = u == 'L' ? n - first : pivot_start;
