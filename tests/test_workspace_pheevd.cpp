@@ -48,6 +48,8 @@ template<DdlaBackend B,class T>void solver_case(DdlaHandle_t h,spectral_impl::Ph
     setenv("DDLA_EIG_PROFILE",profiling?"1":"0",1);setenv("DDLA_EIG_CPU_ACCUM",engine==1?"1":"0",1);setenv("DDLA_QR_PANEL","gather",1);
     const bool force=engine>=2;const int stage4=engine==3?0:1;
     const auto p=spectral_impl::pheevd_check<T>(h,B,job,uplo,n,A.ptr,da,w.data()+4,Z,dz,topology,force?'H':'A',force?&stage4:nullptr,DdlaBackend::CPU,n);
+    const int panels=job=='V'?p.steps:std::min(1,p.steps);
+    require_close(h,"two-stage retained panel factors",p.reduction.factor_elements()==std::size_t(panels)*p.band*p.band?0:1,0);
     if(n&&job=='V'){
         const detail::RowShare rows(n,h->nprocs);
         bool row_input=true;

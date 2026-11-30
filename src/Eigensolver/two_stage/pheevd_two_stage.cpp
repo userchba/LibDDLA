@@ -270,6 +270,7 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
                                 p.band, int(reduction_backend)};
     detail::agree_signature(h, "pheevd engine/panel policy", panel_policy);
     p.reduction = phe2hb_geometry(h, backend, n, da, p.band, upper, inplace);
+    p.reduction.retain_factors = job == 'V';
     detail::agree_check(h, "pheevd panel counts",
                         [&](detail::Agree &)
                         {
@@ -484,7 +485,7 @@ void pheevd_workspace_size(const DdlaHandle_t &h, const PheevdPlan &p, T *query_
     }
     stage(p.backup_bytes + later, later_host);
     *backend_bytes =
-        pheevd_alignment + padded_bytes<T>(std::size_t(p.band) * p.band * p.steps) + engine + region;
+        pheevd_alignment + padded_bytes<T>(p.reduction.factor_elements()) + engine + region;
     *host_bytes = pheevd_alignment + 3 * padded_bytes<R>(n) +
                   padded_bytes<T>(std::is_same<T, R>::value ? 0 : n - 1) + host_region;
 }
@@ -603,7 +604,7 @@ void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &
         T *const phases = take<T>(hw, std::is_same<T, R>::value ? 0 : n - 1);
         char *const base = static_cast<char *>(backend_work);
         char *w = pheevd_align(base);
-        T *const tmat = take<T>(w, std::size_t(p.band) * p.band * p.steps);
+        T *const tmat = take<T>(w, p.reduction.factor_elements());
         [[maybe_unused]] char *sink = nullptr;
         [[maybe_unused]] std::size_t sink_bytes = 0, sink_tail = 0;
         if (p.engine == PheevdEngine::AccumHost)

@@ -167,9 +167,9 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
             T* U = vmr + static_cast<std::size_t>(n_cols) * ld_v;
             T* Vcp = Vc + static_cast<std::size_t>(n_cols) * ld_c;
             T* Ucp = Vc;
-            // This panel's T factor: the panel step stores it (T_L^H, stream-ordered) into its
-            // tmat slot before step 5 and step 6 read it.
-            T* const Tstep = tmat + static_cast<std::size_t>(istep - 1) * nbw * nbw;
+            // Only a later back-transformation needs the previous panels' T factors.
+            const int panel_slot = policy.retain_factors ? istep - 1 : 0;
+            T* const Tstep = tmat + std::size_t(panel_slot) * nbw * nbw;
 
             // ---- 1) panel factorization (also produces V in vmr and T in the tmat slot) ----
             phe2hb_panel_run<Backend,T>(handle,A,descA,panel_start,n_cols,nbw,policy.inplace,

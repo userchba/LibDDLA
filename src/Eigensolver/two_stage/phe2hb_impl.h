@@ -11,7 +11,11 @@ struct Phe2hbPlan {
     DdlaBackend backend{};std::array<int,DDLA_DLEN_> descriptor{};
     int n=0,nbw=1,nb=1,lld=1,steps=0,extent=0,ldv=1,ldc=1,upper_tile=0;
     int nprows=1,npcols=1,myprow=0,mypcol=0;
-    bool inplace=false;
+    bool inplace=false, retain_factors=true;
+    std::size_t factor_elements() const {
+        const int panels = retain_factors || steps == 0 ? steps : 1;
+        return std::size_t(panels) * nbw * nbw;
+    }
 };
 Phe2hbPlan phe2hb_geometry(const DdlaHandle_t&,DdlaBackend,int,const int*,int,int upper_tile=0,bool inplace=false);
 Phe2hbPlan phe2hb_check(const DdlaHandle_t&,DdlaBackend,int,const void*,const int*,int,const void*,
