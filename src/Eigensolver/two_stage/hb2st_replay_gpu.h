@@ -61,7 +61,7 @@ template<class T>Hb2stReplayGpuPlan hb2st_replay_gpu_check(const DdlaHandle_t&,i
 // rank: the replay's j0 / rows, cosines and sines (rcmax each), with waves the
 // wave tops, member counts (rcmax each) and offsets (rcmax + 1); P > 1: the
 // own strip (n x max(nc, 1), unless main is borrowed) and the spill column
-// (n), the send and receive panels (n x width each) and eight device integer
+// (n), the send and receive panels (the larger input/output message on this rank) and eight device integer
 // arrays (max(P, width) each); then the phases (n - 1) when the plan has them.
 // Host: one history chunk of records (record_capacity); with history and
 // columns: cosines and sines (rcmax each), the level state last (n), levels

@@ -1,5 +1,6 @@
 #include "hb2st_replay_gpu.h"
 #include "hb2st_householder_cpu.h"
+#include "hb2st_finish_panel.h"
 #include "hb2st_replay_wave_schedule.h"
 #include "comm_traits.h"
 #include "ddla_connector.h"
@@ -28,6 +29,18 @@
 
 namespace ddla { namespace detail {
 namespace {
+// Row slabs exchange real input; column strips exchange scalar output.
+// The same pair of buffers is reused, with each rank's two high-water marks.
+template<class T>std::array<std::size_t,2> replay_panel_bytes(const Hb2stReplayGpuPlan& p)
+{
+    using R=typename real_type<T>::type;
+    const std::size_t strip=std::size_t(p.n)*std::min(p.width,p.nc);
+    const std::size_t columns=std::min(std::size_t(p.outcols),hb2st_finish_max_owned(p.width,p.nb,p.npc));
+    const std::size_t send_input=p.input_2d.enabled?0:std::size_t(p.nr)*p.width*sizeof(R);
+    const std::size_t recv_input=p.input_2d.enabled?0:strip*sizeof(R);
+    return {std::max({sizeof(T),send_input,strip*sizeof(T)}),
+            std::max({sizeof(T),recv_input,std::size_t(p.outrows)*columns*sizeof(T)})};
+}
 #if DDLA_HAS_GPU
 template <class D, class R> __device__ D widen(R v) { return D(v); }
 
@@ -293,7 +306,8 @@ template<class T>void hb2st_replay_gpu_workspace_size(const DdlaHandle_t& h,cons
     if(!p.direct) {
         if(!p.borrow_main)backend+=padded_bytes<T>(n*std::size_t(std::max(p.nc,1)));
         if(p.spill_columns)backend+=padded_bytes<T>(n);
-        backend+=2*padded_bytes<T>(n*width)+8*padded_bytes<int>(std::size_t(std::max(p.P,p.width)));
+        const auto panels=replay_panel_bytes<T>(p);
+        backend+=padded_bytes<char>(panels[0])+padded_bytes<char>(panels[1])+8*padded_bytes<int>(std::size_t(std::max(p.P,p.width)));
         host+=8*padded_bytes<int>(std::size_t(p.P))+padded_bytes<int>(std::size_t(p.npr))+padded_bytes<int>(std::size_t(p.npc))+
             2*padded_bytes<int>(width);
     }
@@ -406,7 +420,8 @@ void hb2st_replay_gpu_run(const DdlaHandle_t& h,const Hb2stReplayGpuPlan& p,Hb2s
             for(int i=0;i<12;++i)panel[i]=take<int>(hw,counts[i]);
             if(!p.borrow_main)strip=reinterpret_cast<D*>(take<T>(bw,std::size_t(n)*std::max(nc,1)));
             if(spill_columns)spill=reinterpret_cast<D*>(take<T>(bw,n));
-            send=take<T>(bw,std::size_t(n)*width);recv=take<T>(bw,std::size_t(n)*width);
+            const auto panels=replay_panel_bytes<T>(p);
+            send=take<char>(bw,panels[0]);recv=take<char>(bw,panels[1]);
             for(int i=0;i<8;++i)di[i]=take<int>(bw,std::max(P,width));
         }
         int *d0=di[0],*d1=di[1],*d2=di[2],*d3=di[3],*d4=di[4],*d5=di[5],*d6=di[6],*d7=di[7];
