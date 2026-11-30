@@ -95,20 +95,22 @@ void gather_spatial_band(const DdlaHandle_t& handle,int n,int kd,const T* A,cons
         std::fill_n(sc,grid.ranks,0);std::fill_n(rc,grid.ranks,0);
         for(int q=0;q<grid.groups;++q) {
             std::size_t owned=0;
-            visit(pr,pc,grid.lo(q,n),grid.hi(q,n),[&](int,int,std::size_t index){indices[count++]=index;++owned;});
+            visit(pr,pc,grid.lo(q,n),grid.hi(q,n),[&](int,int,std::size_t index){
+                if constexpr(Backend==DdlaBackend::CPU) send[count++]=A[index];
+                else indices[count++]=index;
+                ++owned;
+            });
             sc[grid.roots[q]]=spatial_bytes(owned,sizeof(T));
         }
         spatial_displacements(sc,sd,grid.ranks);
-        std::fill_n(band,std::max<std::size_t>(1,static_cast<std::size_t>(domain.width)*(kd+1)),T(0));
+        if(domain.width) std::fill_n(band,static_cast<std::size_t>(domain.width)*(kd+1),T(0));
     });
     MPI_CHECK(MPI_Alltoall(sc,1,MPI_INT,rc,1,MPI_INT,grid.world));
     detail::agree_local(grid.world,"phb2st spatial allocation",[&] {
         const int bytes=spatial_displacements(rc,rd,grid.ranks);
         if(static_cast<std::size_t>(bytes)/sizeof(T)>receive_capacity) throw std::logic_error("spatial band receive capacity");
     });
-    if constexpr(Backend==DdlaBackend::CPU) {
-        for(std::size_t p=0;p<count;++p) send[p]=A[indices[p]];
-    } else {
+    if constexpr(Backend==DdlaBackend::GPU) {
 #if DDLA_HAS_GPU
         detail::agree_local(grid.world,"phb2st spatial allocation",[&] {
         if(count) {
@@ -368,9 +370,13 @@ template<class T>void phb2st_spatial_gather_workspace_size(const Phb2stSpatialPl
 {
     const std::size_t ranks=std::size_t(p.ranks),values=std::max(std::size_t(1),p.indices);
     spatial_bytes(p.indices,sizeof(T));spatial_bytes(p.received,sizeof(T));
-    *host_bytes=4*detail::padded_bytes<int>(ranks)+detail::padded_bytes<std::size_t>(p.indices)+detail::padded_bytes<T>(values)+
+    *host_bytes=4*detail::padded_bytes<int>(ranks)+detail::padded_bytes<T>(values)+
         detail::padded_bytes<T>(std::max(std::size_t(1),p.received));
-    *backend_bytes=p.input.backend==DdlaBackend::GPU?detail::padded_bytes<std::size_t>(values)+detail::padded_bytes<T>(values):0;
+    *backend_bytes=0;
+    if(p.input.backend==DdlaBackend::GPU) {
+        *host_bytes+=detail::padded_bytes<std::size_t>(p.indices);
+        *backend_bytes=detail::padded_bytes<std::size_t>(values)+detail::padded_bytes<T>(values);
+    }
 }
 template<class T>void phb2st_spatial_workspace_size(const Phb2stSpatialPlan& p,std::size_t* backend_bytes,std::size_t* host_bytes)
 {
@@ -408,7 +414,9 @@ template<DdlaBackend B,class T>void phb2st_spatial_gather_run(const DdlaHandle_t
         const std::size_t ranks=std::size_t(p.ranks),values=std::max(std::size_t(1),p.indices),received=std::max(std::size_t(1),p.received);
         char* w=static_cast<char*>(host_work);
         int* sc=detail::take<int>(w,ranks);int* sd=detail::take<int>(w,ranks);int* rc=detail::take<int>(w,ranks);int* rd=detail::take<int>(w,ranks);
-        std::size_t* indices=detail::take<std::size_t>(w,p.indices);T* send=detail::take<T>(w,values);T* receive=detail::take<T>(w,received);
+        std::size_t* indices=nullptr;
+        if constexpr(B==DdlaBackend::GPU) indices=detail::take<std::size_t>(w,p.indices);
+        T* send=detail::take<T>(w,values);T* receive=detail::take<T>(w,received);
         assert(std::size_t(w-static_cast<char*>(host_work))<=host_bytes);(void)host_bytes;
         std::size_t* device_indices=nullptr;T* device_values=nullptr;
         if constexpr(B==DdlaBackend::GPU){char* d=static_cast<char*>(backend_work);
