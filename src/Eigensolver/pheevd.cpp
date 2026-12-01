@@ -123,8 +123,24 @@ void pheevd(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
         pheevd_two_stage<Backend,T>(handle,jobz,uplo,n,nev,A,descA,w,Z,descZ,info);
 }
 
+template <DdlaBackend Backend, typename T>
+void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+                 T* A, const int* descA, typename real_type<T>::type* w,
+                 T* Z, const int* descZ, int& info)
+{
+    info = 0;
+    const auto route = detail::pheevd_select<Backend, T>(handle, jobz, n, nev, descA, descZ);
+    if (route == detail::PheevdRoute::Local)
+        detail::pheevd_local_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+    else if (route == detail::PheevdRoute::OneStage)
+        pheevd_one_stage_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+    else
+        pheevd_two_stage_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+}
+
 #define INST_NEV(B,T) template void pheevd<B,T>(const DdlaHandle_t&,char,char,int,int, \
-    T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
+    T*,const int*,typename real_type<T>::type*,T*,const int*,int&); \
+    template void pheevd_uplo<B,T>(const DdlaHandle_t&,char,char,int,int,T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
 DDLA_FOR_EACH_BACKEND_TYPE(INST_NEV)
 #undef INST_NEV
 

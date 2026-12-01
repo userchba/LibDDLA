@@ -2810,6 +2810,35 @@ void pheevd_one_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, i
     T* Z, const int* descZ, int& info);
 
 /**
+ * @brief Hermitian eigensolvers that access only the UPLO triangle of A.
+ *
+ * Use 'U' for the upper triangle or 'L' for the lower triangle in ordinary
+ * 2D block-cyclic storage. The other triangle and the padding of A are
+ * preserved. The selected triangle may be overwritten. JOBZ, NEV, descriptors,
+ * host eigenvalues w and distributed eigenvectors Z follow pheevd. The local
+ * storage for A, w and active Z must be disjoint. JOBZ='N' or NEV=0 ignores Z.
+ *
+ * pheevd_uplo follows DDLA_EIGEN_METHOD and the ordinary automatic selector.
+ * The explicit one-stage entry reduces the stored triangle directly. The
+ * two-stage entry copies the stored triangle to a compact distributed work
+ * matrix so that the band reduction can use both halves of that workspace.
+ */
+template <typename T>
+void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, int& info);
+
+template <typename T>
+void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, int& info);
+
+template <typename T>
+void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, int& info);
+
+/**
  * @brief Single-process general matrix product updating one output triangle.
  *
  * Compute uplo='U' or 'L' of C := alpha*op(A)*op(B) + beta*C.

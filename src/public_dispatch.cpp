@@ -1939,6 +1939,51 @@ template void pheevd_one_stage<std::complex<float>>(const DdlaHandle_t& handle, 
 template void pheevd_one_stage<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<double>* A, const int* descA, typename real_type<std::complex<double>>::type* w, std::complex<double>* Z, const int* descZ, int& info);
 
 template <typename T>
+void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pheevd_uplo<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+#endif
+    return pheevd_uplo<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+}
+
+template void pheevd_uplo<float>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, float* A, const int* descA, typename real_type<float>::type* w, float* Z, const int* descZ, int& info);
+template void pheevd_uplo<double>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, double* A, const int* descA, typename real_type<double>::type* w, double* Z, const int* descZ, int& info);
+template void pheevd_uplo<std::complex<float>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<float>* A, const int* descA, typename real_type<std::complex<float>>::type* w, std::complex<float>* Z, const int* descZ, int& info);
+template void pheevd_uplo<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<double>* A, const int* descA, typename real_type<std::complex<double>>::type* w, std::complex<double>* Z, const int* descZ, int& info);
+
+template <typename T>
+void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pheevd_one_stage_uplo<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+#endif
+    return pheevd_one_stage_uplo<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+}
+
+template void pheevd_one_stage_uplo<float>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, float* A, const int* descA, typename real_type<float>::type* w, float* Z, const int* descZ, int& info);
+template void pheevd_one_stage_uplo<double>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, double* A, const int* descA, typename real_type<double>::type* w, double* Z, const int* descZ, int& info);
+template void pheevd_one_stage_uplo<std::complex<float>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<float>* A, const int* descA, typename real_type<std::complex<float>>::type* w, std::complex<float>* Z, const int* descZ, int& info);
+template void pheevd_one_stage_uplo<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<double>* A, const int* descA, typename real_type<std::complex<double>>::type* w, std::complex<double>* Z, const int* descZ, int& info);
+
+template <typename T>
+void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pheevd_two_stage_uplo<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+#endif
+    return pheevd_two_stage_uplo<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+}
+
+template void pheevd_two_stage_uplo<float>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, float* A, const int* descA, typename real_type<float>::type* w, float* Z, const int* descZ, int& info);
+template void pheevd_two_stage_uplo<double>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, double* A, const int* descA, typename real_type<double>::type* w, double* Z, const int* descZ, int& info);
+template void pheevd_two_stage_uplo<std::complex<float>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<float>* A, const int* descA, typename real_type<std::complex<float>>::type* w, std::complex<float>* Z, const int* descZ, int& info);
+template void pheevd_two_stage_uplo<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<double>* A, const int* descA, typename real_type<std::complex<double>>::type* w, std::complex<double>* Z, const int* descZ, int& info);
+
+template <typename T>
 void gemmt(const DdlaHandle_t& handle, char uplo, char transa, char transb, int n, int k, const T& alpha, const T* A, int lda, const T* B, int ldb, const T& beta, T* C, int ldc)
 {
 #if DDLA_HAS_GPU

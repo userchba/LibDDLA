@@ -408,6 +408,15 @@ template <DdlaBackend Backend, typename T>
 void pheevd_one_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
 
 template <DdlaBackend Backend, typename T>
+void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
+
+template <DdlaBackend Backend, typename T>
+void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
+
+template <DdlaBackend Backend, typename T>
+void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
+
+template <DdlaBackend Backend, typename T>
 void gemmt(const DdlaHandle_t& handle, char uplo, char transa, char transb, int n, int k, const T& alpha, const T* A, int lda, const T* B, int ldb, const T& beta, T* C, int ldc);
 
 template <DdlaBackend Backend, typename R>

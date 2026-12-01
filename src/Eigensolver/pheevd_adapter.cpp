@@ -1,4 +1,5 @@
 #include "pheevd_impl.h"
+#include "pheevd_uplo.h"
 #include <ddla/ddla_vector.h>
 #include "ddla_desc.h"
 #include "ddla_stream.h"
@@ -128,13 +129,11 @@ void pheevd_local_run(const DdlaHandle_t& h,const LocalPheevdPlan& p,const Local
 }
 
 template <DdlaBackend B, class T>
-void pheevd_local(const DdlaHandle_t& h,char job,char uplo,int n,int nev,T* a,const int* da,
-    typename real_type<T>::type* w,T* z,const int* dz,int& info)
+static void solve_local(const DdlaHandle_t& h, const LocalPheevdPlan& p,
+                        T* a, typename real_type<T>::type* w, T* z, int& info)
 {
-    using R=typename real_type<T>::type;
-    info=0;
-    const auto p=pheevd_local_check<B,T>(h,job,uplo,n,nev,a,da,w,z,dz);
-    if (!n) return;
+    using R = typename real_type<T>::type;
+    const int n = p.n;
     // Explicit O(n) backend query/value resources: never query using host w
     // or a guessed alias of A on a GPU handle.
     ddla::vector<R> values(h,B==DdlaBackend::GPU?n:0);
@@ -145,13 +144,56 @@ void pheevd_local(const DdlaHandle_t& h,char job,char uplo,int n,int nev,T* a,co
     pheevd_local_run<B,T>(h,p,q,a,w,z,info,values.data(),status.data(),
         backend.data(),backend.size(),host.data(),host.size());
 }
+template <DdlaBackend B, class T>
+void pheevd_local(const DdlaHandle_t& h,char job,char uplo,int n,int nev,T* a,const int* da,
+    typename real_type<T>::type* w,T* z,const int* dz,int& info)
+{
+    info = 0;
+    const auto p = pheevd_local_check<B,T>(h, job, uplo, n, nev, a, da, w, z, dz);
+    if (n) solve_local<B,T>(h, p, a, w, z, info);
+}
+
+template <DdlaBackend B, class T>
+void pheevd_local_uplo(const DdlaHandle_t& h,char job,char uplo,int n,int nev,T* a,const int* da,
+    typename real_type<T>::type* w,T* z,const int* dz,int& info)
+{
+    info = 0;
+    auto p = pheevd_local_check<B,T>(h, job, uplo, n, nev, a, da, w, z, dz);
+    if (!n) return;
+    pheevd_uplo_check_alias<T>(h, p.job, n, nev, a, da, w, z, dz);
+
+    // A full set of output vectors already provides the vendor solver's matrix.
+    // For values or partial vectors, the vendor still needs an n-by-n matrix.
+    // The GPU vendor adapter saves/restores complete padding columns. A
+    // separately supplied output may end at its last active element.
+    const bool use_z = p.job == 'V' && nev == n && (B == DdlaBackend::CPU || p.ldz == n);
+    ddla::vector<T> work(h);
+    if (!use_z) {
+        (void)local_bytes<T>(std::size_t(n) * n);
+        work.resize(std::size_t(n) * n);
+    }
+    T* matrix = use_z ? z : work.data();
+    p.lda = use_z ? p.ldz : n;
+    p.copy = p.job == 'V' && !use_z;
+    p.overlap = false;
+    try {
+        update_stored_triangle<B,true,T>(h, uplo, n, da, a, da[DDLA_LLD_], matrix, p.lda);
+        solve_local<B,T>(h, p, matrix, w, z, info);
+    } catch (...) {
+        if constexpr (B == DdlaBackend::GPU) {
+            try { (void)ddlaSynchronize(h); } catch (...) {}
+        }
+        throw;
+    }
+}
 #define LOCAL_SIZE(T) template LocalPheevdWorkspace pheevd_local_workspace_size<T>(const DdlaHandle_t&,const LocalPheevdPlan&,T*,typename real_type<T>::type*)
 DDLA_FOR_EACH_TYPE(LOCAL_SIZE)
 #undef LOCAL_SIZE
 #define LOCAL(B,T) \
  template LocalPheevdPlan pheevd_local_check<B,T>(const DdlaHandle_t&,char,char,int,int,const T*,const int*,const typename real_type<T>::type*,const T*,const int*); \
  template void pheevd_local_run<B,T>(const DdlaHandle_t&,const LocalPheevdPlan&,const LocalPheevdWorkspace&,T*,typename real_type<T>::type*,T*,int&,typename real_type<T>::type*,int*,void*,std::size_t,void*,std::size_t); \
- template void pheevd_local<B,T>(const DdlaHandle_t&,char,char,int,int,T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
+ template void pheevd_local<B,T>(const DdlaHandle_t&,char,char,int,int,T*,const int*,typename real_type<T>::type*,T*,const int*,int&); \
+ template void pheevd_local_uplo<B,T>(const DdlaHandle_t&,char,char,int,int,T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
 DDLA_FOR_EACH_BACKEND_TYPE(LOCAL)
 #undef LOCAL
 } } // namespace ddla::detail

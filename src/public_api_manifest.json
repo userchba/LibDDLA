@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 159,
-  "public_concrete_specializations": 572,
+  "public_backend_overloads": 162,
+  "public_concrete_specializations": 584,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -2230,6 +2230,57 @@
     },
     {
       "index": 133,
+      "name": "pheevd_uplo",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "private_signature": "void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 134,
+      "name": "pheevd_one_stage_uplo",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "private_signature": "void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 135,
+      "name": "pheevd_two_stage_uplo",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "private_signature": "void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 136,
       "name": "gemmt",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2246,7 +2297,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 134,
+      "index": 137,
       "name": "gemmt",
       "header_overload": 1,
       "scalar_parameters": [
@@ -2261,7 +2312,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 135,
+      "index": 138,
       "name": "gemmt",
       "header_overload": 2,
       "scalar_parameters": [
@@ -2276,7 +2327,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 136,
+      "index": 139,
       "name": "ptrtrm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2293,7 +2344,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 137,
+      "index": 140,
       "name": "sytrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2310,7 +2361,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 138,
+      "index": 141,
       "name": "sytrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2327,7 +2378,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 139,
+      "index": 142,
       "name": "sytrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2344,7 +2395,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 140,
+      "index": 143,
       "name": "sytrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2361,7 +2412,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 141,
+      "index": 144,
       "name": "hetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2378,7 +2429,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 142,
+      "index": 145,
       "name": "hetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2395,7 +2446,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 143,
+      "index": 146,
       "name": "hetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2412,7 +2463,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 144,
+      "index": 147,
       "name": "hetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2429,7 +2480,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 145,
+      "index": 148,
       "name": "psytrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2446,7 +2497,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 146,
+      "index": 149,
       "name": "psytrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2463,7 +2514,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 147,
+      "index": 150,
       "name": "psytrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2480,7 +2531,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 148,
+      "index": 151,
       "name": "psytrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2497,7 +2548,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 149,
+      "index": 152,
       "name": "phetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2514,7 +2565,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 150,
+      "index": 153,
       "name": "phetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2531,7 +2582,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 151,
+      "index": 154,
       "name": "phetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2548,7 +2599,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 152,
+      "index": 155,
       "name": "phetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2565,7 +2616,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 153,
+      "index": 156,
       "name": "ormqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2582,7 +2633,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 154,
+      "index": 157,
       "name": "pormqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2599,7 +2650,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 155,
+      "index": 158,
       "name": "orgqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2616,7 +2667,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 156,
+      "index": 159,
       "name": "porgqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2633,7 +2684,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 157,
+      "index": 160,
       "name": "diag_logdet",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2650,7 +2701,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 158,
+      "index": 161,
       "name": "pdiag_logdet",
       "header_overload": 0,
       "scalar_parameters": [

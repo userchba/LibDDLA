@@ -38,5 +38,8 @@ void pheevd_local_run(const DdlaHandle_t&, const LocalPheevdPlan&, const LocalPh
 template <DdlaBackend B, class T>
 void pheevd_local(const DdlaHandle_t&, char, char, int, int, T*, const int*,
     typename real_type<T>::type*, T*, const int*, int&);
+template <DdlaBackend B, class T>
+void pheevd_local_uplo(const DdlaHandle_t&, char, char, int, int, T*, const int*,
+    typename real_type<T>::type*, T*, const int*, int&);
 } }
 #endif

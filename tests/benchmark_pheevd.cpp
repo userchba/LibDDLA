@@ -5,12 +5,13 @@
 // (n ||A||_F eps) and orthogonality ||V^H V - I|| / (n eps) at the SAME size (a wrong pipeline still yields
 // plausible timings -- every timing here has its correctness check).
 //
-//   mpirun -n 4 ./benchmark_pheevd [--grid RxC] [--nb NB] [--check] [--complex] [--reps R] [--uplo U|L] [--nopoison] n [n ...]
+//   mpirun -n 4 ./benchmark_pheevd [--grid RxC] [--nb NB] [--check] [--complex] [--reps R] [--uplo U|L] [--uplo-only] [--nopoison] n [n ...]
 //
 // A is a dense random symmetric (Hermitian with --complex) matrix, built per entry from a hash (no host copy of the
 // matrix); only the --uplo triangle is stored -- the other triangle is poisoned (the ScaLAPACK contract), unless
 // --nopoison fills it with the true values (for libraries predating the uplo fix, which read it).  The input is
-// rebuilt before every repetition (pheevd destroys A).  Time = max over ranks.  The checks need A again (rebuilt)
+// rebuilt before every repetition. --uplo-only calls pheevd_uplo; --check also verifies the opposite triangle
+// bit for bit before rebuilding the full matrix for the residual.  Time = max over ranks.  The checks need A again (rebuilt)
 // plus AZ and G, i.e. about 4 n^2/P elements per rank on top of Z: size n accordingly.  Heavy: never run by ctest.
 // ---------------------------------------------------------------------------
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -61,7 +63,8 @@ T entry(int i, int j)
 }
 
 template <typename T>
-void run(const ddla::DdlaHandle_t& handle, int n, int nb, bool check, int reps, char uplo, bool poison, bool show)
+void run(const ddla::DdlaHandle_t& handle, int n, int nb, bool check, int reps, char uplo, bool poison,
+         bool uplo_only, bool show)
 {
     using rt = typename ddla::real_type<T>::type;
     int descA[ddla::DDLA_DLEN_], descZ[ddla::DDLA_DLEN_];
@@ -72,11 +75,14 @@ void run(const ddla::DdlaHandle_t& handle, int n, int nb, bool check, int reps, 
     DeviceBuffer<T> d_Z(handle, local_size(handle, descZ));
     std::vector<rt> w(static_cast<std::size_t>(n));
 
+    const auto input_entry = [&](int i, int j) {
+        if (!poison || (upper ? i <= j : i >= j)) return entry<T>(i, j);
+        return T(static_cast<rt>(1.0e6));
+    };
     // the stored triangle holds the matrix; the opposite strict triangle is poison (never to be read)
     auto fill = [&](bool full) {
         const auto local = make_local<T>(handle, descA, [&](int i, int j) {
-            if (full || !poison || (upper ? i <= j : i >= j)) return entry<T>(i, j);
-            return T(static_cast<rt>(1.0e6));
+            return full ? entry<T>(i, j) : input_entry(i, j);
         });
         upload<T>(handle, d_A.ptr, local);
         check_ddla_sync(handle);
@@ -88,7 +94,10 @@ void run(const ddla::DdlaHandle_t& handle, int n, int nb, bool check, int reps, 
         fill(false);
         MPI_Barrier(MPI_COMM_WORLD);
         const double t0 = MPI_Wtime();
-        ddla::pheevd(handle, 'V', uplo, n,n, d_A.ptr, descA, w.data(), d_Z.ptr, descZ, info);
+        if (uplo_only)
+            ddla::pheevd_uplo(handle, 'V', uplo, n, n, d_A.ptr, descA, w.data(), d_Z.ptr, descZ, info);
+        else
+            ddla::pheevd(handle, 'V', uplo, n, n, d_A.ptr, descA, w.data(), d_Z.ptr, descZ, info);
         check_ddla_sync(handle);
         double dt = MPI_Wtime() - t0, dmax = 0.0;
         MPI_Allreduce(&dt, &dmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
@@ -96,6 +105,23 @@ void run(const ddla::DdlaHandle_t& handle, int n, int nb, bool check, int reps, 
     }
     double resid = -1.0, ortho = -1.0;
     int bad = (info != 0) ? 1 : 0;
+    unsigned long long changed = 0;
+    if (check && uplo_only) {
+        const auto after = download(handle, d_A.ptr, local_size(handle, descA));
+        const int nr = ddla_test::m_loc(handle, descA), nc = ddla_test::n_loc(handle, descA);
+        for (int col = 0; col < nc; ++col) {
+            const int j = indx_l2g_c(descA, handle, col);
+            for (int row = 0; row < nr; ++row) {
+                const int i = indx_l2g_r(descA, handle, row);
+                if (upper ? i <= j : i >= j) continue;
+                const T expected = input_entry(i, j);
+                const std::size_t at = row + std::size_t(col) * descA[ddla::DDLA_LLD_];
+                if (std::memcmp(&after[at], &expected, sizeof(T)) != 0) ++changed;
+            }
+        }
+        MPI_Allreduce(MPI_IN_PLACE, &changed, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+        if (changed) bad = 1;
+    }
     if (check) {
         fill(true);   // the residual needs the full matrix (pheevd destroyed A)
         resid = eig_test::residual_metric<T>(handle, d_A.ptr, descA, d_Z.ptr, descZ, w.data(), n);
@@ -110,9 +136,13 @@ void run(const ddla::DdlaHandle_t& handle, int n, int nb, bool check, int reps, 
         std::vector<double> s(times);
         std::sort(s.begin(), s.end());
         std::cout << "PHEEVD_BENCH n=" << n << " type=" << (is_cx<T>::value ? "z" : "d") << " uplo=" << uplo
-                  << " nb=" << nb << (poison ? "" : " nopoison") << " time_min=" << std::fixed << std::setprecision(3) << tmin
+                  << " nb=" << nb << (poison ? "" : " nopoison") << " time_min=" << std::fixed << std::setprecision(6) << tmin
                   << " time_med=" << s[s.size() / 2];
         if (check) std::cout << std::scientific << std::setprecision(3) << " resid=" << resid << " ortho=" << ortho;
+        const char* method = std::getenv("DDLA_EIGEN_METHOD");
+        std::cout << " interface=" << (uplo_only ? "pheevd_uplo" : "pheevd")
+                  << " method=" << (method && *method ? method : "auto");
+        if (check && uplo_only) std::cout << " other_triangle_changed=" << changed;
         std::cout << (bad ? "  FAIL" : "  ok") << std::endl;
     }
     if (bad) MPI_Abort(MPI_COMM_WORLD, 1);
@@ -127,7 +157,7 @@ int main(int argc, char** argv)
     MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     int nprows = 0, npcols = 0, nb = 64, reps = 1;
-    bool check = false, cx = false, poison = true;
+    bool check = false, cx = false, poison = true, uplo_only = false;
     char uplo = 'U';
     std::vector<int> sizes;
     for (int i = 1; i < argc; ++i) {
@@ -139,6 +169,7 @@ int main(int argc, char** argv)
         } else if (a == "--nb" && i + 1 < argc) nb = std::atoi(argv[++i]);
         else if (a == "--reps" && i + 1 < argc) reps = std::max(1, std::atoi(argv[++i]));
         else if (a == "--uplo" && i + 1 < argc) uplo = (argv[++i][0] == 'L') ? 'L' : 'U';
+        else if (a == "--uplo-only") uplo_only = true;
         else if (a == "--check") check = true;
         else if (a == "--nopoison") poison = false;
         else if (a == "--complex") cx = true;
@@ -161,8 +192,8 @@ int main(int argc, char** argv)
         std::cout << "=== pheevd scale benchmark: ranks=" << nprocs << " grid=" << nprows << "x" << npcols << " nb=" << nb
                   << (check ? " (with checks)" : "") << " ===" << std::endl;
     for (const int n : sizes) {
-        if (cx) run<std::complex<double>>(handle, n, nb, check, reps, uplo, poison, rank == 0);
-        else run<double>(handle, n, nb, check, reps, uplo, poison, rank == 0);
+        if (cx) run<std::complex<double>>(handle, n, nb, check, reps, uplo, poison, uplo_only, rank == 0);
+        else run<double>(handle, n, nb, check, reps, uplo, poison, uplo_only, rank == 0);
     }
     check_ddla_sync(handle);
     ddla::ddlaDestroy(handle);
