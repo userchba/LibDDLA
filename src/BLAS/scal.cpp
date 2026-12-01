@@ -11,6 +11,7 @@
 #include "ddla_stream.h"
 #include "instantiate.h"
 #include "require_backend.h"
+#include "blas_pointer_mode.h"
 
 // CPU BLAS Level-1 SCAL bindings (Fortran ABI), declared by hand rather than
 // via a vendor header -- same convention as gemm.cpp's sgemm_/dgemm_/cgemm_/
@@ -106,6 +107,46 @@ void scal(const DdlaHandle_t& handle, int n, const T& alpha, T* x, int incx)
     blas_impl::scal_check<Backend, T>(handle, n, alpha, x, incx);
     blas_impl::scal_run<Backend, T>(handle, n, alpha, x, incx);
 }
+
+namespace blas_impl {
+template <DdlaBackend Backend, typename T, typename Alpha>
+void vector_scal_mixed_run(const DdlaHandle_t& h, int n, const Alpha& alpha,
+                           T* x, int incx)
+{
+    if (n == 0) return;
+    static_assert(std::is_same_v<T, std::complex<Alpha>>);
+    if constexpr (Backend == DdlaBackend::CPU) {
+        if constexpr (std::is_same_v<Alpha, float>) csscal_(&n, &alpha, x, &incx);
+        else zdscal_(&n, &alpha, x, &incx);
+    } else {
+#if DDLA_HAS_GPU
+        auto bh = static_cast<gpublasHandle_t>(h->blasH);
+        detail::blas_host_pointer_mode_scope mode(bh);
+        if constexpr (std::is_same_v<Alpha, float>)
+            BLAS_CHECK(gpublasCsscal(bh, n, &alpha, (gpublasComplex*)x, incx));
+        else BLAS_CHECK(gpublasZdscal(bh, n, &alpha, (gpublasDoubleComplex*)x, incx));
+#endif
+    }
+}
+} // namespace blas_impl
+
+template <DdlaBackend Backend, typename T, typename Alpha>
+typename std::enable_if<std::is_same<T, std::complex<Alpha>>::value, void>::type
+scal(const DdlaHandle_t& h, int n, const Alpha& alpha, T* x, int incx)
+{
+    detail::require_backend<Backend>(h, "scal(vector,mixed)");
+    if (n < 0 || (n > 0 && (!x || incx <= 0)))
+        throw std::invalid_argument("scal(vector,mixed): invalid vector or stride");
+    blas_impl::vector_scal_mixed_run<Backend, T, Alpha>(h, n, alpha, x, incx);
+}
+
+#define MIXED_VECTOR_SCAL(B, R) \
+    template void scal<B, std::complex<R>, R>(const DdlaHandle_t&, int, const R&, std::complex<R>*, int); \
+    template void blas_impl::vector_scal_mixed_run<B, std::complex<R>, R>(const DdlaHandle_t&, int, const R&, std::complex<R>*, int)
+#define MIXED_VECTOR_TYPES(B) MIXED_VECTOR_SCAL(B, float); MIXED_VECTOR_SCAL(B, double)
+DDLA_FOR_EACH_BACKEND(MIXED_VECTOR_TYPES)
+#undef MIXED_VECTOR_TYPES
+#undef MIXED_VECTOR_SCAL
 
 namespace blas_impl {
 template <DdlaBackend Backend, typename T, typename Alpha>

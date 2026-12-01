@@ -3020,6 +3020,70 @@ template<typename T>
 void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA,
                   std::complex<typename real_type<T>::type>& result);
 
+/** @brief Local Level-1 vector copy, sum of absolute values and minimum index.
+ * These routines accept nonnegative n and positive increments for nonempty
+ * vectors in the handle's memory domain. Empty vectors permit null arrays.
+ * copy supports float/double, their complex types, and int; other routines
+ * support the four floating scalar types. Complex absolute values use
+ * abs(real)+abs(imag). iamin returns a one-based vector position in a HOST
+ * int, zero for n=0. asum writes a REAL scalar to HOST memory on CPU and
+ * DEVICE memory on GPU, like nrm2. copy requires disjoint selected vectors.
+ */
+template <typename T>
+void copy(const DdlaHandle_t& handle, int n, const T* x, int incx,
+          T* y, int incy);
+template <typename T>
+void asum(const DdlaHandle_t& handle, int n, const T* x, int incx,
+          typename real_type<T>::type* result);
+template <typename T>
+void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result);
+
+/** @brief Unconjugated dot product, result := x**T * y.
+ * All four floating scalar types are supported; positive vector increments
+ * are required for nonempty input. result has the same backend-pointer
+ * convention as dotc: HOST on CPU and DEVICE on GPU.
+ */
+template <typename T>
+void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx,
+          const T* y, int incy, T* result);
+
+/** @brief Apply a plane rotation to two disjoint local vectors.
+ * x' = c*x+s*y, y' = c*y-conj(s)*x, with real HOST c and HOST s of type T.
+ * For real T, conj(s)=s. All four floating types are supported. Nonempty
+ * vectors require positive increments. rotm applies the real modified
+ * Givens transform described by the five HOST parameters [flag,h11,h21,
+ * h12,h22]; flags -2,-1,0,1 follow BLAS. rotm supports float/double only.
+ */
+template <typename T>
+void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy,
+         const typename real_type<T>::type& c, const T& s);
+template <typename T>
+void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy,
+          const T* param);
+
+/** @brief Generate native BLAS Givens or modified Givens parameters.
+ * All scalar pointers, including y1 and param[5], reside in the handle's
+ * backend memory. rotg supports all four floating types and writes real c;
+ * rotmg supports float/double. Input/output overwrite rules are BLAS rules.
+ */
+template <typename T>
+void rotg(const DdlaHandle_t& handle, T* a, T* b,
+          typename real_type<T>::type* c, T* s);
+template <typename T>
+void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1,
+           const T* y1, T* param);
+
+/** @brief Real-coefficient scaling of a complex local vector.
+ * Precision must match; alpha is HOST and x uses backend memory. Nonempty
+ * vectors require a positive increment. Existing same-type and matrix scal
+ * overloads remain available.
+ */
+template <typename T, typename Alpha>
+typename std::enable_if<
+    std::is_same<T, std::complex<Alpha>>::value, void
+>::type
+scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx);
+
 } // namespace ddla
 
 #endif // DDLA_H

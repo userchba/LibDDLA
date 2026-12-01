@@ -1,5 +1,13 @@
 # BLAS wrappers. Sources containing device kernels use CUDA or HIP below.
 target_sources(ddla_lib PRIVATE
+    copy.cpp
+    asum.cpp
+    iamin.cpp
+    dotu.cpp
+    rot.cpp
+    rotm.cpp
+    rotg.cpp
+    rotmg.cpp
     dgmm.cpp
     gemm.cpp
     gemmt.cpp
@@ -61,6 +69,10 @@ endif()
 target_sources(ddla_lib PRIVATE gemm_mixed_cpu.cpp)
 set_source_files_properties(gemm_mixed_cpu.cpp TARGET_DIRECTORY ddla_lib
     PROPERTIES COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
+
+# Native IAMIN is an OpenBLAS extension; generic BLAS builds retain a CPU fallback.
+target_compile_definitions(ddla_lib PRIVATE
+    DDLA_CPU_BLAS_IAMIN=$<BOOL:${DDLA_CPU_BLAS_IAMIN_LINKS}>)
 
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LAPACK-LICENSE
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/LibDDLA RENAME LAPACK-BSD-3-Clause.txt)

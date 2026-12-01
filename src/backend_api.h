@@ -494,6 +494,33 @@ void diag_logdet(const DdlaHandle_t& h, int n, const T* A, int lda, std::complex
 template <DdlaBackend Backend, typename T>
 void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA, std::complex<typename real_type<T>::type>& result);
 
+template <DdlaBackend Backend, typename T>
+void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void asum(const DdlaHandle_t& handle, int n, const T* x, int incx, typename real_type<T>::type* result);
+
+template <DdlaBackend Backend, typename T>
+void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result);
+
+template <DdlaBackend Backend, typename T>
+void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx, const T* y, int incy, T* result);
+
+template <DdlaBackend Backend, typename T>
+void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const typename real_type<T>::type& c, const T& s);
+
+template <DdlaBackend Backend, typename T>
+void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const T* param);
+
+template <DdlaBackend Backend, typename T>
+void rotg(const DdlaHandle_t& handle, T* a, T* b, typename real_type<T>::type* c, T* s);
+
+template <DdlaBackend Backend, typename T>
+void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* param);
+
+template <DdlaBackend Backend, typename T, typename Alpha>
+typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx);
+
 } // namespace ddla
 
 #endif // DDLA_BACKEND_API_H

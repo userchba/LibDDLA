@@ -2369,4 +2369,134 @@ template void pdiag_logdet<double>(const DdlaHandle_t& h, int n, const double* A
 template void pdiag_logdet<std::complex<float>>(const DdlaHandle_t& h, int n, const std::complex<float>* A, const int* descA, std::complex<typename real_type<std::complex<float>>::type>& result);
 template void pdiag_logdet<std::complex<double>>(const DdlaHandle_t& h, int n, const std::complex<double>* A, const int* descA, std::complex<typename real_type<std::complex<double>>::type>& result);
 
+template <typename T>
+void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return copy<DdlaBackend::GPU, T>(handle, n, x, incx, y, incy);
+#endif
+    return copy<DdlaBackend::CPU, T>(handle, n, x, incx, y, incy);
+}
+
+template void copy<float>(const DdlaHandle_t& handle, int n, const float* x, int incx, float* y, int incy);
+template void copy<double>(const DdlaHandle_t& handle, int n, const double* x, int incx, double* y, int incy);
+template void copy<std::complex<float>>(const DdlaHandle_t& handle, int n, const std::complex<float>* x, int incx, std::complex<float>* y, int incy);
+template void copy<std::complex<double>>(const DdlaHandle_t& handle, int n, const std::complex<double>* x, int incx, std::complex<double>* y, int incy);
+template void copy<int>(const DdlaHandle_t& handle, int n, const int* x, int incx, int* y, int incy);
+
+template <typename T>
+void asum(const DdlaHandle_t& handle, int n, const T* x, int incx, typename real_type<T>::type* result)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return asum<DdlaBackend::GPU, T>(handle, n, x, incx, result);
+#endif
+    return asum<DdlaBackend::CPU, T>(handle, n, x, incx, result);
+}
+
+template void asum<float>(const DdlaHandle_t& handle, int n, const float* x, int incx, typename real_type<float>::type* result);
+template void asum<double>(const DdlaHandle_t& handle, int n, const double* x, int incx, typename real_type<double>::type* result);
+template void asum<std::complex<float>>(const DdlaHandle_t& handle, int n, const std::complex<float>* x, int incx, typename real_type<std::complex<float>>::type* result);
+template void asum<std::complex<double>>(const DdlaHandle_t& handle, int n, const std::complex<double>* x, int incx, typename real_type<std::complex<double>>::type* result);
+
+template <typename T>
+void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return iamin<DdlaBackend::GPU, T>(handle, n, x, incx, result);
+#endif
+    return iamin<DdlaBackend::CPU, T>(handle, n, x, incx, result);
+}
+
+template void iamin<float>(const DdlaHandle_t& handle, int n, const float* x, int incx, int& result);
+template void iamin<double>(const DdlaHandle_t& handle, int n, const double* x, int incx, int& result);
+template void iamin<std::complex<float>>(const DdlaHandle_t& handle, int n, const std::complex<float>* x, int incx, int& result);
+template void iamin<std::complex<double>>(const DdlaHandle_t& handle, int n, const std::complex<double>* x, int incx, int& result);
+
+template <typename T>
+void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx, const T* y, int incy, T* result)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return dotu<DdlaBackend::GPU, T>(handle, n, x, incx, y, incy, result);
+#endif
+    return dotu<DdlaBackend::CPU, T>(handle, n, x, incx, y, incy, result);
+}
+
+template void dotu<float>(const DdlaHandle_t& handle, int n, const float* x, int incx, const float* y, int incy, float* result);
+template void dotu<double>(const DdlaHandle_t& handle, int n, const double* x, int incx, const double* y, int incy, double* result);
+template void dotu<std::complex<float>>(const DdlaHandle_t& handle, int n, const std::complex<float>* x, int incx, const std::complex<float>* y, int incy, std::complex<float>* result);
+template void dotu<std::complex<double>>(const DdlaHandle_t& handle, int n, const std::complex<double>* x, int incx, const std::complex<double>* y, int incy, std::complex<double>* result);
+
+template <typename T>
+void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const typename real_type<T>::type& c, const T& s)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return rot<DdlaBackend::GPU, T>(handle, n, x, incx, y, incy, c, s);
+#endif
+    return rot<DdlaBackend::CPU, T>(handle, n, x, incx, y, incy, c, s);
+}
+
+template void rot<float>(const DdlaHandle_t& handle, int n, float* x, int incx, float* y, int incy, const typename real_type<float>::type& c, const float& s);
+template void rot<double>(const DdlaHandle_t& handle, int n, double* x, int incx, double* y, int incy, const typename real_type<double>::type& c, const double& s);
+template void rot<std::complex<float>>(const DdlaHandle_t& handle, int n, std::complex<float>* x, int incx, std::complex<float>* y, int incy, const typename real_type<std::complex<float>>::type& c, const std::complex<float>& s);
+template void rot<std::complex<double>>(const DdlaHandle_t& handle, int n, std::complex<double>* x, int incx, std::complex<double>* y, int incy, const typename real_type<std::complex<double>>::type& c, const std::complex<double>& s);
+
+template <typename T>
+void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const T* param)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return rotm<DdlaBackend::GPU, T>(handle, n, x, incx, y, incy, param);
+#endif
+    return rotm<DdlaBackend::CPU, T>(handle, n, x, incx, y, incy, param);
+}
+
+template void rotm<float>(const DdlaHandle_t& handle, int n, float* x, int incx, float* y, int incy, const float* param);
+template void rotm<double>(const DdlaHandle_t& handle, int n, double* x, int incx, double* y, int incy, const double* param);
+
+template <typename T>
+void rotg(const DdlaHandle_t& handle, T* a, T* b, typename real_type<T>::type* c, T* s)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return rotg<DdlaBackend::GPU, T>(handle, a, b, c, s);
+#endif
+    return rotg<DdlaBackend::CPU, T>(handle, a, b, c, s);
+}
+
+template void rotg<float>(const DdlaHandle_t& handle, float* a, float* b, typename real_type<float>::type* c, float* s);
+template void rotg<double>(const DdlaHandle_t& handle, double* a, double* b, typename real_type<double>::type* c, double* s);
+template void rotg<std::complex<float>>(const DdlaHandle_t& handle, std::complex<float>* a, std::complex<float>* b, typename real_type<std::complex<float>>::type* c, std::complex<float>* s);
+template void rotg<std::complex<double>>(const DdlaHandle_t& handle, std::complex<double>* a, std::complex<double>* b, typename real_type<std::complex<double>>::type* c, std::complex<double>* s);
+
+template <typename T>
+void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* param)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return rotmg<DdlaBackend::GPU, T>(handle, d1, d2, x1, y1, param);
+#endif
+    return rotmg<DdlaBackend::CPU, T>(handle, d1, d2, x1, y1, param);
+}
+
+template void rotmg<float>(const DdlaHandle_t& handle, float* d1, float* d2, float* x1, const float* y1, float* param);
+template void rotmg<double>(const DdlaHandle_t& handle, double* d1, double* d2, double* x1, const double* y1, double* param);
+
+template <typename T, typename Alpha>
+typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return scal<DdlaBackend::GPU, T, Alpha>(handle, n, alpha, x, incx);
+#endif
+    return scal<DdlaBackend::CPU, T, Alpha>(handle, n, alpha, x, incx);
+}
+
+template void scal<std::complex<float>, float>(const DdlaHandle_t& handle, int n, const float& alpha, std::complex<float>* x, int incx);
+template void scal<std::complex<double>, double>(const DdlaHandle_t& handle, int n, const double& alpha, std::complex<double>* x, int incx);
+
 } // namespace ddla

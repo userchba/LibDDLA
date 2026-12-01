@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 162,
-  "public_concrete_specializations": 584,
+  "public_backend_overloads": 171,
+  "public_concrete_specializations": 615,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -2714,6 +2714,155 @@
         "double",
         "std::complex<float>",
         "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 162,
+      "name": "copy",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy)",
+      "private_signature": "void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>",
+        "int"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 163,
+      "name": "asum",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void asum(const DdlaHandle_t& handle, int n, const T* x, int incx, typename real_type<T>::type* result)",
+      "private_signature": "void asum(const DdlaHandle_t& handle, int n, const T* x, int incx, typename real_type<T>::type* result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 164,
+      "name": "iamin",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result)",
+      "private_signature": "void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 165,
+      "name": "dotu",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx, const T* y, int incy, T* result)",
+      "private_signature": "void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx, const T* y, int incy, T* result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 166,
+      "name": "rot",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const typename real_type<T>::type& c, const T& s)",
+      "private_signature": "void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const typename real_type<T>::type& c, const T& s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 167,
+      "name": "rotm",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const T* param)",
+      "private_signature": "void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 168,
+      "name": "rotg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rotg(const DdlaHandle_t& handle, T* a, T* b, typename real_type<T>::type* c, T* s)",
+      "private_signature": "void rotg(const DdlaHandle_t& handle, T* a, T* b, typename real_type<T>::type* c, T* s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 169,
+      "name": "rotmg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* param)",
+      "private_signature": "void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 170,
+      "name": "scal",
+      "header_overload": 3,
+      "scalar_parameters": [
+        "T",
+        "Alpha"
+      ],
+      "public_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx)",
+      "private_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "std::complex<float>, float",
+        "std::complex<double>, double"
       ],
       "policy": "direct_backend_forward"
     }

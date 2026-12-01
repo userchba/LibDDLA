@@ -84,12 +84,12 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 - **MPI** (Open MPI or MPICH)
 - **Every build:** a BLAS library (e.g. OpenBLAS) providing the standard
   Fortran `?gemm`/`?scal`/`?axpy`/`i?amax`/`?ger`/`?geru`/`?swap` symbols,
-  the CBLAS `cblas_cdotc_sub` / `cblas_zdotc_sub` complex-dot interfaces, and
+  the CBLAS `cblas_cdotc_sub` / `cblas_zdotc_sub` and corresponding `dotu_sub` complex-dot interfaces, and
   the LAPACK `?getrf`/`?potrf`/`?laswp`/`?geqrf`/`?geqlf`/`?larft` ones. OpenBLAS
   and MKL carry LAPACK in the same library. Point CMake at it with
   `-DDDLA_CPU_BLAS_LIBRARY=/path/to/libopenblas.so`, or leave it unset to fall
   back to `find_package(BLAS REQUIRED)`.
-  All builds require both CBLAS DOT interfaces at configuration time;
+  All builds require the CBLAS conjugated and unconjugated complex DOT interfaces at configuration time;
   complex dot products always call the library, with no scalar fallback.
 - **CUDA backend:** CUDA Toolkit with cuBLAS, cuSOLVER, cuRAND
 - **HIP backend:** ROCm / DTK with hipBLAS, hipSOLVER, hipRAND, and a CMake

@@ -123,6 +123,52 @@ template <DdlaBackend Backend, typename T, typename Alpha = T>
 void scalBatched_run(const DdlaHandle_t& h, int m, int n, const Alpha& alpha,
                      T* const* arrays, int lda, int count);
 
+// Additional native Level-1 operations; vector strides must be positive.
+template <DdlaBackend Backend, typename T>
+void copy_check(const DdlaHandle_t& h, int n, const T* x, int incx, T* y, int incy);
+template <DdlaBackend Backend, typename T>
+void copy_run(const DdlaHandle_t& h, int n, const T* x, int incx, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void asum_check(const DdlaHandle_t& h, int n, const T* x, int incx, typename real_type<T>::type* result);
+template <DdlaBackend Backend, typename T>
+void asum_run(const DdlaHandle_t& h, int n, const T* x, int incx, typename real_type<T>::type* result);
+
+template <DdlaBackend Backend, typename T>
+void iamin_check(const DdlaHandle_t& h, int n, const T* x, int incx, int& result);
+template <DdlaBackend Backend, typename T>
+void iamin_run(const DdlaHandle_t& h, int n, const T* x, int incx, int& result);
+
+template <DdlaBackend Backend, typename T>
+void dotu_check(const DdlaHandle_t& h, int n, const T* x, int incx, const T* y, int incy, T* result);
+template <DdlaBackend Backend, typename T>
+void dotu_run(const DdlaHandle_t& h, int n, const T* x, int incx, const T* y, int incy, T* result);
+
+template <DdlaBackend Backend, typename T>
+void rot_check(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy,
+    const typename real_type<T>::type& c, const T& s);
+template <DdlaBackend Backend, typename T>
+void rot_run(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy,
+    const typename real_type<T>::type& c, const T& s);
+
+template <DdlaBackend Backend, typename T>
+void rotm_check(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy, const T* param);
+template <DdlaBackend Backend, typename T>
+void rotm_run(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy, const T* param);
+
+template <DdlaBackend Backend, typename T>
+void rotg_check(const DdlaHandle_t& h, T* a, T* b, typename real_type<T>::type* c, T* s);
+template <DdlaBackend Backend, typename T>
+void rotg_run(const DdlaHandle_t& h, T* a, T* b, typename real_type<T>::type* c, T* s);
+
+template <DdlaBackend Backend, typename T>
+void rotmg_check(const DdlaHandle_t& h, T* d1, T* d2, T* x1, const T* y1, T* param);
+template <DdlaBackend Backend, typename T>
+void rotmg_run(const DdlaHandle_t& h, T* d1, T* d2, T* x1, const T* y1, T* param);
+
+template <DdlaBackend Backend, typename T, typename Alpha>
+void vector_scal_mixed_run(const DdlaHandle_t& h, int n, const Alpha& alpha, T* x, int incx);
+
 template <DdlaBackend Backend, typename T>
 void axpy_check(const DdlaHandle_t& handle, int n, const T& alpha,
           const T* x, int incx, T* y, int incy);

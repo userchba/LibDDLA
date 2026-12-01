@@ -126,7 +126,7 @@ endif()
 
 list(APPEND math_libs ${DDLA_CPU_BLAS_LIBRARIES})
 
-# Complex Fortran function returns have compiler-dependent ABIs. CPU dotc
+# Complex Fortran function returns have compiler-dependent ABIs. CPU dotc/dotu
 # requires the CBLAS output-pointer interface from the selected BLAS.
 include(CheckCXXSourceCompiles)
 include(CMakePushCheckState)
@@ -142,21 +142,43 @@ check_cxx_source_compiles([=[
     extern "C" {
     void cblas_cdotc_sub(int, const void*, int, const void*, int, void*);
     void cblas_zdotc_sub(int, const void*, int, const void*, int, void*);
+    void cblas_cdotu_sub(int, const void*, int, const void*, int, void*);
+    void cblas_zdotu_sub(int, const void*, int, const void*, int, void*);
     }
     int main() {
         float c[2] = {};
         double z[2] = {};
         cblas_cdotc_sub(0, c, 1, c, 1, c);
         cblas_zdotc_sub(0, z, 1, z, 1, z);
+        cblas_cdotu_sub(0, c, 1, c, 1, c);
+        cblas_zdotu_sub(0, z, 1, z, 1, z);
         return 0;
     }
 ]=] DDLA_CPU_CBLAS_DOTC_LINKS)
 if(NOT DDLA_CPU_CBLAS_DOTC_LINKS)
     message(FATAL_ERROR
-        "The CPU backend requires cblas_cdotc_sub and cblas_zdotc_sub. "
+        "The CPU backend requires the complex CBLAS dotc_sub and dotu_sub interfaces. "
         "Select a BLAS library with CBLAS enabled, for example OpenBLAS, "
         "using DDLA_CPU_BLAS_LIBRARY or find_package(BLAS).")
 endif()
+# IAMIN is an OpenBLAS extension, not part of portable BLAS. Use it when
+# available and keep the CPU fallback for BLAS implementations without it.
+unset(DDLA_CPU_BLAS_IAMIN_LINKS CACHE)
+check_cxx_source_compiles([=[
+    extern "C" {
+    int isamin_(const int*, const float*, const int*);
+    int idamin_(const int*, const double*, const int*);
+    int icamin_(const int*, const void*, const int*);
+    int izamin_(const int*, const void*, const int*);
+    }
+    int main() {
+        int n = 1, inc = 1;
+        float c[2] = {};
+        double z[2] = {};
+        return isamin_(&n,c,&inc) + idamin_(&n,z,&inc)
+             + icamin_(&n,c,&inc) + izamin_(&n,z,&inc);
+    }
+]=] DDLA_CPU_BLAS_IAMIN_LINKS)
 cmake_pop_check_state()
 # ---------------------------------------------------------------------------
 # Host LAPACK is required by both CPU computations and host portions of GPU
