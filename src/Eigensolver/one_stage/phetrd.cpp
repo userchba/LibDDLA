@@ -4,6 +4,9 @@
 #include "phetrd_impl.h"
 #include "PBLAS/pblas_workspace.h"
 #include "BLAS/blas_impl.h"
+#if defined(DDLA_USE_HIP)
+#include "BLAS/gemmt_impl.h"
+#endif
 #include "check_agree.h"
 #include "plan_util.h"
 #include "Eigensolver/pvector_redist.h"
@@ -810,7 +813,18 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
     detail::agree_local(h,"one-stage eigensolver", [&] {
         resources.begin_reduction();
 #if defined(DDLA_USE_HIP)
-        if constexpr (B == DdlaBackend::GPU && !std::is_same_v<T, R>) {
+        // Clear the unused imaginary diagonal before HIP HER2K forms beta*C.
+        // A caller can leave that component undefined or fill it with NaNs.
+        if constexpr (StoredOnly && B == DdlaBackend::GPU && !std::is_same_v<T, R>) {
+            for (int first = 0; first < n;) {
+                const int width = std::min(nb, n - first);
+                const int row = indx_g2l_r(desc, h, first), col = indx_g2l_c(desc, h, first);
+                if (row >= 0 && col >= 0)
+                    blas_impl::real_diagonal<B, T>(h, width, a + row + std::size_t(col) * ld, ld);
+                first += width;
+            }
+        }
+        if constexpr (!StoredOnly && B == DdlaBackend::GPU && !std::is_same_v<T, R>) {
             // Hermitian input does not use the imaginary diagonal.
             for (int first = 0; first < n; first += nb) {
                 if (first / nb % pr != mr || first / nb % pc != mc) continue;
