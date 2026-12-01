@@ -2,6 +2,7 @@
 #include "ddla_stream.h"
 #include "eig_test_common.h"
 #include "workspace_test_common.h"
+#include "matrix_transfer.h"
 #include "Eigensolver/one_stage/one_stage_workspace.h"
 #include <array>
 #include <cstring>
@@ -147,6 +148,56 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
         }
     }
 }
+// The last scatter pack is an unpadded number of reals. A following alias
+// tile must fit at the next aligned address in an exactly queried arena.
+template<DdlaBackend B> void selected_alias_alignment(DdlaHandle_t h) {
+    if(h->nprocs==1)return;
+    constexpr int n=137, nev=101, nb=4;
+    int d[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(d,h,n,n,nb,nb,0,0));
+    d[DDLA_LLD_]+=3;
+    DeviceBuffer<double> a(h,local_size(h,d));
+    const auto input=make_local<double>(h,d,[](int i,int j) {
+        return i>j?std::numeric_limits<double>::quiet_NaN():(i==j?double(i+1):0.);
+    });
+    std::array<double,n> values{};
+    const char* original=std::getenv("DDLA_EIG_TRIDIAGONAL");
+    const std::string previous=original?original:"";
+    const bool restore=original!=nullptr;
+    setenv("DDLA_EIG_TRIDIAGONAL","selected",1);
+    const auto p=spectral_impl::one_stage_check<double>(h,B,'V','U',n,a.ptr,d,values.data(),a.ptr,d,nev);
+    if(restore)setenv("DDLA_EIG_TRIDIAGONAL",previous.c_str(),1);
+    else unsetenv("DDLA_EIG_TRIDIAGONAL");
+    std::size_t backend=0,host=0,scatter=0,peer_metadata=0;
+    spectral_impl::one_stage_workspace_size<double>(h,p,&backend,&host);
+    matrix_impl::scatter_rows_workspace_size<double>(h,n,&scatter,&peer_metadata,nev);
+    const auto rows=detail::padded_bytes<double>(std::size_t(p.vectors.ldy)*nev);
+    const auto late=p.saved_elements?detail::padded_bytes<char>(rows+scatter)+
+        detail::padded_bytes<double>(p.saved_elements):rows+scatter;
+    require_close(h,"selected alias reserves complete scatter and aligned tile",
+        p.selected_plan.n==n&&backend>=detail::padded_bytes<double>(n-1)+late?0:1,0);
+    spectral_impl::OneStageResources resources(h,p);
+    for(std::size_t extra:{0,17}) {
+        Guarded scratch(h,backend+extra,host+extra);
+        upload(h,a.ptr,input);
+        int info=-1;
+        spectral_impl::one_stage_run<B,double>(h,p,resources,a.ptr,values.data(),a.ptr,info,nullptr,
+            scratch.backend(),backend+extra,scratch.host(),host+extra);
+        scratch.verify();
+        const auto result=download(h,a.ptr,input.size());
+        double error=info==0?0.:INFINITY;
+        for(int i=0;i<n;++i)error=std::max(error,workspace_test::finite_error(std::abs(values[i]-(i+1))));
+        for(int j=0;j<ddla_test::n_loc(h,d);++j) {
+            const int gj=indx_l2g_c(d,h,j);
+            if(gj>=nev)continue;
+            for(int i=0;i<ddla_test::m_loc(h,d);++i) {
+                const double magnitude=std::abs(result[i+std::size_t(j)*d[DDLA_LLD_]]);
+                error=std::max(error,workspace_test::finite_error(std::abs(magnitude-(indx_l2g_r(d,h,i)==gj))));
+            }
+        }
+        require_close(h,"selected alias eigenpairs with exact and extra workspace",error,1.e-11);
+    }
+}
 template<DdlaBackend B,class T>void cases(DdlaHandle_t h)
 {
     for(char uplo:{'U','L'}) {
@@ -188,6 +239,7 @@ void cache_policy(DdlaHandle_t h)
 template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,char major)
 {
     DdlaHandle_t h=nullptr;ddlaInit(h,B);ddlaSet(h,comm,pr,pc,major);
+    selected_alias_alignment<B>(h);
     cases<B,float>(h);cases<B,double>(h);cases<B,std::complex<float>>(h);cases<B,std::complex<double>>(h);
     exercise<B,double>(h,'U','V',37,false,true);
     exercise<B,std::complex<double>>(h,'L','V',137);

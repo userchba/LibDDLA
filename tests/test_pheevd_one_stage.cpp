@@ -1,5 +1,6 @@
 #include "api_grid_test_common.h"
 #include "eig_test_common.h"
+#include "Eigensolver/one_stage/one_stage_workspace.h"
 #include <limits>
 #include <cstring>
 #include <type_traits>
@@ -77,7 +78,68 @@ template<class T>void run(const ddla::DdlaHandle_t& h,int n,int nb,char uplo,int
     }
     require_close(h,"one-stage N/V eigenvalues",error,50);
 }
+// A and Z can overlap on only some ranks and have different LLDs and
+// column ownership. Check the saved tile and the eigenvectors independently.
+template<class T> void partial_overlap(const ddla::DdlaHandle_t& h, char uplo, int nev) {
+    using R=typename ddla::real_type<T>::type;
+    constexpr int n=23, nb=4;
+    int pr,pc,mr,mc;
+    ddlaGetGridDims(h,pr,pc);ddlaGetGridCoords(h,mr,mc);
+    int da[ddla::DDLA_DLEN_],dz[ddla::DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(da,h,n+2,n+1,nb,nb,0,0));
+    DDLA_CHECK(ddlaDescInit(dz,h,n+1,nev+1,nb,8,0,pc-1));
+    da[ddla::DDLA_LLD_]+=3;
+    dz[ddla::DDLA_LLD_]+=5;
+    const int rows=ddla::num_loc(n,nb,mr,0,pr);
+    const int ac=ddla::num_loc(n,nb,mc,0,pc);
+    const int zc=ddla::num_loc(nev,8,mc,pc-1,pc);
+    const bool alias=ddlaGetRank(h)%2==0;
+    const std::size_t az=std::max(local_size(h,da),local_size(h,dz)+1);
+    DeviceBuffer<T> a(h,az),separate(h,std::max(std::size_t(1),local_size(h,dz)));
+    const T guard=T(113);
+    auto input=make_local<T>(h,da,[&](int i,int j) {
+        if(i>=n||j>=n)return guard;
+        return (uplo=='U'?i>j:i<j)?T(std::numeric_limits<R>::quiet_NaN()):entry<T>(i,j,0);
+    });
+    input.resize(az,guard);
+    upload(h,a.ptr,input);
+    T* output=alias?a.ptr+1:separate.ptr;
+    std::vector<R> w(n);
+    const auto plan=ddla::spectral_impl::one_stage_check<T>(h,ddla_test::execution_backend,
+        'V',uplo,n,a.ptr,da,w.data(),output,dz,nev);
+    // Even on a rank without active columns another rank can overlap.
+    const auto expected=alias?std::size_t(rows)*std::min(ac,zc):0;
+    require_close(h,"rank-local saved tile size",plan.saved_elements==expected?0:1,0);
+    int info=-1;
+    ddla::pheevd_one_stage(h,'V',uplo,n,nev,a.ptr,da,w.data(),output,dz,info);
+    require_close(h,"partially overlapping one-stage info",info,0);
+    const auto local=download<T>(h,output,local_size(h,dz));
+    const auto eps=std::numeric_limits<R>::epsilon();
+    double error=0;
+    for(int j=0;j<nev;++j) {
+        std::vector<T> column(n,T(0));
+        if(ddla::indxg2p(j,8,pc-1,pc)==mc) {
+            const int c=ddla::indxg2l(j,8,pc);
+            for(int i=0;i<rows;++i)
+                column[ddla::indxl2g(i,nb,mr,0,pr)]=local[i+std::size_t(c)*dz[ddla::DDLA_LLD_]];
+        }
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,column.data(),n,ddla::detail::mpi_datatype<T>(),MPI_SUM,ddlaGetCommunicator(h)));
+        double norm=0;
+        for(int i=0;i<n;++i) {
+            T r=-w[j]*column[i];
+            for(int k=0;k<n;++k)r+=entry<T>(i,k,0)*column[k];
+            if(!std::isfinite(std::abs(r)))error=INFINITY;
+            error=std::max(error,double(std::abs(r)));
+            const double magnitude=std::abs(column[i]);
+            norm+=magnitude*magnitude;
+        }
+        error=std::max(error,std::abs(norm-1));
+    }
+    require_close(h,"partially overlapping selected vectors residual and norm",error/(n*eps),50);
+}
 template<class T>void cases(const ddla::DdlaHandle_t& h) {
+    partial_overlap<T>(h,'L',5);
+    partial_overlap<T>(h,'U',23);
     for(int n:{0,1,2,3,17,65,137,257})for(char uplo:{'U','L'})run<T>(h,n,16,uplo,0,false);
     for(int kind:{1,2,3})for(char uplo:{'U','L'})run<T>(h,33,16,uplo,kind,false);
     // Tight, separate output can be lent to the solver; aliasing retains the

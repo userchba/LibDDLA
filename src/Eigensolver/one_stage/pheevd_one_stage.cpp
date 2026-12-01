@@ -99,19 +99,19 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
             std::copy(dz, dz + DDLA_DLEN_, result.z.begin());
             result.z[DDLA_M_] = n;
             result.z[DDLA_N_] = nev;
-            const auto span = [](int rows, int cols, int ld) {
-                return rows && cols ? (static_cast<std::size_t>(cols - 1) * ld + rows) * sizeof(T)
-                                    : std::size_t(0);
-            };
-            const auto ab = span(ar, ac, da[DDLA_LLD_]), zb = span(zr, zc, dz[DDLA_LLD_]);
+            const auto ab = detail::reflector_active_span<T>(ar, ac, da[DDLA_LLD_]);
+            const auto zb = detail::reflector_active_span<T>(zr, zc, dz[DDLA_LLD_]);
             result.backup = detail::memory_overlaps(a, ab, z, zb);
-            result.saved = result.a;
-            result.saved[DDLA_M_] = result.saved[DDLA_N_] = n;
+            result.redirect_output = result.backup && zc < ac;
+            result.saved_elements = result.backup ? std::size_t(ar) * std::min(ac, zc) : 0;
+            result.saved = result.redirect_output ? result.z : result.a;
+            result.saved[DDLA_M_] = n;
+            result.saved[DDLA_N_] = result.redirect_output ? nev : n;
             result.saved[DDLA_LLD_] = std::max(1, ar);
             result.output_scratch = detail::output_scratch_elements(h, n, a, da, const_cast<T*>(z), dz, nev);
             result.tridiagonal_vectors = result.z;
             result.tridiagonal_vectors[DDLA_LLD_] =
-                std::is_same<T, R>::value ? dz[DDLA_LLD_] : std::max(1, zr);
+                std::is_same<T, R>::value && !result.redirect_output ? dz[DDLA_LLD_] : std::max(1, zr);
         }
         return result;
     });
@@ -173,19 +173,20 @@ void one_stage_workspace_size(const DdlaHandle_t& h, const OneStagePlan& p, std:
         tridiagonal_rows_workspace_size<R>(h,p.selected_plan,p.vectors,&bytes,&host);
         stage(rows + bytes, host);
         matrix_impl::scatter_rows_workspace_size<R>(h,p.n,&bytes,&host,p.selected_plan.n?p.nev:-1);
-        stage(rows + y + bytes,host);
+        const std::size_t redistribution = rows + y + bytes;
         const auto apply=punmtr_trd_geometry(h,p.backend,'L','U','N',p.n,p.nev,p.a.data(),p.z.data());
-        punmtr_trd_workspace_size<T>(h,apply,&bytes);host=0;
-        stage(bytes, host);
+        punmtr_trd_workspace_size<T>(h,apply,&bytes);
+        std::size_t late = std::max(redistribution, bytes);
+        // The alias tile starts on a padded boundary. Scatter's final send
+        // buffer can end between boundaries, even for an exact-size query.
+        if (p.saved_elements)
+            late = detail::padded_bytes<char>(late) + detail::padded_bytes<T>(p.saved_elements);
+        stage(late, host);
     } else {
         pstedc_workspace_size<R>(h, p.values, &bytes, &host);
         stage(bytes, host);
     }
-    const std::size_t backup = p.backup ? detail::padded_bytes<T>(std::max(
-                                              std::size_t(1), static_cast<std::size_t>(p.saved[DDLA_LLD_]) *
-                                                                  num_loc(p.n, p.a[DDLA_NB_], p.mc, 0, p.pc)))
-                                        : 0;
-    *backend_bytes = detail::padded_bytes<T>(std::max(1, p.n - 1)) + backup + phase;
+    *backend_bytes = detail::padded_bytes<T>(std::max(1, p.n - 1)) + phase;
     *host_bytes = detail::padded_bytes<R>(2 * static_cast<std::size_t>(p.n)) + phase_host;
 }
 
@@ -229,18 +230,12 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         const int n = p.n;
         const int* da = p.a.data();
         const int* dz = p.z.data();
-        // tau, the reflector copy and d | e in the order one_stage_workspace_size counts them;
-        // the phases take turns on the rest of each kind.
+        // Only tau and d | e live across the entire solve.
         char* const base = static_cast<char*>(backend_work);
         char* w = base;
         char* const host_base = static_cast<char*>(host_work);
         char* hw = host_base;
         T* const tau = detail::take<T>(w, std::max(1, n - 1));
-        T* const saved =
-            p.backup
-                ? detail::take<T>(w, std::max(std::size_t(1), static_cast<std::size_t>(p.saved[DDLA_LLD_]) *
-                                                                  num_loc(n, da[DDLA_NB_], p.mc, 0, p.pc)))
-                : nullptr;
         R* const de = detail::take<R>(hw, std::size_t(2) * n);
         assert(static_cast<std::size_t>(w - base) <= backend_bytes &&
                static_cast<std::size_t>(hw - host_base) <= host_bytes);
@@ -268,21 +263,6 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
 
         phetrd_run<B,T>(h,p,resources,a,tau,de,info,phase,phase_bytes,phase_host,phase_host_bytes);
         mark(times ? &times->reduction : nullptr);
-        const T* reflectors = a;
-        const int* reflector_desc = da;
-        if (p.backup) {
-            const int ar = num_loc(n, da[DDLA_MB_], p.mr, 0, p.pr),
-                      ac = num_loc(n, da[DDLA_NB_], p.mc, 0, p.pc), ld = p.saved[DDLA_LLD_];
-            detail::agree_check(h,"pheevd_one_stage reflector copy",[&](detail::Agree&) {
-                if (ar && ac)
-                    DDLA_CHECK(ddlaMemcpy2D(h, saved, std::size_t(ld) * sizeof(T), a,
-                                            std::size_t(da[DDLA_LLD_]) * sizeof(T),
-                                            std::size_t(ar) * sizeof(T), ac));
-                DDLA_CHECK(ddlaSynchronize(h));
-            });
-            reflectors = saved;
-            reflector_desc = p.saved.data();
-        }
         if (p.job == 'N') {
             pstedc_run<B, R>(h, p.values, de, de + n, eval, nullptr, phase, phase_bytes,
                              phase_host, phase_host_bytes);
@@ -300,24 +280,52 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         mark(times ? &times->solve : nullptr);
         const int zr = num_loc(n, dz[DDLA_MB_], p.mr, dz[DDLA_RSRC_], p.pr);
         const int zc = num_loc(p.nev, dz[DDLA_NB_], p.mc, dz[DDLA_CSRC_], p.pc);
+        // The row solve has finished with its scratch. Only now do overlapping
+        // ranks need to keep a separate reflector or output tile.
+        const std::size_t saved_bytes = detail::padded_bytes<T>(p.saved_elements);
+        const std::size_t alignment = detail::padded_bytes<T>(1);
+        const std::size_t aligned_phase = phase_bytes - phase_bytes % alignment;
+        assert(saved_bytes <= aligned_phase);
+        const std::size_t shared_bytes = saved_bytes ? aligned_phase - saved_bytes : phase_bytes;
+        T* const saved = saved_bytes ? reinterpret_cast<T*>(w + shared_bytes) : nullptr;
+        T* const output = p.redirect_output ? saved : z;
+        const int* output_desc = p.redirect_output ? p.saved.data() : dz;
+        const bool save_reflectors = saved && !p.redirect_output;
+        const T* reflectors = save_reflectors ? saved : a;
+        const int* reflector_desc = save_reflectors ? p.saved.data() : da;
+        if (p.backup) {
+            detail::agree_local(h, "pheevd_one_stage reflector copy", [&] {
+                if (save_reflectors) {
+                    const int ac = num_loc(n, da[DDLA_NB_], p.mc, 0, p.pc);
+                    DDLA_CHECK(ddlaMemcpy2D(h, saved, std::size_t(p.saved[DDLA_LLD_]) * sizeof(T),
+                                            a, std::size_t(da[DDLA_LLD_]) * sizeof(T),
+                                            std::size_t(zr) * sizeof(T), ac));
+                    DDLA_CHECK(ddlaSynchronize(h));
+                }
+            });
+        }
         const int ldq = p.tridiagonal_vectors[DDLA_LLD_];
         R* y = nullptr;
         if constexpr (std::is_same<T, R>::value)
-            y = z;
+            y = output;
         else
             y = detail::take<R>(solve, static_cast<std::size_t>(ldq) * zc);
         matrix_impl::scatter_rows_run<B,R>(h,n,rows,p.vectors.ldy,false,n,p.nev,y,
             p.tridiagonal_vectors.data(),solve,
-            phase_bytes-std::size_t(solve-static_cast<char*>(phase)),phase_host,phase_host_bytes,
+            shared_bytes-std::size_t(solve-static_cast<char*>(phase)),phase_host,phase_host_bytes,
             p.selected_plan.n?p.nev:-1);
         if constexpr (!std::is_same<T, R>::value) {
-            matrix_impl::convert_rows<B,T>(h, y, ldq, z, dz[DDLA_LLD_], zr, zc, false);
+            matrix_impl::convert_rows<B,T>(h, y, ldq, output, output_desc[DDLA_LLD_], zr, zc, false);
             // The next stage reuses the real input storage.
             DDLA_CHECK(ddlaSynchronize(h));
         }
         mark(times ? &times->redistribution : nullptr);
-        const auto apply=punmtr_trd_geometry(h,B,'L','U','N',n,p.nev,reflector_desc,dz);
-        punmtr_trd_run<B,T>(h,apply,reflectors,tau,z,phase,phase_bytes);
+        const auto apply=punmtr_trd_geometry(h,B,'L','U','N',n,p.nev,reflector_desc,output_desc);
+        punmtr_trd_run<B,T>(h,apply,reflectors,tau,output,phase,shared_bytes);
+        if (p.redirect_output)
+            DDLA_CHECK(ddlaMemcpy2D(h, z, std::size_t(dz[DDLA_LLD_]) * sizeof(T),
+                                    saved, std::size_t(output_desc[DDLA_LLD_]) * sizeof(T),
+                                    std::size_t(zr) * sizeof(T), zc));
         mark(times ? &times->backtransform : nullptr);
         DDLA_CHECK(ddlaSynchronize(h));
     } catch (...) {
