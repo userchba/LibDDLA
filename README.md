@@ -765,7 +765,7 @@ matrices. The existing matrix `pscal` overloads remain available.
 Reduction results are HOST scalars replicated on every rank. `pamax`/`pamin`
 return the original entry and its global row/column coordinate; complex
 comparisons use `abs(real)+abs(imag)`, with the smallest global coordinate
-winning ties. `pnrm2` combines local Euclidean norms without summing raw squares.
+winning ties. `pnrm2` combines stable local norms without summing raw squares.
 `pcopy` includes integer vectors, and complex vector `pscal` accepts a real
 coefficient of matching precision.
 
