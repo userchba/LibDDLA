@@ -3430,6 +3430,7 @@ template <typename T>
 void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1,
             const T& y1, T* param);
 
+
 /** @brief Invert a local triangular matrix or Cholesky factor in place.
  * trtri inverts the selected U/L triangle. diag='U' treats the diagonal as
  * implicit ones, neither reads nor overwrites its stored entries; diag='N'
