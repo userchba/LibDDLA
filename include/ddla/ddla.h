@@ -3331,8 +3331,8 @@ scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx);
  * GLOBAL row/column coordinate, not its position relative to ix/jx. Complex
  * comparisons use abs(real)+abs(imag); ties use the smallest global coordinate.
  * Empty vectors return value/index zero. Local vendor extrema behavior for
- * nonfinite values is retained. pasum uses BLAS absolute values.
- * All four floating types are supported.
+ * nonfinite values is retained. pasum uses BLAS absolute values; pnrm2 uses
+ * stable Euclidean norm combination. All four floating types are supported.
  */
 template <typename T>
 void pamax(const DdlaHandle_t& handle, int n, const T* X,
@@ -3344,7 +3344,10 @@ template <typename T>
 void pasum(const DdlaHandle_t& handle, int n, const T* X,
            int ix, int jx, const int* descX, int incx,
            typename real_type<T>::type& result);
-
+template <typename T>
+void pnrm2(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx,
+           typename real_type<T>::type& result);
 
 /** @brief Distributed dot products with a HOST result on every rank.
  * Vector geometry follows pamax. Independent block sizes, source coordinates,

@@ -753,7 +753,7 @@ the host. Pitches and copy sizes are in bytes.
 
 ### Distributed Level-1 vectors
 
-`pamax`, `pamin`, `pasum`, `pdot` (real), `pdotu`/`pdotc`
+`pamax`, `pamin`, `pasum`, `pnrm2`, `pdot` (real), `pdotu`/`pdotc`
 (complex), `pcopy`, `paxpy`, vector `pscal`, and `pswap` operate on matrix
 row or column segments. Pass a one-based `(ix,jx)` and `incx=descX[M_]`
 for a row, or `incx=1` for a column; the row interpretation takes priority
@@ -765,7 +765,7 @@ matrices. The existing matrix `pscal` overloads remain available.
 Reduction results are HOST scalars replicated on every rank. `pamax`/`pamin`
 return the original entry and its global row/column coordinate; complex
 comparisons use `abs(real)+abs(imag)`, with the smallest global coordinate
-winning ties.
+winning ties. `pnrm2` combines local Euclidean norms without summing raw squares.
 `pcopy` includes integer vectors, and complex vector `pscal` accepts a real
 coefficient of matching precision.
 

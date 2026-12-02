@@ -9,6 +9,7 @@ target_sources(ddla_lib PRIVATE
     pamax.cpp
     pamin.cpp
     pasum.cpp
+    pnrm2.cpp
     pdot.cpp
     pdotu.cpp
     pdotc.cpp
@@ -62,6 +63,6 @@ if(DDLA_USE_CUDA)
         PROPERTIES LANGUAGE CUDA)
 endif()
 if(DDLA_USE_HIP)
-    set_source_files_properties(pdam.cpp pgeadd.cpp phemm.cpp TARGET_DIRECTORY ddla_lib
+    set_source_files_properties(pdam.cpp pgeadd.cpp phemm.cpp pnrm2.cpp TARGET_DIRECTORY ddla_lib
         PROPERTIES LANGUAGE HIP)
 endif()

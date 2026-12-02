@@ -52,70 +52,70 @@ module ddla
      ddla_z_pgetri_nopiv, ddla_s_pgetri_bpiv, ddla_d_pgetri_bpiv, ddla_c_pgetri_bpiv, &
      ddla_z_pgetri_bpiv, ddla_s_pamax, ddla_d_pamax, ddla_c_pamax, ddla_z_pamax, ddla_s_pamin, &
      ddla_d_pamin, ddla_c_pamin, ddla_z_pamin, ddla_s_pasum, ddla_d_pasum, ddla_c_pasum, &
-     ddla_z_pasum, ddla_s_pdot, ddla_d_pdot, ddla_c_pdotu, ddla_z_pdotu, ddla_c_pdotc, &
-     ddla_z_pdotc, ddla_s_pcopy, ddla_d_pcopy, ddla_c_pcopy, ddla_z_pcopy, ddla_i_pcopy, &
-     ddla_s_paxpy, ddla_d_paxpy, ddla_c_paxpy, ddla_z_paxpy, ddla_s_pscal_vector, &
-     ddla_d_pscal_vector, ddla_c_pscal_vector, ddla_z_pscal_vector, ddla_c_pscal_vector_real, &
-     ddla_z_pscal_vector_real, ddla_s_prot, ddla_d_prot, ddla_c_prot, ddla_z_prot, ddla_s_protm, &
-     ddla_d_protm, ddla_s_protg, ddla_d_protg, ddla_c_protg, ddla_z_protg, ddla_s_protmg, &
-     ddla_d_protmg, ddla_s_ptrtrs, ddla_d_ptrtrs, ddla_c_ptrtrs, ddla_z_ptrtrs, ddla_s_ptrmm, &
-     ddla_d_ptrmm, ddla_c_ptrmm, ddla_z_ptrmm, ddla_s_plapiv, ddla_d_plapiv, ddla_c_plapiv, &
-     ddla_z_plapiv, ddla_s_pswap, ddla_d_pswap, ddla_c_pswap, ddla_z_pswap, ddla_s_gather, &
-     ddla_d_gather, ddla_c_gather, ddla_z_gather, ddla_s_scatter, ddla_d_scatter, ddla_c_scatter, &
-     ddla_z_scatter, ddla_s_pgemr2d, ddla_d_pgemr2d, ddla_c_pgemr2d, ddla_z_pgemr2d, ddla_s_pgetrf, &
-     ddla_d_pgetrf, ddla_c_pgetrf, ddla_z_pgetrf, ddla_s_pgetrf_nopiv, ddla_d_pgetrf_nopiv, &
-     ddla_c_pgetrf_nopiv, ddla_z_pgetrf_nopiv, ddla_s_pgetrs, ddla_d_pgetrs, ddla_c_pgetrs, &
-     ddla_z_pgetrs, ddla_s_pgetrs_nopiv, ddla_d_pgetrs_nopiv, ddla_c_pgetrs_nopiv, &
-     ddla_z_pgetrs_nopiv, ddla_s_pgesv, ddla_d_pgesv, ddla_c_pgesv, ddla_z_pgesv, &
-     ddla_s_pgesv_nopiv, ddla_d_pgesv_nopiv, ddla_c_pgesv_nopiv, ddla_z_pgesv_nopiv, &
-     ddla_s_pgetrf_bpiv, ddla_d_pgetrf_bpiv, ddla_c_pgetrf_bpiv, ddla_z_pgetrf_bpiv, &
-     ddla_s_pgetrs_bpiv, ddla_d_pgetrs_bpiv, ddla_c_pgetrs_bpiv, ddla_z_pgetrs_bpiv, &
-     ddla_s_pgesv_bpiv, ddla_d_pgesv_bpiv, ddla_c_pgesv_bpiv, ddla_z_pgesv_bpiv, ddla_s_pgemm, &
-     ddla_d_pgemm, ddla_c_pgemm, ddla_z_pgemm, ddla_s_pgeqrf, ddla_d_pgeqrf, ddla_c_pgeqrf, &
-     ddla_z_pgeqrf, ddla_s_pgeqlf, ddla_d_pgeqlf, ddla_c_pgeqlf, ddla_z_pgeqlf, ddla_s_pgelqf, &
-     ddla_d_pgelqf, ddla_c_pgelqf, ddla_z_pgelqf, ddla_s_pgerqf, ddla_d_pgerqf, ddla_c_pgerqf, &
-     ddla_z_pgerqf, ddla_s_pgeadd, ddla_d_pgeadd, ddla_c_pgeadd, ddla_z_pgeadd, ddla_s_pdam, &
-     ddla_d_pdam, ddla_c_pdam, ddla_z_pdam, ddla_s_ppotrf, ddla_d_ppotrf, ddla_c_ppotrf, &
-     ddla_z_ppotrf, ddla_s_potrf_bottom_right, ddla_d_potrf_bottom_right, &
-     ddla_c_potrf_bottom_right, ddla_z_potrf_bottom_right, ddla_s_ppotrf_bottom_right, &
-     ddla_d_ppotrf_bottom_right, ddla_c_ppotrf_bottom_right, ddla_z_ppotrf_bottom_right, &
-     ddla_s_ppotrs, ddla_d_ppotrs, ddla_c_ppotrs, ddla_z_ppotrs, ddla_s_pposv, ddla_d_pposv, &
-     ddla_c_pposv, ddla_z_pposv, ddla_s_gemm, ddla_d_gemm, ddla_c_gemm, ddla_z_gemm, ddla_s_gemv, &
-     ddla_d_gemv, ddla_c_gemv, ddla_z_gemv, ddla_s_trmv, ddla_d_trmv, ddla_c_trmv, ddla_z_trmv, &
-     ddla_s_trsm, ddla_d_trsm, ddla_c_trsm, ddla_z_trsm, ddla_s_trmm, ddla_d_trmm, ddla_c_trmm, &
-     ddla_z_trmm, ddla_s_syrk, ddla_d_syrk, ddla_s_trtrm, ddla_d_trtrm, ddla_c_trtrm, ddla_z_trtrm, &
-     ddla_s_geam, ddla_d_geam, ddla_c_geam, ddla_z_geam, ddla_s_herk, ddla_d_herk, ddla_c_herk, &
-     ddla_z_herk, ddla_s_her2k, ddla_d_her2k, ddla_c_her2k, ddla_z_her2k, ddla_s_hemv, ddla_d_hemv, &
-     ddla_c_hemv, ddla_z_hemv, ddla_s_hemm, ddla_d_hemm, ddla_c_hemm, ddla_z_hemm, ddla_s_her2, &
-     ddla_d_her2, ddla_c_her2, ddla_z_her2, ddla_s_gbmv, ddla_d_gbmv, ddla_c_gbmv, ddla_z_gbmv, &
-     ddla_s_ger, ddla_d_ger, ddla_s_sbmv, ddla_d_sbmv, ddla_s_spmv, ddla_d_spmv, ddla_s_spr, &
-     ddla_d_spr, ddla_s_spr2, ddla_d_spr2, ddla_s_symv, ddla_d_symv, ddla_c_symv, ddla_z_symv, &
-     ddla_s_syr, ddla_d_syr, ddla_c_syr, ddla_z_syr, ddla_s_syr2, ddla_d_syr2, ddla_c_syr2, &
-     ddla_z_syr2, ddla_s_tbmv, ddla_d_tbmv, ddla_c_tbmv, ddla_z_tbmv, ddla_s_tbsv, ddla_d_tbsv, &
-     ddla_c_tbsv, ddla_z_tbsv, ddla_s_tpmv, ddla_d_tpmv, ddla_c_tpmv, ddla_z_tpmv, ddla_s_tpsv, &
-     ddla_d_tpsv, ddla_c_tpsv, ddla_z_tpsv, ddla_s_trsv, ddla_d_trsv, ddla_c_trsv, ddla_z_trsv, &
-     ddla_c_hbmv, ddla_z_hbmv, ddla_c_hpmv, ddla_z_hpmv, ddla_c_her, ddla_z_her, ddla_c_hpr, &
-     ddla_z_hpr, ddla_c_hpr2, ddla_z_hpr2, ddla_s_gemvStridedBatched, ddla_d_gemvStridedBatched, &
-     ddla_c_gemvStridedBatched, ddla_z_gemvStridedBatched, ddla_s_pgemv, ddla_d_pgemv, &
-     ddla_c_pgemv, ddla_z_pgemv, ddla_s_psymv, ddla_d_psymv, ddla_c_phemv, ddla_z_phemv, &
-     ddla_s_ptrmv, ddla_d_ptrmv, ddla_c_ptrmv, ddla_z_ptrmv, ddla_s_ptrsv, ddla_d_ptrsv, &
-     ddla_c_ptrsv, ddla_z_ptrsv, ddla_s_pger, ddla_d_pger, ddla_c_pgeru, ddla_z_pgeru, &
-     ddla_c_pgerc, ddla_z_pgerc, ddla_s_psyr, ddla_d_psyr, ddla_c_pher, ddla_z_pher, ddla_s_psyr2, &
-     ddla_d_psyr2, ddla_c_pher2, ddla_z_pher2, ddla_s_copy, ddla_d_copy, ddla_c_copy, ddla_z_copy, &
-     ddla_i_copy, ddla_s_asum, ddla_d_asum, ddla_c_asum, ddla_z_asum, ddla_s_iamin, ddla_d_iamin, &
-     ddla_c_iamin, ddla_z_iamin, ddla_s_dotu, ddla_d_dotu, ddla_c_dotu, ddla_z_dotu, ddla_s_rot, &
-     ddla_d_rot, ddla_c_rot, ddla_z_rot, ddla_s_rotm, ddla_d_rotm, ddla_s_rotg, ddla_d_rotg, &
-     ddla_c_rotg, ddla_z_rotg, ddla_s_rotmg, ddla_d_rotmg, ddla_c_scal_real, ddla_z_scal_real, &
-     ddla_s_scal, ddla_d_scal, ddla_c_scal, ddla_z_scal, ddla_s_axpy, ddla_d_axpy, ddla_c_axpy, &
-     ddla_z_axpy, ddla_s_swap, ddla_d_swap, ddla_c_swap, ddla_z_swap, ddla_s_geru, ddla_d_geru, &
-     ddla_c_geru, ddla_z_geru, ddla_s_gerc, ddla_d_gerc, ddla_c_gerc, ddla_z_gerc, ddla_s_iamax, &
-     ddla_d_iamax, ddla_c_iamax, ddla_z_iamax, ddla_s_nrm2, ddla_d_nrm2, ddla_c_nrm2, ddla_z_nrm2, &
-     ddla_s_dotc, ddla_d_dotc, ddla_c_dotc, ddla_z_dotc, ddla_s_getrf, ddla_d_getrf, ddla_c_getrf, &
-     ddla_z_getrf, ddla_s_potrf, ddla_d_potrf, ddla_c_potrf, ddla_z_potrf, ddla_s_laswp, &
-     ddla_d_laswp, ddla_c_laswp, ddla_z_laswp, ddla_s_geqrf, ddla_d_geqrf, ddla_c_geqrf, &
-     ddla_z_geqrf, ddla_s_gelqf, ddla_d_gelqf, ddla_c_gelqf, ddla_z_gelqf, ddla_s_gerqf, &
-     ddla_d_gerqf, ddla_c_gerqf, ddla_z_gerqf, ddla_s_larft, ddla_d_larft, ddla_c_larft, &
-     ddla_z_larft
+     ddla_z_pasum, ddla_s_pnrm2, ddla_d_pnrm2, ddla_c_pnrm2, ddla_z_pnrm2, ddla_s_pdot, &
+     ddla_d_pdot, ddla_c_pdotu, ddla_z_pdotu, ddla_c_pdotc, ddla_z_pdotc, ddla_s_pcopy, &
+     ddla_d_pcopy, ddla_c_pcopy, ddla_z_pcopy, ddla_i_pcopy, ddla_s_paxpy, ddla_d_paxpy, &
+     ddla_c_paxpy, ddla_z_paxpy, ddla_s_pscal_vector, ddla_d_pscal_vector, ddla_c_pscal_vector, &
+     ddla_z_pscal_vector, ddla_c_pscal_vector_real, ddla_z_pscal_vector_real, ddla_s_prot, &
+     ddla_d_prot, ddla_c_prot, ddla_z_prot, ddla_s_protm, ddla_d_protm, ddla_s_protg, ddla_d_protg, &
+     ddla_c_protg, ddla_z_protg, ddla_s_protmg, ddla_d_protmg, ddla_s_ptrtrs, ddla_d_ptrtrs, &
+     ddla_c_ptrtrs, ddla_z_ptrtrs, ddla_s_ptrmm, ddla_d_ptrmm, ddla_c_ptrmm, ddla_z_ptrmm, &
+     ddla_s_plapiv, ddla_d_plapiv, ddla_c_plapiv, ddla_z_plapiv, ddla_s_pswap, ddla_d_pswap, &
+     ddla_c_pswap, ddla_z_pswap, ddla_s_gather, ddla_d_gather, ddla_c_gather, ddla_z_gather, &
+     ddla_s_scatter, ddla_d_scatter, ddla_c_scatter, ddla_z_scatter, ddla_s_pgemr2d, &
+     ddla_d_pgemr2d, ddla_c_pgemr2d, ddla_z_pgemr2d, ddla_s_pgetrf, ddla_d_pgetrf, ddla_c_pgetrf, &
+     ddla_z_pgetrf, ddla_s_pgetrf_nopiv, ddla_d_pgetrf_nopiv, ddla_c_pgetrf_nopiv, &
+     ddla_z_pgetrf_nopiv, ddla_s_pgetrs, ddla_d_pgetrs, ddla_c_pgetrs, ddla_z_pgetrs, &
+     ddla_s_pgetrs_nopiv, ddla_d_pgetrs_nopiv, ddla_c_pgetrs_nopiv, ddla_z_pgetrs_nopiv, &
+     ddla_s_pgesv, ddla_d_pgesv, ddla_c_pgesv, ddla_z_pgesv, ddla_s_pgesv_nopiv, &
+     ddla_d_pgesv_nopiv, ddla_c_pgesv_nopiv, ddla_z_pgesv_nopiv, ddla_s_pgetrf_bpiv, &
+     ddla_d_pgetrf_bpiv, ddla_c_pgetrf_bpiv, ddla_z_pgetrf_bpiv, ddla_s_pgetrs_bpiv, &
+     ddla_d_pgetrs_bpiv, ddla_c_pgetrs_bpiv, ddla_z_pgetrs_bpiv, ddla_s_pgesv_bpiv, &
+     ddla_d_pgesv_bpiv, ddla_c_pgesv_bpiv, ddla_z_pgesv_bpiv, ddla_s_pgemm, ddla_d_pgemm, &
+     ddla_c_pgemm, ddla_z_pgemm, ddla_s_pgeqrf, ddla_d_pgeqrf, ddla_c_pgeqrf, ddla_z_pgeqrf, &
+     ddla_s_pgeqlf, ddla_d_pgeqlf, ddla_c_pgeqlf, ddla_z_pgeqlf, ddla_s_pgelqf, ddla_d_pgelqf, &
+     ddla_c_pgelqf, ddla_z_pgelqf, ddla_s_pgerqf, ddla_d_pgerqf, ddla_c_pgerqf, ddla_z_pgerqf, &
+     ddla_s_pgeadd, ddla_d_pgeadd, ddla_c_pgeadd, ddla_z_pgeadd, ddla_s_pdam, ddla_d_pdam, &
+     ddla_c_pdam, ddla_z_pdam, ddla_s_ppotrf, ddla_d_ppotrf, ddla_c_ppotrf, ddla_z_ppotrf, &
+     ddla_s_potrf_bottom_right, ddla_d_potrf_bottom_right, ddla_c_potrf_bottom_right, &
+     ddla_z_potrf_bottom_right, ddla_s_ppotrf_bottom_right, ddla_d_ppotrf_bottom_right, &
+     ddla_c_ppotrf_bottom_right, ddla_z_ppotrf_bottom_right, ddla_s_ppotrs, ddla_d_ppotrs, &
+     ddla_c_ppotrs, ddla_z_ppotrs, ddla_s_pposv, ddla_d_pposv, ddla_c_pposv, ddla_z_pposv, &
+     ddla_s_gemm, ddla_d_gemm, ddla_c_gemm, ddla_z_gemm, ddla_s_gemv, ddla_d_gemv, ddla_c_gemv, &
+     ddla_z_gemv, ddla_s_trmv, ddla_d_trmv, ddla_c_trmv, ddla_z_trmv, ddla_s_trsm, ddla_d_trsm, &
+     ddla_c_trsm, ddla_z_trsm, ddla_s_trmm, ddla_d_trmm, ddla_c_trmm, ddla_z_trmm, ddla_s_syrk, &
+     ddla_d_syrk, ddla_s_trtrm, ddla_d_trtrm, ddla_c_trtrm, ddla_z_trtrm, ddla_s_geam, ddla_d_geam, &
+     ddla_c_geam, ddla_z_geam, ddla_s_herk, ddla_d_herk, ddla_c_herk, ddla_z_herk, ddla_s_her2k, &
+     ddla_d_her2k, ddla_c_her2k, ddla_z_her2k, ddla_s_hemv, ddla_d_hemv, ddla_c_hemv, ddla_z_hemv, &
+     ddla_s_hemm, ddla_d_hemm, ddla_c_hemm, ddla_z_hemm, ddla_s_her2, ddla_d_her2, ddla_c_her2, &
+     ddla_z_her2, ddla_s_gbmv, ddla_d_gbmv, ddla_c_gbmv, ddla_z_gbmv, ddla_s_ger, ddla_d_ger, &
+     ddla_s_sbmv, ddla_d_sbmv, ddla_s_spmv, ddla_d_spmv, ddla_s_spr, ddla_d_spr, ddla_s_spr2, &
+     ddla_d_spr2, ddla_s_symv, ddla_d_symv, ddla_c_symv, ddla_z_symv, ddla_s_syr, ddla_d_syr, &
+     ddla_c_syr, ddla_z_syr, ddla_s_syr2, ddla_d_syr2, ddla_c_syr2, ddla_z_syr2, ddla_s_tbmv, &
+     ddla_d_tbmv, ddla_c_tbmv, ddla_z_tbmv, ddla_s_tbsv, ddla_d_tbsv, ddla_c_tbsv, ddla_z_tbsv, &
+     ddla_s_tpmv, ddla_d_tpmv, ddla_c_tpmv, ddla_z_tpmv, ddla_s_tpsv, ddla_d_tpsv, ddla_c_tpsv, &
+     ddla_z_tpsv, ddla_s_trsv, ddla_d_trsv, ddla_c_trsv, ddla_z_trsv, ddla_c_hbmv, ddla_z_hbmv, &
+     ddla_c_hpmv, ddla_z_hpmv, ddla_c_her, ddla_z_her, ddla_c_hpr, ddla_z_hpr, ddla_c_hpr2, &
+     ddla_z_hpr2, ddla_s_gemvStridedBatched, ddla_d_gemvStridedBatched, ddla_c_gemvStridedBatched, &
+     ddla_z_gemvStridedBatched, ddla_s_pgemv, ddla_d_pgemv, ddla_c_pgemv, ddla_z_pgemv, &
+     ddla_s_psymv, ddla_d_psymv, ddla_c_phemv, ddla_z_phemv, ddla_s_ptrmv, ddla_d_ptrmv, &
+     ddla_c_ptrmv, ddla_z_ptrmv, ddla_s_ptrsv, ddla_d_ptrsv, ddla_c_ptrsv, ddla_z_ptrsv, &
+     ddla_s_pger, ddla_d_pger, ddla_c_pgeru, ddla_z_pgeru, ddla_c_pgerc, ddla_z_pgerc, ddla_s_psyr, &
+     ddla_d_psyr, ddla_c_pher, ddla_z_pher, ddla_s_psyr2, ddla_d_psyr2, ddla_c_pher2, ddla_z_pher2, &
+     ddla_s_copy, ddla_d_copy, ddla_c_copy, ddla_z_copy, ddla_i_copy, ddla_s_asum, ddla_d_asum, &
+     ddla_c_asum, ddla_z_asum, ddla_s_iamin, ddla_d_iamin, ddla_c_iamin, ddla_z_iamin, ddla_s_dotu, &
+     ddla_d_dotu, ddla_c_dotu, ddla_z_dotu, ddla_s_rot, ddla_d_rot, ddla_c_rot, ddla_z_rot, &
+     ddla_s_rotm, ddla_d_rotm, ddla_s_rotg, ddla_d_rotg, ddla_c_rotg, ddla_z_rotg, ddla_s_rotmg, &
+     ddla_d_rotmg, ddla_c_scal_real, ddla_z_scal_real, ddla_s_scal, ddla_d_scal, ddla_c_scal, &
+     ddla_z_scal, ddla_s_axpy, ddla_d_axpy, ddla_c_axpy, ddla_z_axpy, ddla_s_swap, ddla_d_swap, &
+     ddla_c_swap, ddla_z_swap, ddla_s_geru, ddla_d_geru, ddla_c_geru, ddla_z_geru, ddla_s_gerc, &
+     ddla_d_gerc, ddla_c_gerc, ddla_z_gerc, ddla_s_iamax, ddla_d_iamax, ddla_c_iamax, ddla_z_iamax, &
+     ddla_s_nrm2, ddla_d_nrm2, ddla_c_nrm2, ddla_z_nrm2, ddla_s_dotc, ddla_d_dotc, ddla_c_dotc, &
+     ddla_z_dotc, ddla_s_getrf, ddla_d_getrf, ddla_c_getrf, ddla_z_getrf, ddla_s_potrf, &
+     ddla_d_potrf, ddla_c_potrf, ddla_z_potrf, ddla_s_laswp, ddla_d_laswp, ddla_c_laswp, &
+     ddla_z_laswp, ddla_s_geqrf, ddla_d_geqrf, ddla_c_geqrf, ddla_z_geqrf, ddla_s_gelqf, &
+     ddla_d_gelqf, ddla_c_gelqf, ddla_z_gelqf, ddla_s_gerqf, ddla_d_gerqf, ddla_c_gerqf, &
+     ddla_z_gerqf, ddla_s_larft, ddla_d_larft, ddla_c_larft, ddla_z_larft
 
   ! Backend ids for ddla_init_backend / ddla_backend_available / ddla_get_backend.
   integer(c_int), parameter :: DDLA_BACKEND_CPU = 0_c_int
@@ -703,6 +703,66 @@ module ddla
       integer(c_int), value :: incx
       real(c_double), intent(out) :: result
     end function ddla_z_pasum
+
+    function ddla_s_pnrm2(handle, n, x, ix, jx, descx, incx, result) &
+        result(status) bind(C, name="ddla_s_pnrm2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_float), intent(out) :: result
+    end function ddla_s_pnrm2
+
+    function ddla_d_pnrm2(handle, n, x, ix, jx, descx, incx, result) &
+        result(status) bind(C, name="ddla_d_pnrm2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_double), intent(out) :: result
+    end function ddla_d_pnrm2
+
+    function ddla_c_pnrm2(handle, n, x, ix, jx, descx, incx, result) &
+        result(status) bind(C, name="ddla_c_pnrm2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_float), intent(out) :: result
+    end function ddla_c_pnrm2
+
+    function ddla_z_pnrm2(handle, n, x, ix, jx, descx, incx, result) &
+        result(status) bind(C, name="ddla_z_pnrm2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_double), intent(out) :: result
+    end function ddla_z_pnrm2
 
     function ddla_s_pdot(handle, n, x, ix, jx, descx, incx, y, iy, jy, descy, incy, result) &
         result(status) bind(C, name="ddla_s_pdot")

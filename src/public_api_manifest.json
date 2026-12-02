@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 225,
-  "public_concrete_specializations": 782,
+  "public_backend_overloads": 226,
+  "public_concrete_specializations": 786,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -3443,6 +3443,23 @@
     },
     {
       "index": 207,
+      "name": "pnrm2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pnrm2(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "private_signature": "void pnrm2(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 208,
       "name": "pdot",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3457,7 +3474,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 208,
+      "index": 209,
       "name": "pdotu",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3472,7 +3489,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 209,
+      "index": 210,
       "name": "pdotc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3487,7 +3504,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 210,
+      "index": 211,
       "name": "pcopy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3505,7 +3522,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 211,
+      "index": 212,
       "name": "paxpy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3522,7 +3539,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 212,
+      "index": 213,
       "name": "pscal",
       "header_overload": 2,
       "scalar_parameters": [
@@ -3539,7 +3556,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 213,
+      "index": 214,
       "name": "pscal",
       "header_overload": 3,
       "scalar_parameters": [
@@ -3555,7 +3572,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 214,
+      "index": 215,
       "name": "prot",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3572,7 +3589,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 215,
+      "index": 216,
       "name": "protm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3587,7 +3604,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 216,
+      "index": 217,
       "name": "protg",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3604,7 +3621,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 217,
+      "index": 218,
       "name": "protmg",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3619,7 +3636,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 218,
+      "index": 219,
       "name": "trtri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3636,7 +3653,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 219,
+      "index": 220,
       "name": "potri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3653,7 +3670,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 220,
+      "index": 221,
       "name": "ptrtri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3670,7 +3687,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 221,
+      "index": 222,
       "name": "ppotri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3687,7 +3704,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 222,
+      "index": 223,
       "name": "pgetri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3704,7 +3721,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 223,
+      "index": 224,
       "name": "pgetri_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3721,7 +3738,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 224,
+      "index": 225,
       "name": "pgetri_bpiv",
       "header_overload": 0,
       "scalar_parameters": [

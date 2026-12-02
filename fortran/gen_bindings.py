@@ -81,6 +81,8 @@ FUNCS = [
                         ("d","descX"),("i","incx"),("s_out","value"),("ip","index")], {"collective_host_refs": True}),
     ("pasum", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
                         ("d","descX"),("i","incx"),("sr_out","result")], {"collective_host_refs": True}),
+    ("pnrm2", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("sr_out","result")], {"collective_host_refs": True}),
     ("pdot", "sd", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
                      ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
                      ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),

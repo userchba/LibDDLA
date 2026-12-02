@@ -630,6 +630,9 @@ template <DdlaBackend Backend, typename T>
 void pasum(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result);
 
 template <DdlaBackend Backend, typename T>
+void pnrm2(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result);
+
+template <DdlaBackend Backend, typename T>
 void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result);
 
 template <DdlaBackend Backend, typename T>

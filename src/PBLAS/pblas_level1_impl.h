@@ -32,6 +32,7 @@ enum Operation {
     Amax = 1,
     Amin,
     Asum,
+    Nrm2,
     Dot,
     Dotu,
     Dotc,

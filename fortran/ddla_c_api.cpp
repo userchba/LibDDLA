@@ -779,6 +779,46 @@ extern "C" int ddla_z_pasum(void* handle, int n, const void* X, int ix, int jx, 
     });
 }
 
+extern "C" int ddla_s_pnrm2(void* handle, int n, const void* X, int ix, int jx, const int* descX, int incx, float* result)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla_c_require_host_references(hh, result != nullptr, true);
+        ddla::pnrm2<float>(hh, n, static_cast<const float*>(X), ix, jx, descX, incx, *result);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_pnrm2(void* handle, int n, const void* X, int ix, int jx, const int* descX, int incx, double* result)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla_c_require_host_references(hh, result != nullptr, true);
+        ddla::pnrm2<double>(hh, n, static_cast<const double*>(X), ix, jx, descX, incx, *result);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pnrm2(void* handle, int n, const void* X, int ix, int jx, const int* descX, int incx, float* result)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla_c_require_host_references(hh, result != nullptr, true);
+        ddla::pnrm2<std::complex<float>>(hh, n, static_cast<const std::complex<float>*>(X), ix, jx, descX, incx, *result);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pnrm2(void* handle, int n, const void* X, int ix, int jx, const int* descX, int incx, double* result)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla_c_require_host_references(hh, result != nullptr, true);
+        ddla::pnrm2<std::complex<double>>(hh, n, static_cast<const std::complex<double>*>(X), ix, jx, descX, incx, *result);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
 extern "C" int ddla_s_pdot(void* handle, int n, const void* X, int ix, int jx, const int* descX, int incx, const void* Y, int iy, int jy, const int* descY, int incy, float* result)
 {
     return ddla_c_run(handle, [&]() -> int {

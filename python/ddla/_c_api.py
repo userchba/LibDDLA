@@ -672,6 +672,46 @@ except AttributeError:
 
 
 try:
+    _fn = getattr(lib, "ddla_s_pnrm2")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pnrm2", "s")] = _fn
+    _ROUTINE_ARGS[("pnrm2", "s")] = [('h', 'handle'), ('i', 'n'), ('pm_i', 'X'), ('i', 'ix'), ('i', 'jx'), ('d', 'descX'), ('i', 'incx'), ('sr_out', 'result')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_pnrm2")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pnrm2", "d")] = _fn
+    _ROUTINE_ARGS[("pnrm2", "d")] = [('h', 'handle'), ('i', 'n'), ('pm_i', 'X'), ('i', 'ix'), ('i', 'jx'), ('d', 'descX'), ('i', 'incx'), ('sr_out', 'result')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_pnrm2")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pnrm2", "c")] = _fn
+    _ROUTINE_ARGS[("pnrm2", "c")] = [('h', 'handle'), ('i', 'n'), ('pm_i', 'X'), ('i', 'ix'), ('i', 'jx'), ('d', 'descX'), ('i', 'incx'), ('sr_out', 'result')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_pnrm2")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pnrm2", "z")] = _fn
+    _ROUTINE_ARGS[("pnrm2", "z")] = [('h', 'handle'), ('i', 'n'), ('pm_i', 'X'), ('i', 'ix'), ('i', 'jx'), ('d', 'descX'), ('i', 'incx'), ('sr_out', 'result')]
+except AttributeError:
+    pass
+
+
+try:
     _fn = getattr(lib, "ddla_s_pdot")
     _fn.restype = ctypes.c_int
     _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]

@@ -158,7 +158,7 @@ template <class T> void reductions(DdlaHandle_t h, bool row, bool thin = false)
     int index = -1;
     pamax<T>(h, s.n, x.data.data(), s.i, s.j, x.d, s.inc(x.d), selected, index);
     int largest = 0, smallest = 0;
-    double sum = 0;
+    double sum = 0, norm = 0;
     for (int k = 0; k < s.n; ++k)
     {
         if (abs1(xv<T>(k)) > abs1(xv<T>(largest)))
@@ -166,6 +166,7 @@ template <class T> void reductions(DdlaHandle_t h, bool row, bool thin = false)
         if (abs1(xv<T>(k)) < abs1(xv<T>(smallest)))
             smallest = k;
         sum += abs1(xv<T>(k));
+        norm = std::hypot(norm, double(std::abs(xv<T>(k))));
     }
     require_close(
         h, "pamax value/global index",
@@ -179,18 +180,33 @@ template <class T> void reductions(DdlaHandle_t h, bool row, bool thin = false)
     Real<T> result = -1;
     pasum<T>(h, s.n, x.data.data(), s.i, s.j, x.d, s.inc(x.d), result);
     require_close(h, "pasum abs1", error(double(result), sum), tolerance<T>());
+    pnrm2<T>(h, s.n, x.data.data(), s.i, s.j, x.d, s.inc(x.d), result);
+    require_close(h, "pnrm2 stable", error(double(result), norm), tolerance<T>());
     pamax<T>(h, 0, nullptr, s.i, s.j, x.d, s.inc(x.d), selected, index);
     require_close(h, "empty extrema", selected == T{} && index == 0 ? 0 : 1, 0);
     pasum<T>(h, 0, nullptr, s.i, s.j, x.d, s.inc(x.d), result);
     require_close(h, "empty sum", result == 0 ? 0 : 1, 0);
-    pasum<T>(h, s.n, x.active(), s.i, s.j, x.d, s.inc(x.d), result);
-    require_close(h, "nonowners accept null input", error(double(result), sum), tolerance<T>());
+    pnrm2<T>(h, 0, nullptr, s.i, s.j, x.d, s.inc(x.d), result);
+    require_close(h, "empty norm", result == 0 ? 0 : 1, 0);
+    pnrm2<T>(h, s.n, x.active(), s.i, s.j, x.d, s.inc(x.d), result);
+    require_close(h, "nonowners accept null input", error(double(result), norm), tolerance<T>());
     x.unchanged("reductions preserve parent and padding");
     Matrix<T> zeros(h, s, 3, 5, 1, [](int) { return T{}; }, thin);
     pamin<T>(h, s.n, zeros.data.data(), s.i, s.j, zeros.d, s.inc(zeros.d), selected, index);
     require_close(h, "all-zero minimum index", selected == T{} && index == s.origin() ? 0 : 1, 0);
     pamax<T>(h, s.n, zeros.data.data(), s.i, s.j, zeros.d, s.inc(zeros.d), selected, index);
     require_close(h, "all-zero maximum index", selected == T{} && index == s.origin() ? 0 : 1, 0);
+    // Stable finite cases that overflow/underflow an unscaled sum of squares.
+    for (bool huge : {false, true})
+    {
+        const Real<T> a = huge ? std::numeric_limits<Real<T>>::max() / Real<T>(128)
+                               : std::numeric_limits<Real<T>>::min() * Real<T>(128);
+        Matrix<T> extreme(h, s, 3, 5, 1, [&](int) { return T(a); }, thin);
+        pnrm2<T>(h, s.n, extreme.data.data(), s.i, s.j, extreme.d, s.inc(extreme.d), result);
+        const Real<T> expected = a * std::sqrt(Real<T>(s.n));
+        require_close(h, huge ? "huge finite norm" : "tiny finite norm",
+                      std::abs(double(result / expected) - 1), tolerance<T>());
+    }
 }
 template <class T> void binary(DdlaHandle_t h, bool xr, bool yr)
 {

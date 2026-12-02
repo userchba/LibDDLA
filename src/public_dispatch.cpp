@@ -3002,6 +3002,21 @@ template void pasum<std::complex<float>>(const DdlaHandle_t& handle, int n, cons
 template void pasum<std::complex<double>>(const DdlaHandle_t& handle, int n, const std::complex<double>* X, int ix, int jx, const int* descX, int incx, typename real_type<std::complex<double>>::type& result);
 
 template <typename T>
+void pnrm2(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pnrm2<DdlaBackend::GPU, T>(handle, n, X, ix, jx, descX, incx, result);
+#endif
+    return pnrm2<DdlaBackend::CPU, T>(handle, n, X, ix, jx, descX, incx, result);
+}
+
+template void pnrm2<float>(const DdlaHandle_t& handle, int n, const float* X, int ix, int jx, const int* descX, int incx, typename real_type<float>::type& result);
+template void pnrm2<double>(const DdlaHandle_t& handle, int n, const double* X, int ix, int jx, const int* descX, int incx, typename real_type<double>::type& result);
+template void pnrm2<std::complex<float>>(const DdlaHandle_t& handle, int n, const std::complex<float>* X, int ix, int jx, const int* descX, int incx, typename real_type<std::complex<float>>::type& result);
+template void pnrm2<std::complex<double>>(const DdlaHandle_t& handle, int n, const std::complex<double>* X, int ix, int jx, const int* descX, int incx, typename real_type<std::complex<double>>::type& result);
+
+template <typename T>
 void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)
 {
 #if DDLA_HAS_GPU
