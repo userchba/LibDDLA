@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 204,
-  "public_concrete_specializations": 709,
+  "public_backend_overloads": 218,
+  "public_concrete_specializations": 754,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -3386,6 +3386,234 @@
       "supported_scalar_arguments": [
         "std::complex<float>, float",
         "std::complex<double>, double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 204,
+      "name": "pamax",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pamax(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "private_signature": "void pamax(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 205,
+      "name": "pamin",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pamin(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "private_signature": "void pamin(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 206,
+      "name": "pasum",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pasum(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "private_signature": "void pasum(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 207,
+      "name": "pdot",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "private_signature": "void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 208,
+      "name": "pdotu",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pdotu(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "private_signature": "void pdotu(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 209,
+      "name": "pdotc",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pdotc(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "private_signature": "void pdotc(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 210,
+      "name": "pcopy",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pcopy(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void pcopy(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>",
+        "int"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 211,
+      "name": "paxpy",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void paxpy(const DdlaHandle_t& handle, int n, const T& alpha, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void paxpy(const DdlaHandle_t& handle, int n, const T& alpha, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 212,
+      "name": "pscal",
+      "header_overload": 2,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pscal(const DdlaHandle_t& handle, int n, const T& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "private_signature": "void pscal(const DdlaHandle_t& handle, int n, const T& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 213,
+      "name": "pscal",
+      "header_overload": 3,
+      "scalar_parameters": [
+        "T",
+        "Alpha"
+      ],
+      "public_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "private_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "supported_scalar_arguments": [
+        "std::complex<float>, float",
+        "std::complex<double>, double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 214,
+      "name": "prot",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void prot(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const typename real_type<T>::type& c, const T& s)",
+      "private_signature": "void prot(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const typename real_type<T>::type& c, const T& s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 215,
+      "name": "protm",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void protm(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const T* param)",
+      "private_signature": "void protm(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 216,
+      "name": "protg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void protg(const DdlaHandle_t& handle, T& a, T& b, typename real_type<T>::type& c, T& s)",
+      "private_signature": "void protg(const DdlaHandle_t& handle, T& a, T& b, typename real_type<T>::type& c, T& s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 217,
+      "name": "protmg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* param)",
+      "private_signature": "void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
       ],
       "policy": "direct_backend_forward"
     }

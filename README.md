@@ -751,6 +751,33 @@ the host. Pitches and copy sizes are in bytes.
 | `ptrmm` | In-place triangular multiply: `B = α·op(A)·B` or `B = α·B·op(A)` |
 | `gather` / `scatter` | Move a submatrix between distributed storage and a column-major buffer on one root rank; explicit one-based origins, host buffers on CPU and device buffers on GPU |
 
+### Distributed Level-1 vectors
+
+`pamax`, `pamin`, `pasum`, `pdot` (real), `pdotu`/`pdotc`
+(complex), `pcopy`, `paxpy`, vector `pscal`, and `pswap` operate on matrix
+row or column segments. Pass a one-based `(ix,jx)` and `incx=descX[M_]`
+for a row, or `incx=1` for a column; the row interpretation takes priority
+when the global row count is one. Binary routines allow independent block
+sizes, source coordinates, origins and orientations. Data remains distributed
+and temporary payload scales with the local vectors rather than the parent
+matrices. The existing matrix `pscal` overloads remain available.
+
+Reduction results are HOST scalars replicated on every rank. `pamax`/`pamin`
+return the original entry and its global row/column coordinate; complex
+comparisons use `abs(real)+abs(imag)`, with the smallest global coordinate
+winning ties.
+`pcopy` includes integer vectors, and complex vector `pscal` accepts a real
+coefficient of matching precision.
+
+These include all standard [PBLAS Level-1 families](https://www.netlib.org/scalapack/pblas_qref.html).
+`pamin` and `prot`/`protm`/`protg`/`protmg` are LibDDLA extensions.
+`prot` applies `x'=c*x+s*y`, `y'=c*y-conj(s)*x`; `protm` uses the five
+HOST BLAS modified-rotation parameters. Rotation outputs must be disjoint.
+`protg`/`protmg` take HOST scalars from rank zero and broadcast the generated
+outputs. C, Fortran, and low-level Python expose integer distributed copy
+with prefix `i`. Vector scaling binds as `pscal_vector` or
+`pscal_vector_real` to distinguish it from matrix-region scaling.
+
 ### Local BLAS and triangular products
 
 Local calls perform no inter-rank communication. Their column-major matrices

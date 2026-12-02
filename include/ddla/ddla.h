@@ -3318,6 +3318,113 @@ typename std::enable_if<
 >::type
 scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx);
 
+/** @brief Distributed Level-1 reductions over a matrix row or column segment.
+ * All ranks call with matching n, one-based ix/jx and descriptor geometry.
+ * incx equal to descX[M_] selects a ROW (priority when M_=1); otherwise
+ * incx=1 selects a COLUMN. Other increments are invalid. X is distributed
+ * in backend memory; descriptors and every result reference are HOST.
+ * Results are replicated on ALL handle ranks, extending the owning-grid-axis
+ * result scope of ScaLAPACK PBLAS. Only scalar reductions communicate.
+ * pamax/pamin return the original signed/complex entry and its one-based
+ * GLOBAL row/column coordinate, not its position relative to ix/jx. Complex
+ * comparisons use abs(real)+abs(imag); ties use the smallest global coordinate.
+ * Empty vectors return value/index zero. Local vendor extrema behavior for
+ * nonfinite values is retained. pasum uses BLAS absolute values.
+ * All four floating types are supported.
+ */
+template <typename T>
+void pamax(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx, T& value, int& index);
+template <typename T>
+void pamin(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx, T& value, int& index);
+template <typename T>
+void pasum(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx,
+           typename real_type<T>::type& result);
+
+
+/** @brief Distributed dot products with a HOST result on every rank.
+ * Vector geometry follows pamax. Independent block sizes, source coordinates,
+ * origins and row/column orientations are supported through redistribution.
+ * pdot supports real types; pdotu (no conjugation) and pdotc (conjugate X)
+ * support complex types. Empty products return zero.
+ */
+template <typename T>
+void pdot(const DdlaHandle_t& handle, int n,
+          const T* X, int ix, int jx, const int* descX, int incx,
+          const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+template <typename T>
+void pdotu(const DdlaHandle_t& handle, int n,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+template <typename T>
+void pdotc(const DdlaHandle_t& handle, int n,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+
+/** @brief Distributed vector copy or y := alpha*x+y.
+ * Vector selection and layout support follow pdot. Parent entries and local
+ * leading-dimension padding outside the selected vectors are preserved.
+ * Copies snapshot source data, permitting selected source/destination overlap.
+ * Temporary payload is proportional to locally owned vector data rather than
+ * the parent matrix. No matrix is gathered. pcopy supports the four floating
+ * scalar types and int (PBLAS PICOPY); paxpy supports the four floating types.
+ * alpha is a replicated HOST scalar supplied identically on every rank.
+ */
+template <typename T>
+void pcopy(const DdlaHandle_t& handle, int n,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           T* Y, int iy, int jy, const int* descY, int incy);
+template <typename T>
+void paxpy(const DdlaHandle_t& handle, int n, const T& alpha,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           T* Y, int iy, int jy, const int* descY, int incy);
+
+/** @brief Scale a distributed row/column vector; retain matrix pscal overloads.
+ * Vector selection follows pamax. alpha is replicated HOST input. The mixed
+ * overload accepts a real coefficient with a complex vector of the matching
+ * precision (PBLAS PCSSCAL/PZDSCAL). No vector redistribution is needed.
+ */
+template <typename T>
+void pscal(const DdlaHandle_t& handle, int n, const T& alpha,
+           T* X, int ix, int jx, const int* descX, int incx);
+template <typename T, typename Alpha>
+typename std::enable_if<
+    std::is_same<T, std::complex<Alpha>>::value, void
+>::type
+pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha,
+      T* X, int ix, int jx, const int* descX, int incx);
+
+/** @brief Distributed plane or modified Givens rotation.
+ * The arithmetic and replicated HOST coefficients follow rot/rotm; vector
+ * geometry/layouts follow pdot. The two selected output vectors must be
+ * disjoint, including when they are distinct views of one parent matrix.
+ * prot supports all four floating types; protm supports real types only.
+ */
+template <typename T>
+void prot(const DdlaHandle_t& handle, int n,
+          T* X, int ix, int jx, const int* descX, int incx,
+          T* Y, int iy, int jy, const int* descY, int incy,
+          const typename real_type<T>::type& c, const T& s);
+template <typename T>
+void protm(const DdlaHandle_t& handle, int n,
+           T* X, int ix, int jx, const int* descX, int incx,
+           T* Y, int iy, int jy, const int* descY, int incy, const T* param);
+
+/** @brief Collective generation of Givens parameters from rank zero's inputs.
+ * Every argument is HOST memory. Rank zero's input a/b (or d1/d2/x1/y1) is
+ * authoritative; generated outputs are broadcast to all ranks. Overwrite
+ * rules follow rotg/rotmg. protg supports all four floating types, protmg
+ * float/double. param is a five-element HOST array. Scratch is constant size.
+ */
+template <typename T>
+void protg(const DdlaHandle_t& handle, T& a, T& b,
+           typename real_type<T>::type& c, T& s);
+template <typename T>
+void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1,
+            const T& y1, T* param);
+
 } // namespace ddla
 
 #endif // DDLA_H

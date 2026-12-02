@@ -22,9 +22,14 @@ TYPES = [
     ("z", "std::complex<double>", "c_double", True, "c_double"),
 ]
 
+INT_TYPE = ("i", "int", "c_int", False, "c_int")
+
+
 def scalar_types(spec):
     if spec == "all4":
         return TYPES
+    if spec == "all4i":
+        return TYPES + [INT_TYPE]
     if spec == "sd":
         return TYPES[:2]
     if spec == "cz":
@@ -39,6 +44,9 @@ def scalar_types(spec):
 #   i64    int64 by value
 #   s      scalar of the matrix type (real: by ref; complex: bind(C) struct by ref)
 #   sr     scalar of the REAL type of the matrix type (herk/her2k)
+#   s_io / s_out   HOST scalar of matrix type, inout / output reference
+#   sr_out         HOST real scalar, output reference
+#   pt_i           HOST array of matrix type, read-only
 #   pm_io  backend pointer, written
 #   pm_i   backend pointer, read-only
 #   ph_in  host int array, read-only
@@ -51,6 +59,41 @@ def scalar_types(spec):
 #   pwork  generic backend pointer (iwork; pass c_null_ptr)
 
 FUNCS = [
+    # ---------------- distributed Level-1 vectors ----------------
+    ("pamax", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("s_out","value"),("ip","index")], {"collective_host_refs": True}),
+    ("pamin", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("s_out","value"),("ip","index")], {"collective_host_refs": True}),
+    ("pasum", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("sr_out","result")], {"collective_host_refs": True}),
+    ("pdot", "sd", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                     ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),
+    ("pdotu", "cz", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                      ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
+                      ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),
+    ("pdotc", "cz", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                      ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
+                      ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),
+    ("pcopy", "all4i", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                         ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                         ("d","descY"),("i","incy")], {}),
+    ("paxpy", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                        ("d","descY"),("i","incy")], {"collective_host_refs": True}),
+    ("pscal_vector", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_io","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx")], {"cpp_name": "pscal", "collective_host_refs": True}),
+    ("pscal_vector_real", "cz", [("h","handle"),("i","n"),("sr","alpha"),("pm_io","X"),("i","ix"),("i","jx"),
+                           ("d","descX"),("i","incx")], {"cpp_name": "pscal", "collective_host_refs": True}),
+    ("prot", "all4", [("h","handle"),("i","n"),("pm_io","X"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                       ("d","descY"),("i","incy"),("sr","c"),("s","s")], {"collective_host_refs": True}),
+    ("protm", "sd", [("h","handle"),("i","n"),("pm_io","X"),("i","ix"),("i","jx"),
+                      ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                      ("d","descY"),("i","incy"),("pt_i","param")], {}),
+    ("protg", "all4", [("h","handle"),("s_io","a"),("s_io","b"),("sr_out","c"),("s_out","s")], {"collective_host_refs": True}),
+    ("protmg", "sd", [("h","handle"),("s_io","d1"),("s_io","d2"),("s_io","x1"),
+                       ("s","y1"),("pt","param")], {"collective_host_refs": True}),
     # ---------------- distributed: triangular solves ----------------
     ("ptrtrs", "all4", [("h","handle"),("c","side"),("c","uplo"),("c","trans"),("c","diag"),
                         ("i","m"),("i","n"),("pm_io","A"),("d","descA"),
@@ -365,6 +408,23 @@ int ddla_c_run(void* handle, F&& body)
     }
 }
 
+// Check HOST references before dereferencing them in generated wrappers.
+// Distributed wrappers agree first so a missing result on one rank cannot
+// strand its peers in the computational routine's collectives.
+void ddla_c_require_host_references(const ddla::DdlaHandle_t& handle,
+                                    bool valid, bool collective)
+{
+    int all_valid = valid ? 1 : 0;
+    const MPI_Comm comm = ddla::ddlaGetCommunicator(handle);
+    if (collective && comm != MPI_COMM_NULL) {
+        const int local_valid = all_valid;
+        if (MPI_Allreduce(&local_valid, &all_valid, 1, MPI_INT, MPI_MIN, comm) != MPI_SUCCESS)
+            throw std::runtime_error("LibDDLA C API: HOST reference agreement failed");
+    }
+    if (!all_valid)
+        throw std::invalid_argument("LibDDLA C API: null HOST scalar reference");
+}
+
 } // namespace
 
 extern "C" {
@@ -668,18 +728,24 @@ def f_dummy(kind, name, t):
         return "integer(c_int64_t), value :: %s" % name
     if kind == "s":
         return f_scalar_decl(kind, name, t)
+    if kind in ("s_io", "s_out"):
+        intent = "inout" if kind == "s_io" else "out"
+        return f_scalar_decl(kind, name, t).replace("intent(in)", "intent(%s)" % intent)
     if kind == "sr":
         return "real(%s), intent(in) :: %s" % (t[4], name)
+    if kind == "sr_out":
+        return "real(%s), intent(out) :: %s" % (t[4], name)
     if kind in ("pm_io", "pm_i", "pi_io", "pi_i", "pwork", "pr_io"):
         return "type(c_ptr), value :: %s" % name
     if kind == "ph_in":
         return "integer(c_int), intent(in) :: %s(*)" % name
     if kind == "ph_io":
         return "integer(c_int), intent(inout) :: %s(*)" % name
-    if kind == "pt":
+    if kind in ("pt", "pt_i"):
+        intent = "out" if kind == "pt" else "in"
         if t[3]:
-            return "complex(%s), intent(out) :: %s(*)" % (fk, name)
-        return "real(%s), intent(out) :: %s(*)" % (fk, name)
+            return "complex(%s), intent(%s) :: %s(*)" % (fk, intent, name)
+        return "real(%s), intent(%s) :: %s(*)" % (fk, intent, name)
     if kind == "d":
         return "integer(c_int), intent(in) :: %s(9)" % name
     if kind == "ip":
@@ -702,8 +768,16 @@ def cpp_param(kind, name, t):
         if t[3]:
             return "const ddla_c_%s_complex* %s" % ("float" if t[0] == "c" else "double", name)
         return "const %s* %s" % (t[1], name)
+    if kind in ("s_io", "s_out"):
+        if t[3]:
+            return "ddla_c_%s_complex* %s" % ("float" if t[0] == "c" else "double", name)
+        return "%s* %s" % (t[1], name)
     if kind == "sr":
         return "const %s* %s" % ("float" if t[0] in ("s", "c") else "double", name)
+    if kind == "sr_out":
+        return "%s* %s" % (cpp_real_type(t), name)
+    if kind == "pt_i":
+        return "const void* %s" % name
     if kind in ("pm_io", "pwork", "pt", "pi_io", "pi_i", "pr_io"):
         return "void* %s" % name
     if kind == "pm_i":
@@ -729,8 +803,12 @@ def cpp_expr(kind, name, t):
         return name
     if kind == "s":
         return "*%s" % name if not t[3] else "%s_v" % name
-    if kind == "sr":
+    if kind in ("s_io", "s_out"):
+        return "%s_v" % name if t[3] else "*%s" % name
+    if kind in ("sr", "sr_out"):
         return "*%s" % name
+    if kind == "pt_i":
+        return "static_cast<const %s*>(%s)" % (ST, name)
     if kind == "pm_io":
         return "static_cast<%s*>(%s)" % (ST, name)
     if kind == "pm_i":
@@ -750,6 +828,16 @@ def cpp_expr(kind, name, t):
     raise ValueError(kind)
 
 
+def validate_binding_names():
+    names = set()
+    for name, spec, args, opts in FUNCS:
+        for scalar in scalar_types(spec):
+            key = (scalar[0], name)
+            if key in names:
+                raise ValueError("duplicate typed binding: ddla_%s_%s" % key)
+            names.add(key)
+
+
 def gen_cpp():
     out = [PROLOGUE]
     for name, tspec, args, opts in FUNCS:
@@ -760,11 +848,19 @@ def gen_cpp():
             sig_args = args
             params = ", ".join(cpp_param(k, n, t) for k, n in sig_args)
             decls = []
-            if any(k == "s" and t[3] for k, n in sig_args):
+            stores = []
+            if t[3]:
                 RT = cpp_real_type(t)
                 for k, n in sig_args:
-                    if k == "s" and t[3]:
+                    if k == "s":
                         decls.append("        const std::complex<%s> %s_v(%s->re, %s->im);" % (RT, n, n, n))
+                    elif k == "s_io":
+                        decls.append("        std::complex<%s> %s_v(%s->re, %s->im);" % (RT, n, n, n))
+                    elif k == "s_out":
+                        decls.append("        std::complex<%s> %s_v{};" % (RT, n))
+                    if k in ("s_io", "s_out"):
+                        stores.append("        %s->re = %s_v.real();" % (n, n))
+                        stores.append("        %s->im = %s_v.imag();" % (n, n))
             call_args_spec = sig_args
             if "cpp_order" in opts:
                 call_args_spec = [sig_args[i] for i in opts["cpp_order"]]
@@ -778,8 +874,14 @@ def gen_cpp():
             for kind, arg_name in sig_args:
                 if kind == "h" and arg_name != "handle":
                     lines.append("        const ddla::DdlaHandle_t %s_h = static_cast<ddla::DdlaHandle_t>(%s);" % (arg_name, arg_name))
+            if opts.get("host_refs") or opts.get("collective_host_refs"):
+                required = [n for k, n in sig_args if k in ("s", "sr", "s_io", "s_out", "sr_out", "ip")]
+                valid = " && ".join("%s != nullptr" % n for n in required) or "true"
+                collective = "true" if opts.get("collective_host_refs") else "false"
+                lines.append("        ddla_c_require_host_references(hh, %s, %s);" % (valid, collective))
             lines.extend(decls)
-            lines.append("        ddla::%s<%s>(%s);" % (name, ST, call_args))
+            lines.append("        ddla::%s<%s>(%s);" % (opts.get("cpp_name", name), ST, call_args))
+            lines.extend(stores)
             lines.append("        return DDLA_C_STATUS_SUCCESS;")
             lines.append("    });")
             lines.append("}")
@@ -904,12 +1006,13 @@ module ddla
             sig_args = args
             dummies = [n.lower() for k, n in sig_args]
             arglist = ", ".join(dummies)
+            lines = []
             declaration = "    function %s(%s) &" % (cname, arglist)
             if len(declaration) <= 132:
-                lines = [declaration]
+                lines.append(declaration)
             else:
-                lines = wrap_fortran_lines("    function %s(" % cname, dummies)
-                lines[-1] += ") &"
+                lines.extend(wrap_fortran_lines("    function %s(" % cname,
+                                                dummies[:-1] + [dummies[-1] + ") &"]))
             lines.append('        result(status) bind(C, name="%s")' % cname)
             lines.append("      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double")
             lines.append("      implicit none")
@@ -1250,6 +1353,8 @@ def to_scalar(val, sfx: str):
     elif sfx == 'z':
         c = complex(val)
         return ddla_c_double_complex(float(c.real), float(c.imag))
+    elif sfx == 'i':
+        return ctypes.c_int(int(val))
     else:
         raise ValueError(f"Unknown type suffix: {sfx}")
 
@@ -1489,6 +1594,7 @@ def get_routine_args(name: str, sfx: str) -> List[Tuple[str, str]]:
 
 def main():
     import os
+    validate_binding_names()
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "ddla_c_api.cpp"), "w") as f:
         f.write(gen_cpp())

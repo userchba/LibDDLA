@@ -4,6 +4,19 @@
 # next to their CPU arm (plain C++ in a CPU-only build) and switch LANGUAGE
 # under CUDA/HIP.
 target_sources(ddla_lib PRIVATE
+    pblas_level1.cpp
+    pamax.cpp
+    pamin.cpp
+    pasum.cpp
+    pdot.cpp
+    pdotu.cpp
+    pdotc.cpp
+    pcopy.cpp
+    paxpy.cpp
+    prot.cpp
+    protm.cpp
+    protg.cpp
+    protmg.cpp
     pdiag_logdet.cpp
     pdgmm.cpp
     pscal.cpp

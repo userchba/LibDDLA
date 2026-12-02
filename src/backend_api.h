@@ -620,6 +620,48 @@ void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* para
 template <DdlaBackend Backend, typename T, typename Alpha>
 typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx);
 
+template <DdlaBackend Backend, typename T>
+void pamax(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index);
+
+template <DdlaBackend Backend, typename T>
+void pamin(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index);
+
+template <DdlaBackend Backend, typename T>
+void pasum(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result);
+
+template <DdlaBackend Backend, typename T>
+void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+
+template <DdlaBackend Backend, typename T>
+void pdotu(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+
+template <DdlaBackend Backend, typename T>
+void pdotc(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+
+template <DdlaBackend Backend, typename T>
+void pcopy(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy);
+
+template <DdlaBackend Backend, typename T>
+void paxpy(const DdlaHandle_t& handle, int n, const T& alpha, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy);
+
+template <DdlaBackend Backend, typename T>
+void pscal(const DdlaHandle_t& handle, int n, const T& alpha, T* X, int ix, int jx, const int* descX, int incx);
+
+template <DdlaBackend Backend, typename T, typename Alpha>
+typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* X, int ix, int jx, const int* descX, int incx);
+
+template <DdlaBackend Backend, typename T>
+void prot(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const typename real_type<T>::type& c, const T& s);
+
+template <DdlaBackend Backend, typename T>
+void protm(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const T* param);
+
+template <DdlaBackend Backend, typename T>
+void protg(const DdlaHandle_t& handle, T& a, T& b, typename real_type<T>::type& c, T& s);
+
+template <DdlaBackend Backend, typename T>
+void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* param);
+
 } // namespace ddla
 
 #endif // DDLA_BACKEND_API_H
