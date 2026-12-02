@@ -1,4 +1,4 @@
-#include "blas_impl.h"
+#include "BLAS/blas_impl.h"
 // ---------------------------------------------------------------------------
 // Unified backend-templated matrix-vector product
 // (y := alpha*blas_impl::op(A)*x + beta*y).
@@ -109,25 +109,7 @@ inline gpublasStatus_t gpublasGemv(
 #endif // DDLA_HAS_GPU
 
 namespace ddla {
-
 namespace blas_impl {
-
-template <DdlaBackend Backend, typename T>
-void gemv_check(
-    const DdlaHandle_t& handle,
-    char trans, int m, int n,
-    const T& alpha,
-    const T* A, int lda,
-    const T* x, int incx,
-    const T& beta,
-    T* y, int incy)
-{
-    detail::require_backend<Backend>(handle, "gemv");
-
-    if constexpr (Backend == DdlaBackend::GPU) {
-        (void)detail::check_trans(trans);
-    }
-}
 
 template <DdlaBackend Backend, typename T>
 void gemv_run(
@@ -174,34 +156,9 @@ void gemv_run(
 
 } // namespace blas_impl
 
-template <DdlaBackend Backend, typename T>
-void gemv(
-    const DdlaHandle_t& handle,
-    char trans, int m, int n,
-    const T& alpha,
-    const T* A, int lda,
-    const T* x, int incx,
-    const T& beta,
-    T* y, int incy)
-{
-    blas_impl::gemv_check<Backend, T>(handle, trans, m, n, alpha, A, lda, x, incx, beta, y, incy);
-    blas_impl::gemv_run<Backend, T>(handle, trans, m, n, alpha, A, lda, x, incx, beta, y, incy);
-}
+#define INSTANTIATE(B, T) \
+    template void blas_impl::gemv_run<B, T>(const DdlaHandle_t&, char, int, int, const T&, const T*, int, const T*, int, const T&, T*, int)
+DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE)
+#undef INSTANTIATE
 
-#define INSTANTIATE_GEMV(BACKEND, TYPE)                                        \
-    template void gemv<BACKEND, TYPE>(                                         \
-        const DdlaHandle_t&, char, int, int,                                   \
-        const TYPE&, const TYPE*, int,                                         \
-        const TYPE*, int, const TYPE&, TYPE*, int)
-
-DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE_GEMV)
-
-#undef INSTANTIATE_GEMV
-
-
-#define DDLA_INSTANTIATE_PHASES(BACKEND, TYPE) \
-    template void blas_impl::gemv_check<BACKEND, TYPE>( const DdlaHandle_t& handle, char trans, int m, int n, const TYPE& alpha, const TYPE* A, int lda, const TYPE* x, int incx, const TYPE& beta, TYPE* y, int incy); \
-    template void blas_impl::gemv_run<BACKEND, TYPE>( const DdlaHandle_t& handle, char trans, int m, int n, const TYPE& alpha, const TYPE* A, int lda, const TYPE* x, int incx, const TYPE& beta, TYPE* y, int incy)
-DDLA_FOR_EACH_BACKEND_TYPE(DDLA_INSTANTIATE_PHASES)
-#undef DDLA_INSTANTIATE_PHASES
 } // namespace ddla

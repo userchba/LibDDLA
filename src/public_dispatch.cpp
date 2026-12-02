@@ -2370,6 +2370,463 @@ template void pdiag_logdet<std::complex<float>>(const DdlaHandle_t& h, int n, co
 template void pdiag_logdet<std::complex<double>>(const DdlaHandle_t& h, int n, const std::complex<double>* A, const int* descA, std::complex<typename real_type<std::complex<double>>::type>& result);
 
 template <typename T>
+void gbmv(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return gbmv<DdlaBackend::GPU, T>(handle, trans, m, n, kl, ku, alpha, A, lda, x, incx, beta, y, incy);
+#endif
+    return gbmv<DdlaBackend::CPU, T>(handle, trans, m, n, kl, ku, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+template void gbmv<float>(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const float& alpha, const float* A, int lda, const float* x, int incx, const float& beta, float* y, int incy);
+template void gbmv<double>(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const double& alpha, const double* A, int lda, const double* x, int incx, const double& beta, double* y, int incy);
+template void gbmv<std::complex<float>>(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const std::complex<float>& alpha, const std::complex<float>* A, int lda, const std::complex<float>* x, int incx, const std::complex<float>& beta, std::complex<float>* y, int incy);
+template void gbmv<std::complex<double>>(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const std::complex<double>& alpha, const std::complex<double>* A, int lda, const std::complex<double>* x, int incx, const std::complex<double>& beta, std::complex<double>* y, int incy);
+
+template <typename T>
+void ger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return ger<DdlaBackend::GPU, T>(handle, m, n, alpha, x, incx, y, incy, A, lda);
+#endif
+    return ger<DdlaBackend::CPU, T>(handle, m, n, alpha, x, incx, y, incy, A, lda);
+}
+
+template void ger<float>(const DdlaHandle_t& handle, int m, int n, const float& alpha, const float* x, int incx, const float* y, int incy, float* A, int lda);
+template void ger<double>(const DdlaHandle_t& handle, int m, int n, const double& alpha, const double* x, int incx, const double* y, int incy, double* A, int lda);
+
+template <typename T>
+void sbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return sbmv<DdlaBackend::GPU, T>(handle, uplo, n, k, alpha, A, lda, x, incx, beta, y, incy);
+#endif
+    return sbmv<DdlaBackend::CPU, T>(handle, uplo, n, k, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+template void sbmv<float>(const DdlaHandle_t& handle, char uplo, int n, int k, const float& alpha, const float* A, int lda, const float* x, int incx, const float& beta, float* y, int incy);
+template void sbmv<double>(const DdlaHandle_t& handle, char uplo, int n, int k, const double& alpha, const double* A, int lda, const double* x, int incx, const double& beta, double* y, int incy);
+
+template <typename T>
+void spmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return spmv<DdlaBackend::GPU, T>(handle, uplo, n, alpha, A, x, incx, beta, y, incy);
+#endif
+    return spmv<DdlaBackend::CPU, T>(handle, uplo, n, alpha, A, x, incx, beta, y, incy);
+}
+
+template void spmv<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* A, const float* x, int incx, const float& beta, float* y, int incy);
+template void spmv<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* A, const double* x, int incx, const double& beta, double* y, int incy);
+
+template <typename T>
+void spr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return spr<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, A);
+#endif
+    return spr<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, A);
+}
+
+template void spr<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* x, int incx, float* A);
+template void spr<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* x, int incx, double* A);
+
+template <typename T>
+void spr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return spr2<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, y, incy, A);
+#endif
+    return spr2<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, y, incy, A);
+}
+
+template void spr2<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* x, int incx, const float* y, int incy, float* A);
+template void spr2<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* x, int incx, const double* y, int incy, double* A);
+
+template <typename T>
+void symv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return symv<DdlaBackend::GPU, T>(handle, uplo, n, alpha, A, lda, x, incx, beta, y, incy);
+#endif
+    return symv<DdlaBackend::CPU, T>(handle, uplo, n, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+template void symv<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* A, int lda, const float* x, int incx, const float& beta, float* y, int incy);
+template void symv<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* A, int lda, const double* x, int incx, const double& beta, double* y, int incy);
+template void symv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* A, int lda, const std::complex<float>* x, int incx, const std::complex<float>& beta, std::complex<float>* y, int incy);
+template void symv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* A, int lda, const std::complex<double>* x, int incx, const std::complex<double>& beta, std::complex<double>* y, int incy);
+
+template <typename T>
+void syr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A, int lda)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return syr<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, A, lda);
+#endif
+    return syr<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, A, lda);
+}
+
+template void syr<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* x, int incx, float* A, int lda);
+template void syr<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* x, int incx, double* A, int lda);
+template void syr<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* x, int incx, std::complex<float>* A, int lda);
+template void syr<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* x, int incx, std::complex<double>* A, int lda);
+
+template <typename T>
+void syr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return syr2<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, y, incy, A, lda);
+#endif
+    return syr2<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, y, incy, A, lda);
+}
+
+template void syr2<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* x, int incx, const float* y, int incy, float* A, int lda);
+template void syr2<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* x, int incx, const double* y, int incy, double* A, int lda);
+template void syr2<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* x, int incx, const std::complex<float>* y, int incy, std::complex<float>* A, int lda);
+template void syr2<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* x, int incx, const std::complex<double>* y, int incy, std::complex<double>* A, int lda);
+
+template <typename T>
+void tbmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return tbmv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, k, A, lda, x, incx);
+#endif
+    return tbmv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, k, A, lda, x, incx);
+}
+
+template void tbmv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const float* A, int lda, float* x, int incx);
+template void tbmv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const double* A, int lda, double* x, int incx);
+template void tbmv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const std::complex<float>* A, int lda, std::complex<float>* x, int incx);
+template void tbmv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const std::complex<double>* A, int lda, std::complex<double>* x, int incx);
+
+template <typename T>
+void tbsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return tbsv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, k, A, lda, x, incx);
+#endif
+    return tbsv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, k, A, lda, x, incx);
+}
+
+template void tbsv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const float* A, int lda, float* x, int incx);
+template void tbsv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const double* A, int lda, double* x, int incx);
+template void tbsv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const std::complex<float>* A, int lda, std::complex<float>* x, int incx);
+template void tbsv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const std::complex<double>* A, int lda, std::complex<double>* x, int incx);
+
+template <typename T>
+void tpmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return tpmv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, AP, x, incx);
+#endif
+    return tpmv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, AP, x, incx);
+}
+
+template void tpmv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const float* AP, float* x, int incx);
+template void tpmv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const double* AP, double* x, int incx);
+template void tpmv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<float>* AP, std::complex<float>* x, int incx);
+template void tpmv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<double>* AP, std::complex<double>* x, int incx);
+
+template <typename T>
+void tpsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return tpsv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, AP, x, incx);
+#endif
+    return tpsv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, AP, x, incx);
+}
+
+template void tpsv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const float* AP, float* x, int incx);
+template void tpsv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const double* AP, double* x, int incx);
+template void tpsv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<float>* AP, std::complex<float>* x, int incx);
+template void tpsv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<double>* AP, std::complex<double>* x, int incx);
+
+template <typename T>
+void trsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int lda, T* x, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return trsv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, A, lda, x, incx);
+#endif
+    return trsv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, A, lda, x, incx);
+}
+
+template void trsv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const float* A, int lda, float* x, int incx);
+template void trsv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const double* A, int lda, double* x, int incx);
+template void trsv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<float>* A, int lda, std::complex<float>* x, int incx);
+template void trsv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<double>* A, int lda, std::complex<double>* x, int incx);
+
+template <typename T>
+void hbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return hbmv<DdlaBackend::GPU, T>(handle, uplo, n, k, alpha, A, lda, x, incx, beta, y, incy);
+#endif
+    return hbmv<DdlaBackend::CPU, T>(handle, uplo, n, k, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+template void hbmv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, int k, const std::complex<float>& alpha, const std::complex<float>* A, int lda, const std::complex<float>* x, int incx, const std::complex<float>& beta, std::complex<float>* y, int incy);
+template void hbmv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, int k, const std::complex<double>& alpha, const std::complex<double>* A, int lda, const std::complex<double>* x, int incx, const std::complex<double>& beta, std::complex<double>* y, int incy);
+
+template <typename T>
+void hpmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return hpmv<DdlaBackend::GPU, T>(handle, uplo, n, alpha, A, x, incx, beta, y, incy);
+#endif
+    return hpmv<DdlaBackend::CPU, T>(handle, uplo, n, alpha, A, x, incx, beta, y, incy);
+}
+
+template void hpmv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* A, const std::complex<float>* x, int incx, const std::complex<float>& beta, std::complex<float>* y, int incy);
+template void hpmv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* A, const std::complex<double>* x, int incx, const std::complex<double>& beta, std::complex<double>* y, int incy);
+
+template <typename T>
+void her(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A, int lda)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return her<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, A, lda);
+#endif
+    return her<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, A, lda);
+}
+
+template void her<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<std::complex<float>>::type& alpha, const std::complex<float>* x, int incx, std::complex<float>* A, int lda);
+template void her<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<std::complex<double>>::type& alpha, const std::complex<double>* x, int incx, std::complex<double>* A, int lda);
+
+template <typename T>
+void hpr(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return hpr<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, A);
+#endif
+    return hpr<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, A);
+}
+
+template void hpr<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<std::complex<float>>::type& alpha, const std::complex<float>* x, int incx, std::complex<float>* A);
+template void hpr<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<std::complex<double>>::type& alpha, const std::complex<double>* x, int incx, std::complex<double>* A);
+
+template <typename T>
+void hpr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return hpr2<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, incx, y, incy, A);
+#endif
+    return hpr2<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, incx, y, incy, A);
+}
+
+template void hpr2<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* x, int incx, const std::complex<float>* y, int incy, std::complex<float>* A);
+template void hpr2<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* x, int incx, const std::complex<double>* y, int incy, std::complex<double>* A);
+
+template <typename T>
+void gemvBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* const Aarray[], int lda, const T* const xarray[], int incx, const T& beta, T* const yarray[], int incy, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return gemvBatched<DdlaBackend::GPU, T>(handle, trans, m, n, alpha, Aarray, lda, xarray, incx, beta, yarray, incy, batchCount);
+#endif
+    return gemvBatched<DdlaBackend::CPU, T>(handle, trans, m, n, alpha, Aarray, lda, xarray, incx, beta, yarray, incy, batchCount);
+}
+
+template void gemvBatched<float>(const DdlaHandle_t& handle, char trans, int m, int n, const float& alpha, const float* const Aarray[], int lda, const float* const xarray[], int incx, const float& beta, float* const yarray[], int incy, int batchCount);
+template void gemvBatched<double>(const DdlaHandle_t& handle, char trans, int m, int n, const double& alpha, const double* const Aarray[], int lda, const double* const xarray[], int incx, const double& beta, double* const yarray[], int incy, int batchCount);
+template void gemvBatched<std::complex<float>>(const DdlaHandle_t& handle, char trans, int m, int n, const std::complex<float>& alpha, const std::complex<float>* const Aarray[], int lda, const std::complex<float>* const xarray[], int incx, const std::complex<float>& beta, std::complex<float>* const yarray[], int incy, int batchCount);
+template void gemvBatched<std::complex<double>>(const DdlaHandle_t& handle, char trans, int m, int n, const std::complex<double>& alpha, const std::complex<double>* const Aarray[], int lda, const std::complex<double>* const xarray[], int incx, const std::complex<double>& beta, std::complex<double>* const yarray[], int incy, int batchCount);
+
+template <typename T>
+void gemvStridedBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int lda, long long strideA, const T* x, int incx, long long stridex, const T& beta, T* y, int incy, long long stridey, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return gemvStridedBatched<DdlaBackend::GPU, T>(handle, trans, m, n, alpha, A, lda, strideA, x, incx, stridex, beta, y, incy, stridey, batchCount);
+#endif
+    return gemvStridedBatched<DdlaBackend::CPU, T>(handle, trans, m, n, alpha, A, lda, strideA, x, incx, stridex, beta, y, incy, stridey, batchCount);
+}
+
+template void gemvStridedBatched<float>(const DdlaHandle_t& handle, char trans, int m, int n, const float& alpha, const float* A, int lda, long long strideA, const float* x, int incx, long long stridex, const float& beta, float* y, int incy, long long stridey, int batchCount);
+template void gemvStridedBatched<double>(const DdlaHandle_t& handle, char trans, int m, int n, const double& alpha, const double* A, int lda, long long strideA, const double* x, int incx, long long stridex, const double& beta, double* y, int incy, long long stridey, int batchCount);
+template void gemvStridedBatched<std::complex<float>>(const DdlaHandle_t& handle, char trans, int m, int n, const std::complex<float>& alpha, const std::complex<float>* A, int lda, long long strideA, const std::complex<float>* x, int incx, long long stridex, const std::complex<float>& beta, std::complex<float>* y, int incy, long long stridey, int batchCount);
+template void gemvStridedBatched<std::complex<double>>(const DdlaHandle_t& handle, char trans, int m, int n, const std::complex<double>& alpha, const std::complex<double>* A, int lda, long long strideA, const std::complex<double>* x, int incx, long long stridex, const std::complex<double>& beta, std::complex<double>* y, int incy, long long stridey, int batchCount);
+
+template <typename T>
+void pgemv(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgemv<DdlaBackend::GPU, T>(handle, trans, m, n, alpha, A, ia, ja, descA, x, ix, jx, descX, incx, beta, y, iy, jy, descY, incy);
+#endif
+    return pgemv<DdlaBackend::CPU, T>(handle, trans, m, n, alpha, A, ia, ja, descA, x, ix, jx, descX, incx, beta, y, iy, jy, descY, incy);
+}
+
+template void pgemv<float>(const DdlaHandle_t& handle, char trans, int m, int n, const float& alpha, const float* A, int ia, int ja, const int* descA, const float* x, int ix, int jx, const int* descX, int incx, const float& beta, float* y, int iy, int jy, const int* descY, int incy);
+template void pgemv<double>(const DdlaHandle_t& handle, char trans, int m, int n, const double& alpha, const double* A, int ia, int ja, const int* descA, const double* x, int ix, int jx, const int* descX, int incx, const double& beta, double* y, int iy, int jy, const int* descY, int incy);
+template void pgemv<std::complex<float>>(const DdlaHandle_t& handle, char trans, int m, int n, const std::complex<float>& alpha, const std::complex<float>* A, int ia, int ja, const int* descA, const std::complex<float>* x, int ix, int jx, const int* descX, int incx, const std::complex<float>& beta, std::complex<float>* y, int iy, int jy, const int* descY, int incy);
+template void pgemv<std::complex<double>>(const DdlaHandle_t& handle, char trans, int m, int n, const std::complex<double>& alpha, const std::complex<double>* A, int ia, int ja, const int* descA, const std::complex<double>* x, int ix, int jx, const int* descX, int incx, const std::complex<double>& beta, std::complex<double>* y, int iy, int jy, const int* descY, int incy);
+
+template <typename T>
+void psymv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return psymv<DdlaBackend::GPU, T>(handle, uplo, n, alpha, A, ia, ja, descA, x, ix, jx, descX, incx, beta, y, iy, jy, descY, incy);
+#endif
+    return psymv<DdlaBackend::CPU, T>(handle, uplo, n, alpha, A, ia, ja, descA, x, ix, jx, descX, incx, beta, y, iy, jy, descY, incy);
+}
+
+template void psymv<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* A, int ia, int ja, const int* descA, const float* x, int ix, int jx, const int* descX, int incx, const float& beta, float* y, int iy, int jy, const int* descY, int incy);
+template void psymv<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* A, int ia, int ja, const int* descA, const double* x, int ix, int jx, const int* descX, int incx, const double& beta, double* y, int iy, int jy, const int* descY, int incy);
+
+template <typename T>
+void phemv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return phemv<DdlaBackend::GPU, T>(handle, uplo, n, alpha, A, ia, ja, descA, x, ix, jx, descX, incx, beta, y, iy, jy, descY, incy);
+#endif
+    return phemv<DdlaBackend::CPU, T>(handle, uplo, n, alpha, A, ia, ja, descA, x, ix, jx, descX, incx, beta, y, iy, jy, descY, incy);
+}
+
+template void phemv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* A, int ia, int ja, const int* descA, const std::complex<float>* x, int ix, int jx, const int* descX, int incx, const std::complex<float>& beta, std::complex<float>* y, int iy, int jy, const int* descY, int incy);
+template void phemv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* A, int ia, int ja, const int* descA, const std::complex<double>* x, int ix, int jx, const int* descX, int incx, const std::complex<double>& beta, std::complex<double>* y, int iy, int jy, const int* descY, int incy);
+
+template <typename T>
+void ptrmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return ptrmv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, A, ia, ja, descA, x, ix, jx, descX, incx);
+#endif
+    return ptrmv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, A, ia, ja, descA, x, ix, jx, descX, incx);
+}
+
+template void ptrmv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const float* A, int ia, int ja, const int* descA, float* x, int ix, int jx, const int* descX, int incx);
+template void ptrmv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const double* A, int ia, int ja, const int* descA, double* x, int ix, int jx, const int* descX, int incx);
+template void ptrmv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<float>* A, int ia, int ja, const int* descA, std::complex<float>* x, int ix, int jx, const int* descX, int incx);
+template void ptrmv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<double>* A, int ia, int ja, const int* descA, std::complex<double>* x, int ix, int jx, const int* descX, int incx);
+
+template <typename T>
+void ptrsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return ptrsv<DdlaBackend::GPU, T>(handle, uplo, trans, diag, n, A, ia, ja, descA, x, ix, jx, descX, incx);
+#endif
+    return ptrsv<DdlaBackend::CPU, T>(handle, uplo, trans, diag, n, A, ia, ja, descA, x, ix, jx, descX, incx);
+}
+
+template void ptrsv<float>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const float* A, int ia, int ja, const int* descA, float* x, int ix, int jx, const int* descX, int incx);
+template void ptrsv<double>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const double* A, int ia, int ja, const int* descA, double* x, int ix, int jx, const int* descX, int incx);
+template void ptrsv<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<float>* A, int ia, int ja, const int* descA, std::complex<float>* x, int ix, int jx, const int* descX, int incx);
+template void ptrsv<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const std::complex<double>* A, int ia, int ja, const int* descA, std::complex<double>* x, int ix, int jx, const int* descX, int incx);
+
+template <typename T>
+void pger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pger<DdlaBackend::GPU, T>(handle, m, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+#endif
+    return pger<DdlaBackend::CPU, T>(handle, m, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+}
+
+template void pger<float>(const DdlaHandle_t& handle, int m, int n, const float& alpha, const float* x, int ix, int jx, const int* descX, int incx, const float* y, int iy, int jy, const int* descY, int incy, float* A, int ia, int ja, const int* descA);
+template void pger<double>(const DdlaHandle_t& handle, int m, int n, const double& alpha, const double* x, int ix, int jx, const int* descX, int incx, const double* y, int iy, int jy, const int* descY, int incy, double* A, int ia, int ja, const int* descA);
+
+template <typename T>
+void pgeru(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgeru<DdlaBackend::GPU, T>(handle, m, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+#endif
+    return pgeru<DdlaBackend::CPU, T>(handle, m, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+}
+
+template void pgeru<std::complex<float>>(const DdlaHandle_t& handle, int m, int n, const std::complex<float>& alpha, const std::complex<float>* x, int ix, int jx, const int* descX, int incx, const std::complex<float>* y, int iy, int jy, const int* descY, int incy, std::complex<float>* A, int ia, int ja, const int* descA);
+template void pgeru<std::complex<double>>(const DdlaHandle_t& handle, int m, int n, const std::complex<double>& alpha, const std::complex<double>* x, int ix, int jx, const int* descX, int incx, const std::complex<double>* y, int iy, int jy, const int* descY, int incy, std::complex<double>* A, int ia, int ja, const int* descA);
+
+template <typename T>
+void pgerc(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgerc<DdlaBackend::GPU, T>(handle, m, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+#endif
+    return pgerc<DdlaBackend::CPU, T>(handle, m, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+}
+
+template void pgerc<std::complex<float>>(const DdlaHandle_t& handle, int m, int n, const std::complex<float>& alpha, const std::complex<float>* x, int ix, int jx, const int* descX, int incx, const std::complex<float>* y, int iy, int jy, const int* descY, int incy, std::complex<float>* A, int ia, int ja, const int* descA);
+template void pgerc<std::complex<double>>(const DdlaHandle_t& handle, int m, int n, const std::complex<double>& alpha, const std::complex<double>* x, int ix, int jx, const int* descX, int incx, const std::complex<double>* y, int iy, int jy, const int* descY, int incy, std::complex<double>* A, int ia, int ja, const int* descA);
+
+template <typename T>
+void psyr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return psyr<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, A, ia, ja, descA);
+#endif
+    return psyr<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, A, ia, ja, descA);
+}
+
+template void psyr<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* x, int ix, int jx, const int* descX, int incx, float* A, int ia, int ja, const int* descA);
+template void psyr<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* x, int ix, int jx, const int* descX, int incx, double* A, int ia, int ja, const int* descA);
+
+template <typename T>
+void pher(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pher<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, A, ia, ja, descA);
+#endif
+    return pher<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, A, ia, ja, descA);
+}
+
+template void pher<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<std::complex<float>>::type& alpha, const std::complex<float>* x, int ix, int jx, const int* descX, int incx, std::complex<float>* A, int ia, int ja, const int* descA);
+template void pher<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<std::complex<double>>::type& alpha, const std::complex<double>* x, int ix, int jx, const int* descX, int incx, std::complex<double>* A, int ia, int ja, const int* descA);
+
+template <typename T>
+void psyr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return psyr2<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+#endif
+    return psyr2<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+}
+
+template void psyr2<float>(const DdlaHandle_t& handle, char uplo, int n, const float& alpha, const float* x, int ix, int jx, const int* descX, int incx, const float* y, int iy, int jy, const int* descY, int incy, float* A, int ia, int ja, const int* descA);
+template void psyr2<double>(const DdlaHandle_t& handle, char uplo, int n, const double& alpha, const double* x, int ix, int jx, const int* descX, int incx, const double* y, int iy, int jy, const int* descY, int incy, double* A, int ia, int ja, const int* descA);
+
+template <typename T>
+void pher2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pher2<DdlaBackend::GPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+#endif
+    return pher2<DdlaBackend::CPU, T>(handle, uplo, n, alpha, x, ix, jx, descX, incx, y, iy, jy, descY, incy, A, ia, ja, descA);
+}
+
+template void pher2<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<float>& alpha, const std::complex<float>* x, int ix, int jx, const int* descX, int incx, const std::complex<float>* y, int iy, int jy, const int* descY, int incy, std::complex<float>* A, int ia, int ja, const int* descA);
+template void pher2<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, const std::complex<double>& alpha, const std::complex<double>* x, int ix, int jx, const int* descX, int incx, const std::complex<double>* y, int iy, int jy, const int* descY, int incy, std::complex<double>* A, int ia, int ja, const int* descA);
+
+template <typename T>
 void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy)
 {
 #if DDLA_HAS_GPU

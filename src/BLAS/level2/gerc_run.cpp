@@ -1,4 +1,4 @@
-#include "blas_impl.h"
+#include "BLAS/blas_impl.h"
 // ---------------------------------------------------------------------------
 // Unified backend-templated conjugate rank-1 update (A := alpha*x*y^H + A).
 //
@@ -97,25 +97,7 @@ inline gpublasStatus_t gpublasGerc(
 #endif // DDLA_HAS_GPU
 
 namespace ddla {
-
-// ---------------------------------------------------------------------------
-// GPU dispatch (single BLAS_CHECK call per scalar type).
-// ---------------------------------------------------------------------------
 namespace blas_impl {
-
-template <DdlaBackend Backend, typename T>
-void gerc_check(const DdlaHandle_t& handle, int m, int n,
-          const T& alpha, const T* x, int incx,
-          const T* y, int incy, T* A, int lda)
-{
-    detail::require_backend<Backend>(handle, "gerc");
-
-    if (m <= 0 || n <= 0) return;
-
-    if constexpr (Backend == DdlaBackend::CPU) {
-        if (incx == 0 || incy == 0) throw std::runtime_error("gerc: incx and incy must be nonzero");
-    }
-}
 
 template <DdlaBackend Backend, typename T>
 void gerc_run(const DdlaHandle_t& handle, int m, int n,
@@ -124,7 +106,7 @@ void gerc_run(const DdlaHandle_t& handle, int m, int n,
 {
     if (m <= 0 || n <= 0) return;
     if constexpr (Backend == DdlaBackend::CPU) {
-if constexpr (std::is_same_v<T, float>) {
+        if constexpr (std::is_same_v<T, float>) {
             sger_(&m, &n, &alpha, x, &incx, y, &incy, A, &lda);
         } else if constexpr (std::is_same_v<T, double>) {
             dger_(&m, &n, &alpha, x, &incx, y, &incy, A, &lda);
@@ -136,36 +118,17 @@ if constexpr (std::is_same_v<T, float>) {
             static_assert(sizeof(T) == 0, "gerc: unsupported scalar type T");
         }
     } else {
-        #if DDLA_HAS_GPU
+#if DDLA_HAS_GPU
         BLAS_CHECK(gpublasGerc(static_cast<gpublasHandle_t>(handle->blasH), m, n, alpha, x, incx, y, incy, A, lda));
-        #endif
+#endif
     }
 }
 
 } // namespace blas_impl
 
-template <DdlaBackend Backend, typename T>
-void gerc(const DdlaHandle_t& handle, int m, int n,
-          const T& alpha, const T* x, int incx,
-          const T* y, int incy, T* A, int lda)
-{
-    blas_impl::gerc_check<Backend, T>(handle, m, n, alpha, x, incx, y, incy, A, lda);
-    blas_impl::gerc_run<Backend, T>(handle, m, n, alpha, x, incx, y, incy, A, lda);
-}
+#define INSTANTIATE(B, T) \
+    template void blas_impl::gerc_run<B, T>(const DdlaHandle_t&, int, int, const T&, const T*, int, const T*, int, T*, int)
+DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE)
+#undef INSTANTIATE
 
-#define INSTANTIATE_GERC(BACKEND, TYPE)                                      \
-    template void gerc<BACKEND, TYPE>(                                       \
-        const DdlaHandle_t&, int, int, const TYPE&, const TYPE*, int,        \
-        const TYPE*, int, TYPE*, int)
-
-DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE_GERC)
-
-#undef INSTANTIATE_GERC
-
-
-#define DDLA_INSTANTIATE_PHASES(BACKEND, TYPE) \
-    template void blas_impl::gerc_check<BACKEND, TYPE>(const DdlaHandle_t& handle, int m, int n, const TYPE& alpha, const TYPE* x, int incx, const TYPE* y, int incy, TYPE* A, int lda); \
-    template void blas_impl::gerc_run<BACKEND, TYPE>(const DdlaHandle_t& handle, int m, int n, const TYPE& alpha, const TYPE* x, int incx, const TYPE* y, int incy, TYPE* A, int lda)
-DDLA_FOR_EACH_BACKEND_TYPE(DDLA_INSTANTIATE_PHASES)
-#undef DDLA_INSTANTIATE_PHASES
 } // namespace ddla

@@ -1,4 +1,4 @@
-#include "blas_impl.h"
+#include "BLAS/blas_impl.h"
 #include <ddla/ddla.h>
 #include <ddla/ddla_handle_t.h>
 
@@ -85,20 +85,10 @@ inline gpublasStatus_t gpublasGeru(gpublasHandle_t handle, int m, int n, const s
 #endif // DDLA_HAS_GPU
 
 } // anonymous namespace
+} // namespace ddla
 
+namespace ddla {
 namespace blas_impl {
-
-template <DdlaBackend Backend, typename T>
-void geru_check(const DdlaHandle_t& handle, int m, int n, const T& alpha,
-          const T* x, int incx, const T* y, int incy, T* A, int lda)
-{
-    detail::require_backend<Backend>(handle, "geru");
-    if (m <= 0 || n <= 0) return;
-
-    if constexpr (Backend == DdlaBackend::CPU) {
-        if (incx == 0 || incy == 0) throw std::runtime_error("geru: incx and incy must be nonzero");
-    }
-}
 
 template <DdlaBackend Backend, typename T>
 void geru_run(const DdlaHandle_t& handle, int m, int n, const T& alpha,
@@ -116,27 +106,9 @@ void geru_run(const DdlaHandle_t& handle, int m, int n, const T& alpha,
 
 } // namespace blas_impl
 
-template <DdlaBackend Backend, typename T>
-void geru(const DdlaHandle_t& handle, int m, int n, const T& alpha,
-          const T* x, int incx, const T* y, int incy, T* A, int lda)
-{
-    blas_impl::geru_check<Backend, T>(handle, m, n, alpha, x, incx, y, incy, A, lda);
-    blas_impl::geru_run<Backend, T>(handle, m, n, alpha, x, incx, y, incy, A, lda);
-}
+#define INSTANTIATE(B, T) \
+    template void blas_impl::geru_run<B, T>(const DdlaHandle_t&, int, int, const T&, const T*, int, const T*, int, T*, int)
+DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE)
+#undef INSTANTIATE
 
-#define INSTANTIATE_GERU(BACKEND, TYPE)                                      \
-    template void geru<BACKEND, TYPE>(                                       \
-        const DdlaHandle_t&, int, int, const TYPE&, const TYPE*, int,        \
-        const TYPE*, int, TYPE*, int)
-
-DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE_GERU)
-
-#undef INSTANTIATE_GERU
-
-
-#define DDLA_INSTANTIATE_PHASES(BACKEND, TYPE) \
-    template void blas_impl::geru_check<BACKEND, TYPE>(const DdlaHandle_t& handle, int m, int n, const TYPE& alpha, const TYPE* x, int incx, const TYPE* y, int incy, TYPE* A, int lda); \
-    template void blas_impl::geru_run<BACKEND, TYPE>(const DdlaHandle_t& handle, int m, int n, const TYPE& alpha, const TYPE* x, int incx, const TYPE* y, int incy, TYPE* A, int lda)
-DDLA_FOR_EACH_BACKEND_TYPE(DDLA_INSTANTIATE_PHASES)
-#undef DDLA_INSTANTIATE_PHASES
 } // namespace ddla

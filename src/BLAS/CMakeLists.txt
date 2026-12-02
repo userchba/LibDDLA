@@ -14,12 +14,8 @@ target_sources(ddla_lib PRIVATE
     gemm_mixed.cpp
     herk.cpp
     her2k.cpp
-    hemv.cpp
     hemm.cpp
     hemmt.cpp
-    her2.cpp
-    gemv.cpp
-    trmv.cpp
     nrm2.cpp
     dot.cpp
     trsm.cpp
@@ -37,9 +33,21 @@ target_sources(ddla_lib PRIVATE
     swap.cpp
     axpy.cpp
     iamax.cpp
-    geru.cpp
-    gerc.cpp
 )
+
+set(_ddla_blas2_routines
+    gbmv gemv gemvBatched gemvStridedBatched ger gerc geru hbmv
+    hemv her her2 hpmv hpr hpr2 sbmv spmv
+    spr spr2 symv syr syr2 tbmv tbsv tpmv
+    tpsv trmv trsv
+)
+foreach(routine IN LISTS _ddla_blas2_routines)
+    target_sources(ddla_lib PRIVATE
+        level2/${routine}_check.cpp
+        level2/${routine}_workspace.cpp
+        level2/${routine}_run.cpp)
+endforeach()
+unset(_ddla_blas2_routines)
 
 # Source properties are looked up in the directory of the target that
 # compiles the source, so every property below must carry
@@ -48,7 +56,8 @@ target_sources(ddla_lib PRIVATE
 # BLAS/geam.cpp (the OpenMP CPU arm of ddla::geam) and BLAS/gemmBatched.cpp (its CPU arm runs one BLAS gemm per OpenMP thread) are plain host C++
 # rounded with -ffp-contract=off, like the eigensolver host kernels
 # (src/CMakeLists.txt computes ${_ddla_cpu_kernel_opts}).
-set_source_files_properties(geam.cpp gemmBatched.cpp TARGET_DIRECTORY ddla_lib
+set_source_files_properties(geam.cpp gemmBatched.cpp level2/gemvBatched_run.cpp
+    level2/gemvStridedBatched_run.cpp TARGET_DIRECTORY ddla_lib
     PROPERTIES COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
 
 set_source_files_properties(scalBatched.cpp TARGET_DIRECTORY ddla_lib

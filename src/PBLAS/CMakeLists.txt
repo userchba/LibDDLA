@@ -31,6 +31,16 @@ target_sources(ddla_lib PRIVATE
     pgemr2d.cpp
     pdam.cpp
 )
+set(_ddla_pblas2_routines
+    pgemv pger pgerc pgeru phemv pher pher2 psymv psyr psyr2 ptrmv ptrsv)
+foreach(routine IN LISTS _ddla_pblas2_routines)
+    target_sources(ddla_lib PRIVATE
+        level2/${routine}_check.cpp
+        level2/${routine}_workspace.cpp
+        level2/${routine}_run.cpp)
+endforeach()
+unset(_ddla_pblas2_routines)
+
 # Source properties are looked up in the directory of ddla_lib (src/), so set
 # them there explicitly (TARGET_DIRECTORY, CMake >= 3.18).
 if(DDLA_USE_CUDA)

@@ -976,6 +976,39 @@ when the option is on: handle lifecycle, descriptors, memory round trips, and
 real and complex data on an explicitly selected backend (device buffers +
 `ddla_memcpy` on a GPU handle).
 
+### Level 2 BLAS and PBLAS
+
+Local routines use column-major BLAS storage and nonzero vector increments.
+Triangular products and solves overwrite the vector. Symmetric and Hermitian
+operations access the triangle selected by `uplo`. Band and packed routines
+accept their compact storage directly.
+
+| Local operation | Distributed counterpart |
+| --- | --- |
+| `gemv`, `trmv`, `trsv` | `pgemv`, `ptrmv`, `ptrsv` (real and complex) |
+| `ger`, `symv`, `syr`, `syr2` | `pger`, `psymv`, `psyr`, `psyr2` (real) |
+| `geru`, `gerc`, `hemv`, `her`, `her2` | `pgeru`, `pgerc`, `phemv`, `pher`, `pher2` (complex) |
+| Band: `gbmv`, `sbmv`, `hbmv`, `tbmv`, `tbsv` | Local only |
+| Packed: `spmv`, `spr`, `spr2`, `hpmv`, `hpr`, `hpr2`, `tpmv`, `tpsv` | Local only |
+| `gemvBatched`, `gemvStridedBatched` | Local only |
+
+The distributed routines follow the standard dense Level 2 [ScaLAPACK
+PBLAS families](https://github.com/Reference-ScaLAPACK/scalapack/blob/master/PBLAS/SRC/CMakeLists.txt).
+They take a LibDDLA handle, one-based global indices, and a nine-entry
+block-cyclic descriptor for each operand. Use the usual LibDDLA descriptor
+with a unique source process row and column and the local leading dimension
+returned by `ddlaDescInit` (or larger). For example, to compute `y = A*x` using distributed column vectors:
+
+```cpp
+ddla::pgemv(h, 'N', m, n, 1.0, A, 1, 1, descA,
+            x, 1, 1, descX, 1, 0.0, y, 1, 1, descY, 1);
+```
+
+For local batched GEMV, pass the pointer tables in host memory for CPU and
+in device memory for GPU. The strided variant uses nonzero element counts between
+successive matrices or vectors. The C, Fortran, and low-level Python bindings
+include the routines in this table except the pointer-array `gemvBatched`.
+
 ### In-place triangular multiplication
 
 Both local `trmm` and distributed `ptrmm` overwrite `B`, following BLAS/PBLAS:

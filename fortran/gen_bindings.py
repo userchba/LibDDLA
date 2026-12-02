@@ -22,6 +22,16 @@ TYPES = [
     ("z", "std::complex<double>", "c_double", True, "c_double"),
 ]
 
+def scalar_types(spec):
+    if spec == "all4":
+        return TYPES
+    if spec == "sd":
+        return TYPES[:2]
+    if spec == "cz":
+        return TYPES[2:]
+    raise ValueError("unknown scalar policy: " + spec)
+
+
 # arg kinds:
 #   h      handle (c_ptr value / void*)
 #   c      character flag by value
@@ -152,6 +162,89 @@ FUNCS = [
                       ("s","beta"),("pm_io","C"),("i","ldc")], {}),
     ("her2", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),
                       ("i","incx"),("pm_i","y"),("i","incy"),("pm_io","A"),("i","lda")], {}),
+    # ---------------- local and distributed Level 2 BLAS ----------------
+    ("gbmv", "all4", [("h","handle"),("c","trans"),("i","m"),("i","n"),("i","kl"),("i","ku"),
+                      ("s","alpha"),("pm_i","A"),("i","lda"),("pm_i","x"),("i","incx"),("s","beta"),
+                      ("pm_io","y"),("i","incy")], {}),
+    ("ger", "sd", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_i","y"),("i","incy"),("pm_io","A"),("i","lda")], {}),
+    ("sbmv", "sd", [("h","handle"),("c","uplo"),("i","n"),("i","k"),("s","alpha"),("pm_i","A"),
+                    ("i","lda"),("pm_i","x"),("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("spmv", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("pm_i","x"),
+                    ("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("spr", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_io","A")], {}),
+    ("spr2", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                    ("pm_i","y"),("i","incy"),("pm_io","A")], {}),
+    ("symv", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("i","lda"),
+                      ("pm_i","x"),("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("syr", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                     ("pm_io","A"),("i","lda")], {}),
+    ("syr2", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                      ("pm_i","y"),("i","incy"),("pm_io","A"),("i","lda")], {}),
+    ("tbmv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("i","k"),
+                      ("pm_i","A"),("i","lda"),("pm_io","x"),("i","incx")], {}),
+    ("tbsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("i","k"),
+                      ("pm_i","A"),("i","lda"),("pm_io","x"),("i","incx")], {}),
+    ("tpmv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","AP"),
+                      ("pm_io","x"),("i","incx")], {}),
+    ("tpsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","AP"),
+                      ("pm_io","x"),("i","incx")], {}),
+    ("trsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","A"),
+                      ("i","lda"),("pm_io","x"),("i","incx")], {}),
+    ("hbmv", "cz", [("h","handle"),("c","uplo"),("i","n"),("i","k"),("s","alpha"),("pm_i","A"),
+                    ("i","lda"),("pm_i","x"),("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("hpmv", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("pm_i","x"),
+                    ("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("her", "cz", [("h","handle"),("c","uplo"),("i","n"),("sr","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_io","A"),("i","lda")], {}),
+    ("hpr", "cz", [("h","handle"),("c","uplo"),("i","n"),("sr","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_io","A")], {}),
+    ("hpr2", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                    ("pm_i","y"),("i","incy"),("pm_io","A")], {}),
+    ("gemvStridedBatched", "all4", [("h","handle"),("c","trans"),("i","m"),("i","n"),("s","alpha"),
+                                    ("pm_i","A"),("i","lda"),("i64","strideA"),("pm_i","x"),
+                                    ("i","incx"),("i64","stridex"),("s","beta"),("pm_io","y"),
+                                    ("i","incy"),("i64","stridey"),("i","batchCount")], {}),
+    ("pgemv", "all4", [("h","handle"),("c","trans"),("i","m"),("i","n"),("s","alpha"),("pm_i","A"),
+                       ("i","ia"),("i","ja"),("d","descA"),("pm_i","x"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx"),("s","beta"),("pm_io","y"),("i","iy"),("i","jy"),
+                       ("d","descY"),("i","incy")], {}),
+    ("psymv", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("i","ia"),
+                     ("i","ja"),("d","descA"),("pm_i","x"),("i","ix"),("i","jx"),("d","descX"),
+                     ("i","incx"),("s","beta"),("pm_io","y"),("i","iy"),("i","jy"),("d","descY"),
+                     ("i","incy")], {}),
+    ("phemv", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("i","ia"),
+                     ("i","ja"),("d","descA"),("pm_i","x"),("i","ix"),("i","jx"),("d","descX"),
+                     ("i","incx"),("s","beta"),("pm_io","y"),("i","iy"),("i","jy"),("d","descY"),
+                     ("i","incy")], {}),
+    ("ptrmv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","A"),
+                       ("i","ia"),("i","ja"),("d","descA"),("pm_io","x"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx")], {}),
+    ("ptrsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","A"),
+                       ("i","ia"),("i","ja"),("d","descA"),("pm_io","x"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx")], {}),
+    ("pger", "sd", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                    ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                    ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("pgeru", "cz", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("pgerc", "cz", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("psyr", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                    ("i","jx"),("d","descX"),("i","incx"),("pm_io","A"),("i","ia"),("i","ja"),
+                    ("d","descA")], {}),
+    ("pher", "cz", [("h","handle"),("c","uplo"),("i","n"),("sr","alpha"),("pm_i","x"),("i","ix"),
+                    ("i","jx"),("d","descX"),("i","incx"),("pm_io","A"),("i","ia"),("i","ja"),
+                    ("d","descA")], {}),
+    ("psyr2", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("pher2", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
     # ---------------- local BLAS-1 ----------------
     ("scal", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_io","x"),("i","incx")], {}),
     ("axpy", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
@@ -660,7 +753,7 @@ def cpp_expr(kind, name, t):
 def gen_cpp():
     out = [PROLOGUE]
     for name, tspec, args, opts in FUNCS:
-        types = TYPES if tspec == "all4" else TYPES[:2]
+        types = scalar_types(tspec)
         for t in types:
             sfx, ST = t[0], t[1]
             cname = "ddla_%s_%s" % (sfx, name)
@@ -766,7 +859,7 @@ module ddla
                 "DDLA_STATUS_EXCEPTION"]
     bound = []
     for name, tspec, args, opts in FUNCS:
-        types = ["s", "d", "c", "z"] if tspec == "all4" else ["s", "d"]
+        types = [t[0] for t in scalar_types(tspec)]
         bound.extend("ddla_%s_%s" % (s, name) for s in types)
     out.extend(wrap_fortran_lines("  public :: ", typeless))
     out.extend(wrap_fortran_lines("  public :: ", bound))
@@ -804,15 +897,19 @@ module ddla
 """)
     # interface bodies
     for name, tspec, args, opts in FUNCS:
-        types = TYPES if tspec == "all4" else TYPES[:2]
+        types = scalar_types(tspec)
         for t in types:
             sfx = t[0]
             cname = "ddla_%s_%s" % (sfx, name)
             sig_args = args
             dummies = [n.lower() for k, n in sig_args]
             arglist = ", ".join(dummies)
-            lines = []
-            lines.append("    function %s(%s) &" % (cname, arglist))
+            declaration = "    function %s(%s) &" % (cname, arglist)
+            if len(declaration) <= 132:
+                lines = [declaration]
+            else:
+                lines = wrap_fortran_lines("    function %s(" % cname, dummies)
+                lines[-1] += ") &"
             lines.append('        result(status) bind(C, name="%s")' % cname)
             lines.append("      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double")
             lines.append("      implicit none")
@@ -1346,7 +1443,7 @@ _TYPED_ROUTINES = {}
 _ROUTINE_ARGS = {}
 """)
     for name, tspec, args, opts in FUNCS:
-        types = TYPES if tspec == "all4" else TYPES[:2]
+        types = scalar_types(tspec)
         for t in types:
             sfx = t[0]
             cname = "ddla_%s_%s" % (sfx, name)
@@ -1401,7 +1498,7 @@ def main():
     os.makedirs(py_dir, exist_ok=True)
     with open(os.path.join(py_dir, "_c_api.py"), "w") as f:
         f.write(gen_py())
-    n_c = sum(len(TYPES if t == "all4" else TYPES[:2]) for _, t, _, _ in FUNCS)
+    n_c = sum(len(scalar_types(t)) for _, t, _, _ in FUNCS)
     print("generated %d typed compute bindings + communication/lifecycle C functions" % n_c)
 
 

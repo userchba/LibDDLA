@@ -1868,6 +1868,856 @@ extern "C" int ddla_z_her2(void* handle, char uplo, int n, const ddla_c_double_c
     });
 }
 
+extern "C" int ddla_s_gbmv(void* handle, char trans, int m, int n, int kl, int ku, const float* alpha, const void* A, int lda, const void* x, int incx, const float* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::gbmv<float>(hh, trans, m, n, kl, ku, *alpha, static_cast<const float*>(A), lda, static_cast<const float*>(x), incx, *beta, static_cast<float*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_gbmv(void* handle, char trans, int m, int n, int kl, int ku, const double* alpha, const void* A, int lda, const void* x, int incx, const double* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::gbmv<double>(hh, trans, m, n, kl, ku, *alpha, static_cast<const double*>(A), lda, static_cast<const double*>(x), incx, *beta, static_cast<double*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_gbmv(void* handle, char trans, int m, int n, int kl, int ku, const ddla_c_float_complex* alpha, const void* A, int lda, const void* x, int incx, const ddla_c_float_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::gbmv<std::complex<float>>(hh, trans, m, n, kl, ku, alpha_v, static_cast<const std::complex<float>*>(A), lda, static_cast<const std::complex<float>*>(x), incx, beta_v, static_cast<std::complex<float>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_gbmv(void* handle, char trans, int m, int n, int kl, int ku, const ddla_c_double_complex* alpha, const void* A, int lda, const void* x, int incx, const ddla_c_double_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::gbmv<std::complex<double>>(hh, trans, m, n, kl, ku, alpha_v, static_cast<const std::complex<double>*>(A), lda, static_cast<const std::complex<double>*>(x), incx, beta_v, static_cast<std::complex<double>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_ger(void* handle, int m, int n, const float* alpha, const void* x, int incx, const void* y, int incy, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ger<float>(hh, m, n, *alpha, static_cast<const float*>(x), incx, static_cast<const float*>(y), incy, static_cast<float*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_ger(void* handle, int m, int n, const double* alpha, const void* x, int incx, const void* y, int incy, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ger<double>(hh, m, n, *alpha, static_cast<const double*>(x), incx, static_cast<const double*>(y), incy, static_cast<double*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_sbmv(void* handle, char uplo, int n, int k, const float* alpha, const void* A, int lda, const void* x, int incx, const float* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::sbmv<float>(hh, uplo, n, k, *alpha, static_cast<const float*>(A), lda, static_cast<const float*>(x), incx, *beta, static_cast<float*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_sbmv(void* handle, char uplo, int n, int k, const double* alpha, const void* A, int lda, const void* x, int incx, const double* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::sbmv<double>(hh, uplo, n, k, *alpha, static_cast<const double*>(A), lda, static_cast<const double*>(x), incx, *beta, static_cast<double*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_spmv(void* handle, char uplo, int n, const float* alpha, const void* A, const void* x, int incx, const float* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::spmv<float>(hh, uplo, n, *alpha, static_cast<const float*>(A), static_cast<const float*>(x), incx, *beta, static_cast<float*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_spmv(void* handle, char uplo, int n, const double* alpha, const void* A, const void* x, int incx, const double* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::spmv<double>(hh, uplo, n, *alpha, static_cast<const double*>(A), static_cast<const double*>(x), incx, *beta, static_cast<double*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_spr(void* handle, char uplo, int n, const float* alpha, const void* x, int incx, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::spr<float>(hh, uplo, n, *alpha, static_cast<const float*>(x), incx, static_cast<float*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_spr(void* handle, char uplo, int n, const double* alpha, const void* x, int incx, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::spr<double>(hh, uplo, n, *alpha, static_cast<const double*>(x), incx, static_cast<double*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_spr2(void* handle, char uplo, int n, const float* alpha, const void* x, int incx, const void* y, int incy, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::spr2<float>(hh, uplo, n, *alpha, static_cast<const float*>(x), incx, static_cast<const float*>(y), incy, static_cast<float*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_spr2(void* handle, char uplo, int n, const double* alpha, const void* x, int incx, const void* y, int incy, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::spr2<double>(hh, uplo, n, *alpha, static_cast<const double*>(x), incx, static_cast<const double*>(y), incy, static_cast<double*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_symv(void* handle, char uplo, int n, const float* alpha, const void* A, int lda, const void* x, int incx, const float* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::symv<float>(hh, uplo, n, *alpha, static_cast<const float*>(A), lda, static_cast<const float*>(x), incx, *beta, static_cast<float*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_symv(void* handle, char uplo, int n, const double* alpha, const void* A, int lda, const void* x, int incx, const double* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::symv<double>(hh, uplo, n, *alpha, static_cast<const double*>(A), lda, static_cast<const double*>(x), incx, *beta, static_cast<double*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_symv(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* A, int lda, const void* x, int incx, const ddla_c_float_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::symv<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(A), lda, static_cast<const std::complex<float>*>(x), incx, beta_v, static_cast<std::complex<float>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_symv(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* A, int lda, const void* x, int incx, const ddla_c_double_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::symv<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(A), lda, static_cast<const std::complex<double>*>(x), incx, beta_v, static_cast<std::complex<double>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_syr(void* handle, char uplo, int n, const float* alpha, const void* x, int incx, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::syr<float>(hh, uplo, n, *alpha, static_cast<const float*>(x), incx, static_cast<float*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_syr(void* handle, char uplo, int n, const double* alpha, const void* x, int incx, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::syr<double>(hh, uplo, n, *alpha, static_cast<const double*>(x), incx, static_cast<double*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_syr(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* x, int incx, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        ddla::syr<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(x), incx, static_cast<std::complex<float>*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_syr(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* x, int incx, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        ddla::syr<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(x), incx, static_cast<std::complex<double>*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_syr2(void* handle, char uplo, int n, const float* alpha, const void* x, int incx, const void* y, int incy, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::syr2<float>(hh, uplo, n, *alpha, static_cast<const float*>(x), incx, static_cast<const float*>(y), incy, static_cast<float*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_syr2(void* handle, char uplo, int n, const double* alpha, const void* x, int incx, const void* y, int incy, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::syr2<double>(hh, uplo, n, *alpha, static_cast<const double*>(x), incx, static_cast<const double*>(y), incy, static_cast<double*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_syr2(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* x, int incx, const void* y, int incy, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        ddla::syr2<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(x), incx, static_cast<const std::complex<float>*>(y), incy, static_cast<std::complex<float>*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_syr2(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* x, int incx, const void* y, int incy, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        ddla::syr2<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(x), incx, static_cast<const std::complex<double>*>(y), incy, static_cast<std::complex<double>*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_tbmv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbmv<float>(hh, uplo, trans, diag, n, k, static_cast<const float*>(A), lda, static_cast<float*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_tbmv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbmv<double>(hh, uplo, trans, diag, n, k, static_cast<const double*>(A), lda, static_cast<double*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_tbmv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbmv<std::complex<float>>(hh, uplo, trans, diag, n, k, static_cast<const std::complex<float>*>(A), lda, static_cast<std::complex<float>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_tbmv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbmv<std::complex<double>>(hh, uplo, trans, diag, n, k, static_cast<const std::complex<double>*>(A), lda, static_cast<std::complex<double>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_tbsv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbsv<float>(hh, uplo, trans, diag, n, k, static_cast<const float*>(A), lda, static_cast<float*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_tbsv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbsv<double>(hh, uplo, trans, diag, n, k, static_cast<const double*>(A), lda, static_cast<double*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_tbsv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbsv<std::complex<float>>(hh, uplo, trans, diag, n, k, static_cast<const std::complex<float>*>(A), lda, static_cast<std::complex<float>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_tbsv(void* handle, char uplo, char trans, char diag, int n, int k, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tbsv<std::complex<double>>(hh, uplo, trans, diag, n, k, static_cast<const std::complex<double>*>(A), lda, static_cast<std::complex<double>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_tpmv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpmv<float>(hh, uplo, trans, diag, n, static_cast<const float*>(AP), static_cast<float*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_tpmv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpmv<double>(hh, uplo, trans, diag, n, static_cast<const double*>(AP), static_cast<double*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_tpmv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpmv<std::complex<float>>(hh, uplo, trans, diag, n, static_cast<const std::complex<float>*>(AP), static_cast<std::complex<float>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_tpmv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpmv<std::complex<double>>(hh, uplo, trans, diag, n, static_cast<const std::complex<double>*>(AP), static_cast<std::complex<double>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_tpsv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpsv<float>(hh, uplo, trans, diag, n, static_cast<const float*>(AP), static_cast<float*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_tpsv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpsv<double>(hh, uplo, trans, diag, n, static_cast<const double*>(AP), static_cast<double*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_tpsv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpsv<std::complex<float>>(hh, uplo, trans, diag, n, static_cast<const std::complex<float>*>(AP), static_cast<std::complex<float>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_tpsv(void* handle, char uplo, char trans, char diag, int n, const void* AP, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::tpsv<std::complex<double>>(hh, uplo, trans, diag, n, static_cast<const std::complex<double>*>(AP), static_cast<std::complex<double>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_trsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::trsv<float>(hh, uplo, trans, diag, n, static_cast<const float*>(A), lda, static_cast<float*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_trsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::trsv<double>(hh, uplo, trans, diag, n, static_cast<const double*>(A), lda, static_cast<double*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_trsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::trsv<std::complex<float>>(hh, uplo, trans, diag, n, static_cast<const std::complex<float>*>(A), lda, static_cast<std::complex<float>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_trsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int lda, void* x, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::trsv<std::complex<double>>(hh, uplo, trans, diag, n, static_cast<const std::complex<double>*>(A), lda, static_cast<std::complex<double>*>(x), incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_hbmv(void* handle, char uplo, int n, int k, const ddla_c_float_complex* alpha, const void* A, int lda, const void* x, int incx, const ddla_c_float_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::hbmv<std::complex<float>>(hh, uplo, n, k, alpha_v, static_cast<const std::complex<float>*>(A), lda, static_cast<const std::complex<float>*>(x), incx, beta_v, static_cast<std::complex<float>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_hbmv(void* handle, char uplo, int n, int k, const ddla_c_double_complex* alpha, const void* A, int lda, const void* x, int incx, const ddla_c_double_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::hbmv<std::complex<double>>(hh, uplo, n, k, alpha_v, static_cast<const std::complex<double>*>(A), lda, static_cast<const std::complex<double>*>(x), incx, beta_v, static_cast<std::complex<double>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_hpmv(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* A, const void* x, int incx, const ddla_c_float_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::hpmv<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(A), static_cast<const std::complex<float>*>(x), incx, beta_v, static_cast<std::complex<float>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_hpmv(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* A, const void* x, int incx, const ddla_c_double_complex* beta, void* y, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::hpmv<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(A), static_cast<const std::complex<double>*>(x), incx, beta_v, static_cast<std::complex<double>*>(y), incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_her(void* handle, char uplo, int n, const float* alpha, const void* x, int incx, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::her<std::complex<float>>(hh, uplo, n, *alpha, static_cast<const std::complex<float>*>(x), incx, static_cast<std::complex<float>*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_her(void* handle, char uplo, int n, const double* alpha, const void* x, int incx, void* A, int lda)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::her<std::complex<double>>(hh, uplo, n, *alpha, static_cast<const std::complex<double>*>(x), incx, static_cast<std::complex<double>*>(A), lda);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_hpr(void* handle, char uplo, int n, const float* alpha, const void* x, int incx, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::hpr<std::complex<float>>(hh, uplo, n, *alpha, static_cast<const std::complex<float>*>(x), incx, static_cast<std::complex<float>*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_hpr(void* handle, char uplo, int n, const double* alpha, const void* x, int incx, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::hpr<std::complex<double>>(hh, uplo, n, *alpha, static_cast<const std::complex<double>*>(x), incx, static_cast<std::complex<double>*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_hpr2(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* x, int incx, const void* y, int incy, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        ddla::hpr2<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(x), incx, static_cast<const std::complex<float>*>(y), incy, static_cast<std::complex<float>*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_hpr2(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* x, int incx, const void* y, int incy, void* A)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        ddla::hpr2<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(x), incx, static_cast<const std::complex<double>*>(y), incy, static_cast<std::complex<double>*>(A));
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_gemvStridedBatched(void* handle, char trans, int m, int n, const float* alpha, const void* A, int lda, long long strideA, const void* x, int incx, long long stridex, const float* beta, void* y, int incy, long long stridey, int batchCount)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::gemvStridedBatched<float>(hh, trans, m, n, *alpha, static_cast<const float*>(A), lda, strideA, static_cast<const float*>(x), incx, stridex, *beta, static_cast<float*>(y), incy, stridey, batchCount);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_gemvStridedBatched(void* handle, char trans, int m, int n, const double* alpha, const void* A, int lda, long long strideA, const void* x, int incx, long long stridex, const double* beta, void* y, int incy, long long stridey, int batchCount)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::gemvStridedBatched<double>(hh, trans, m, n, *alpha, static_cast<const double*>(A), lda, strideA, static_cast<const double*>(x), incx, stridex, *beta, static_cast<double*>(y), incy, stridey, batchCount);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_gemvStridedBatched(void* handle, char trans, int m, int n, const ddla_c_float_complex* alpha, const void* A, int lda, long long strideA, const void* x, int incx, long long stridex, const ddla_c_float_complex* beta, void* y, int incy, long long stridey, int batchCount)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::gemvStridedBatched<std::complex<float>>(hh, trans, m, n, alpha_v, static_cast<const std::complex<float>*>(A), lda, strideA, static_cast<const std::complex<float>*>(x), incx, stridex, beta_v, static_cast<std::complex<float>*>(y), incy, stridey, batchCount);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_gemvStridedBatched(void* handle, char trans, int m, int n, const ddla_c_double_complex* alpha, const void* A, int lda, long long strideA, const void* x, int incx, long long stridex, const ddla_c_double_complex* beta, void* y, int incy, long long stridey, int batchCount)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::gemvStridedBatched<std::complex<double>>(hh, trans, m, n, alpha_v, static_cast<const std::complex<double>*>(A), lda, strideA, static_cast<const std::complex<double>*>(x), incx, stridex, beta_v, static_cast<std::complex<double>*>(y), incy, stridey, batchCount);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_pgemv(void* handle, char trans, int m, int n, const float* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const float* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::pgemv<float>(hh, trans, m, n, *alpha, static_cast<const float*>(A), ia, ja, descA, static_cast<const float*>(x), ix, jx, descX, incx, *beta, static_cast<float*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_pgemv(void* handle, char trans, int m, int n, const double* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const double* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::pgemv<double>(hh, trans, m, n, *alpha, static_cast<const double*>(A), ia, ja, descA, static_cast<const double*>(x), ix, jx, descX, incx, *beta, static_cast<double*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pgemv(void* handle, char trans, int m, int n, const ddla_c_float_complex* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const ddla_c_float_complex* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::pgemv<std::complex<float>>(hh, trans, m, n, alpha_v, static_cast<const std::complex<float>*>(A), ia, ja, descA, static_cast<const std::complex<float>*>(x), ix, jx, descX, incx, beta_v, static_cast<std::complex<float>*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pgemv(void* handle, char trans, int m, int n, const ddla_c_double_complex* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const ddla_c_double_complex* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::pgemv<std::complex<double>>(hh, trans, m, n, alpha_v, static_cast<const std::complex<double>*>(A), ia, ja, descA, static_cast<const std::complex<double>*>(x), ix, jx, descX, incx, beta_v, static_cast<std::complex<double>*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_psymv(void* handle, char uplo, int n, const float* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const float* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::psymv<float>(hh, uplo, n, *alpha, static_cast<const float*>(A), ia, ja, descA, static_cast<const float*>(x), ix, jx, descX, incx, *beta, static_cast<float*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_psymv(void* handle, char uplo, int n, const double* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const double* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::psymv<double>(hh, uplo, n, *alpha, static_cast<const double*>(A), ia, ja, descA, static_cast<const double*>(x), ix, jx, descX, incx, *beta, static_cast<double*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_phemv(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const ddla_c_float_complex* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        const std::complex<float> beta_v(beta->re, beta->im);
+        ddla::phemv<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(A), ia, ja, descA, static_cast<const std::complex<float>*>(x), ix, jx, descX, incx, beta_v, static_cast<std::complex<float>*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_phemv(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* A, int ia, int ja, const int* descA, const void* x, int ix, int jx, const int* descX, int incx, const ddla_c_double_complex* beta, void* y, int iy, int jy, const int* descY, int incy)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        const std::complex<double> beta_v(beta->re, beta->im);
+        ddla::phemv<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(A), ia, ja, descA, static_cast<const std::complex<double>*>(x), ix, jx, descX, incx, beta_v, static_cast<std::complex<double>*>(y), iy, jy, descY, incy);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_ptrmv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrmv<float>(hh, uplo, trans, diag, n, static_cast<const float*>(A), ia, ja, descA, static_cast<float*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_ptrmv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrmv<double>(hh, uplo, trans, diag, n, static_cast<const double*>(A), ia, ja, descA, static_cast<double*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_ptrmv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrmv<std::complex<float>>(hh, uplo, trans, diag, n, static_cast<const std::complex<float>*>(A), ia, ja, descA, static_cast<std::complex<float>*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_ptrmv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrmv<std::complex<double>>(hh, uplo, trans, diag, n, static_cast<const std::complex<double>*>(A), ia, ja, descA, static_cast<std::complex<double>*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_ptrsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrsv<float>(hh, uplo, trans, diag, n, static_cast<const float*>(A), ia, ja, descA, static_cast<float*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_ptrsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrsv<double>(hh, uplo, trans, diag, n, static_cast<const double*>(A), ia, ja, descA, static_cast<double*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_ptrsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrsv<std::complex<float>>(hh, uplo, trans, diag, n, static_cast<const std::complex<float>*>(A), ia, ja, descA, static_cast<std::complex<float>*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_ptrsv(void* handle, char uplo, char trans, char diag, int n, const void* A, int ia, int ja, const int* descA, void* x, int ix, int jx, const int* descX, int incx)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::ptrsv<std::complex<double>>(hh, uplo, trans, diag, n, static_cast<const std::complex<double>*>(A), ia, ja, descA, static_cast<std::complex<double>*>(x), ix, jx, descX, incx);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_pger(void* handle, int m, int n, const float* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::pger<float>(hh, m, n, *alpha, static_cast<const float*>(x), ix, jx, descX, incx, static_cast<const float*>(y), iy, jy, descY, incy, static_cast<float*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_pger(void* handle, int m, int n, const double* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::pger<double>(hh, m, n, *alpha, static_cast<const double*>(x), ix, jx, descX, incx, static_cast<const double*>(y), iy, jy, descY, incy, static_cast<double*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pgeru(void* handle, int m, int n, const ddla_c_float_complex* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        ddla::pgeru<std::complex<float>>(hh, m, n, alpha_v, static_cast<const std::complex<float>*>(x), ix, jx, descX, incx, static_cast<const std::complex<float>*>(y), iy, jy, descY, incy, static_cast<std::complex<float>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pgeru(void* handle, int m, int n, const ddla_c_double_complex* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        ddla::pgeru<std::complex<double>>(hh, m, n, alpha_v, static_cast<const std::complex<double>*>(x), ix, jx, descX, incx, static_cast<const std::complex<double>*>(y), iy, jy, descY, incy, static_cast<std::complex<double>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pgerc(void* handle, int m, int n, const ddla_c_float_complex* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        ddla::pgerc<std::complex<float>>(hh, m, n, alpha_v, static_cast<const std::complex<float>*>(x), ix, jx, descX, incx, static_cast<const std::complex<float>*>(y), iy, jy, descY, incy, static_cast<std::complex<float>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pgerc(void* handle, int m, int n, const ddla_c_double_complex* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        ddla::pgerc<std::complex<double>>(hh, m, n, alpha_v, static_cast<const std::complex<double>*>(x), ix, jx, descX, incx, static_cast<const std::complex<double>*>(y), iy, jy, descY, incy, static_cast<std::complex<double>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_psyr(void* handle, char uplo, int n, const float* alpha, const void* x, int ix, int jx, const int* descX, int incx, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::psyr<float>(hh, uplo, n, *alpha, static_cast<const float*>(x), ix, jx, descX, incx, static_cast<float*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_psyr(void* handle, char uplo, int n, const double* alpha, const void* x, int ix, int jx, const int* descX, int incx, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::psyr<double>(hh, uplo, n, *alpha, static_cast<const double*>(x), ix, jx, descX, incx, static_cast<double*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pher(void* handle, char uplo, int n, const float* alpha, const void* x, int ix, int jx, const int* descX, int incx, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::pher<std::complex<float>>(hh, uplo, n, *alpha, static_cast<const std::complex<float>*>(x), ix, jx, descX, incx, static_cast<std::complex<float>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pher(void* handle, char uplo, int n, const double* alpha, const void* x, int ix, int jx, const int* descX, int incx, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::pher<std::complex<double>>(hh, uplo, n, *alpha, static_cast<const std::complex<double>*>(x), ix, jx, descX, incx, static_cast<std::complex<double>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_s_psyr2(void* handle, char uplo, int n, const float* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::psyr2<float>(hh, uplo, n, *alpha, static_cast<const float*>(x), ix, jx, descX, incx, static_cast<const float*>(y), iy, jy, descY, incy, static_cast<float*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_d_psyr2(void* handle, char uplo, int n, const double* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        ddla::psyr2<double>(hh, uplo, n, *alpha, static_cast<const double*>(x), ix, jx, descX, incx, static_cast<const double*>(y), iy, jy, descY, incy, static_cast<double*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_c_pher2(void* handle, char uplo, int n, const ddla_c_float_complex* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<float> alpha_v(alpha->re, alpha->im);
+        ddla::pher2<std::complex<float>>(hh, uplo, n, alpha_v, static_cast<const std::complex<float>*>(x), ix, jx, descX, incx, static_cast<const std::complex<float>*>(y), iy, jy, descY, incy, static_cast<std::complex<float>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
+extern "C" int ddla_z_pher2(void* handle, char uplo, int n, const ddla_c_double_complex* alpha, const void* x, int ix, int jx, const int* descX, int incx, const void* y, int iy, int jy, const int* descY, int incy, void* A, int ia, int ja, const int* descA)
+{
+    return ddla_c_run(handle, [&]() -> int {
+        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);
+        const std::complex<double> alpha_v(alpha->re, alpha->im);
+        ddla::pher2<std::complex<double>>(hh, uplo, n, alpha_v, static_cast<const std::complex<double>*>(x), ix, jx, descX, incx, static_cast<const std::complex<double>*>(y), iy, jy, descY, incy, static_cast<std::complex<double>*>(A), ia, ja, descA);
+        return DDLA_C_STATUS_SUCCESS;
+    });
+}
+
 extern "C" int ddla_s_scal(void* handle, int n, const float* alpha, void* x, int incx)
 {
     return ddla_c_run(handle, [&]() -> int {

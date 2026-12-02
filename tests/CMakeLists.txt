@@ -343,6 +343,22 @@ if(TARGET test_backend_vector)
 endif()
 add_test_executable(test_pgemm_branches)
 add_test_executable(test_pgemm_mixed)
+# Level 2 BLAS exercises one handle per process. PBLAS also exercises a process grid.
+foreach(_level2 IN ITEMS test_level2_structured test_level2_triangular test_plevel2)
+    if(_level2 STREQUAL "test_plevel2")
+        set(_level2_np ${DDLA_TEST_NP})
+    else()
+        set(_level2_np 1)
+    endif()
+    add_test_executable(${_level2} ${_level2_np})
+    if(DDLA_HAS_GPU AND TARGET ${_level2})
+        add_test(NAME ${_level2}_gpu_mpi
+            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${_level2_np}
+                    ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${_level2}> --gpu ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(${_level2}_gpu_mpi PROPERTIES PROCESSORS ${_level2_np}
+            LABELS gpu ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    endif()
+endforeach()
 add_test_executable(test_gemmt)
 add_test_executable(test_pgeadd_indexed)
 add_test_executable(test_pgeadd_direct)

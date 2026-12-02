@@ -495,6 +495,105 @@ template <DdlaBackend Backend, typename T>
 void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA, std::complex<typename real_type<T>::type>& result);
 
 template <DdlaBackend Backend, typename T>
+void gbmv(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void ger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda);
+
+template <DdlaBackend Backend, typename T>
+void sbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void spmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void spr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A);
+
+template <DdlaBackend Backend, typename T>
+void spr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A);
+
+template <DdlaBackend Backend, typename T>
+void symv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void syr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A, int lda);
+
+template <DdlaBackend Backend, typename T>
+void syr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda);
+
+template <DdlaBackend Backend, typename T>
+void tbmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx);
+
+template <DdlaBackend Backend, typename T>
+void tbsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx);
+
+template <DdlaBackend Backend, typename T>
+void tpmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx);
+
+template <DdlaBackend Backend, typename T>
+void tpsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx);
+
+template <DdlaBackend Backend, typename T>
+void trsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int lda, T* x, int incx);
+
+template <DdlaBackend Backend, typename T>
+void hbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void hpmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void her(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A, int lda);
+
+template <DdlaBackend Backend, typename T>
+void hpr(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A);
+
+template <DdlaBackend Backend, typename T>
+void hpr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A);
+
+template <DdlaBackend Backend, typename T>
+void gemvBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* const Aarray[], int lda, const T* const xarray[], int incx, const T& beta, T* const yarray[], int incy, int batchCount);
+
+template <DdlaBackend Backend, typename T>
+void gemvStridedBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int lda, long long strideA, const T* x, int incx, long long stridex, const T& beta, T* y, int incy, long long stridey, int batchCount);
+
+template <DdlaBackend Backend, typename T>
+void pgemv(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy);
+
+template <DdlaBackend Backend, typename T>
+void psymv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy);
+
+template <DdlaBackend Backend, typename T>
+void phemv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy);
+
+template <DdlaBackend Backend, typename T>
+void ptrmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx);
+
+template <DdlaBackend Backend, typename T>
+void ptrsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx);
+
+template <DdlaBackend Backend, typename T>
+void pger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
+void pgeru(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
+void pgerc(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
+void psyr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
+void pher(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
+void psyr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
+void pher2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA);
+
+template <DdlaBackend Backend, typename T>
 void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy);
 
 template <DdlaBackend Backend, typename T>

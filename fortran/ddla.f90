@@ -74,16 +74,30 @@ module ddla
      ddla_c_geam, ddla_z_geam, ddla_s_herk, ddla_d_herk, ddla_c_herk, ddla_z_herk, ddla_s_her2k, &
      ddla_d_her2k, ddla_c_her2k, ddla_z_her2k, ddla_s_hemv, ddla_d_hemv, ddla_c_hemv, ddla_z_hemv, &
      ddla_s_hemm, ddla_d_hemm, ddla_c_hemm, ddla_z_hemm, ddla_s_her2, ddla_d_her2, ddla_c_her2, &
-     ddla_z_her2, ddla_s_scal, ddla_d_scal, ddla_c_scal, ddla_z_scal, ddla_s_axpy, ddla_d_axpy, &
-     ddla_c_axpy, ddla_z_axpy, ddla_s_swap, ddla_d_swap, ddla_c_swap, ddla_z_swap, ddla_s_geru, &
-     ddla_d_geru, ddla_c_geru, ddla_z_geru, ddla_s_gerc, ddla_d_gerc, ddla_c_gerc, ddla_z_gerc, &
-     ddla_s_iamax, ddla_d_iamax, ddla_c_iamax, ddla_z_iamax, ddla_s_nrm2, ddla_d_nrm2, ddla_c_nrm2, &
-     ddla_z_nrm2, ddla_s_dotc, ddla_d_dotc, ddla_c_dotc, ddla_z_dotc, ddla_s_getrf, ddla_d_getrf, &
-     ddla_c_getrf, ddla_z_getrf, ddla_s_potrf, ddla_d_potrf, ddla_c_potrf, ddla_z_potrf, &
-     ddla_s_laswp, ddla_d_laswp, ddla_c_laswp, ddla_z_laswp, ddla_s_geqrf, ddla_d_geqrf, &
-     ddla_c_geqrf, ddla_z_geqrf, ddla_s_gelqf, ddla_d_gelqf, ddla_c_gelqf, ddla_z_gelqf, &
-     ddla_s_gerqf, ddla_d_gerqf, ddla_c_gerqf, ddla_z_gerqf, ddla_s_larft, ddla_d_larft, &
-     ddla_c_larft, ddla_z_larft
+     ddla_z_her2, ddla_s_gbmv, ddla_d_gbmv, ddla_c_gbmv, ddla_z_gbmv, ddla_s_ger, ddla_d_ger, &
+     ddla_s_sbmv, ddla_d_sbmv, ddla_s_spmv, ddla_d_spmv, ddla_s_spr, ddla_d_spr, ddla_s_spr2, &
+     ddla_d_spr2, ddla_s_symv, ddla_d_symv, ddla_c_symv, ddla_z_symv, ddla_s_syr, ddla_d_syr, &
+     ddla_c_syr, ddla_z_syr, ddla_s_syr2, ddla_d_syr2, ddla_c_syr2, ddla_z_syr2, ddla_s_tbmv, &
+     ddla_d_tbmv, ddla_c_tbmv, ddla_z_tbmv, ddla_s_tbsv, ddla_d_tbsv, ddla_c_tbsv, ddla_z_tbsv, &
+     ddla_s_tpmv, ddla_d_tpmv, ddla_c_tpmv, ddla_z_tpmv, ddla_s_tpsv, ddla_d_tpsv, ddla_c_tpsv, &
+     ddla_z_tpsv, ddla_s_trsv, ddla_d_trsv, ddla_c_trsv, ddla_z_trsv, ddla_c_hbmv, ddla_z_hbmv, &
+     ddla_c_hpmv, ddla_z_hpmv, ddla_c_her, ddla_z_her, ddla_c_hpr, ddla_z_hpr, ddla_c_hpr2, &
+     ddla_z_hpr2, ddla_s_gemvStridedBatched, ddla_d_gemvStridedBatched, ddla_c_gemvStridedBatched, &
+     ddla_z_gemvStridedBatched, ddla_s_pgemv, ddla_d_pgemv, ddla_c_pgemv, ddla_z_pgemv, &
+     ddla_s_psymv, ddla_d_psymv, ddla_c_phemv, ddla_z_phemv, ddla_s_ptrmv, ddla_d_ptrmv, &
+     ddla_c_ptrmv, ddla_z_ptrmv, ddla_s_ptrsv, ddla_d_ptrsv, ddla_c_ptrsv, ddla_z_ptrsv, &
+     ddla_s_pger, ddla_d_pger, ddla_c_pgeru, ddla_z_pgeru, ddla_c_pgerc, ddla_z_pgerc, ddla_s_psyr, &
+     ddla_d_psyr, ddla_c_pher, ddla_z_pher, ddla_s_psyr2, ddla_d_psyr2, ddla_c_pher2, ddla_z_pher2, &
+     ddla_s_scal, ddla_d_scal, ddla_c_scal, ddla_z_scal, ddla_s_axpy, ddla_d_axpy, ddla_c_axpy, &
+     ddla_z_axpy, ddla_s_swap, ddla_d_swap, ddla_c_swap, ddla_z_swap, ddla_s_geru, ddla_d_geru, &
+     ddla_c_geru, ddla_z_geru, ddla_s_gerc, ddla_d_gerc, ddla_c_gerc, ddla_z_gerc, ddla_s_iamax, &
+     ddla_d_iamax, ddla_c_iamax, ddla_z_iamax, ddla_s_nrm2, ddla_d_nrm2, ddla_c_nrm2, ddla_z_nrm2, &
+     ddla_s_dotc, ddla_d_dotc, ddla_c_dotc, ddla_z_dotc, ddla_s_getrf, ddla_d_getrf, ddla_c_getrf, &
+     ddla_z_getrf, ddla_s_potrf, ddla_d_potrf, ddla_c_potrf, ddla_z_potrf, ddla_s_laswp, &
+     ddla_d_laswp, ddla_c_laswp, ddla_z_laswp, ddla_s_geqrf, ddla_d_geqrf, ddla_c_geqrf, &
+     ddla_z_geqrf, ddla_s_gelqf, ddla_d_gelqf, ddla_c_gelqf, ddla_z_gelqf, ddla_s_gerqf, &
+     ddla_d_gerqf, ddla_c_gerqf, ddla_z_gerqf, ddla_s_larft, ddla_d_larft, ddla_c_larft, &
+     ddla_z_larft
 
   ! Backend ids for ddla_init_backend / ddla_backend_available / ddla_get_backend.
   integer(c_int), parameter :: DDLA_BACKEND_CPU = 0_c_int
@@ -2919,6 +2933,1744 @@ module ddla
       type(c_ptr), value :: a
       integer(c_int), value :: lda
     end function ddla_z_her2
+
+    function ddla_s_gbmv(handle, trans, m, n, kl, ku, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_s_gbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      integer(c_int), value :: kl
+      integer(c_int), value :: ku
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_s_gbmv
+
+    function ddla_d_gbmv(handle, trans, m, n, kl, ku, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_d_gbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      integer(c_int), value :: kl
+      integer(c_int), value :: ku
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_d_gbmv
+
+    function ddla_c_gbmv(handle, trans, m, n, kl, ku, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_c_gbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      integer(c_int), value :: kl
+      integer(c_int), value :: ku
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_c_gbmv
+
+    function ddla_z_gbmv(handle, trans, m, n, kl, ku, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_z_gbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      integer(c_int), value :: kl
+      integer(c_int), value :: ku
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_z_gbmv
+
+    function ddla_s_ger(handle, m, n, alpha, x, incx, y, incy, a, lda) &
+        result(status) bind(C, name="ddla_s_ger")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_s_ger
+
+    function ddla_d_ger(handle, m, n, alpha, x, incx, y, incy, a, lda) &
+        result(status) bind(C, name="ddla_d_ger")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_d_ger
+
+    function ddla_s_sbmv(handle, uplo, n, k, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_s_sbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_s_sbmv
+
+    function ddla_d_sbmv(handle, uplo, n, k, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_d_sbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_d_sbmv
+
+    function ddla_s_spmv(handle, uplo, n, alpha, a, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_s_spmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_s_spmv
+
+    function ddla_d_spmv(handle, uplo, n, alpha, a, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_d_spmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_d_spmv
+
+    function ddla_s_spr(handle, uplo, n, alpha, x, incx, a) &
+        result(status) bind(C, name="ddla_s_spr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+    end function ddla_s_spr
+
+    function ddla_d_spr(handle, uplo, n, alpha, x, incx, a) &
+        result(status) bind(C, name="ddla_d_spr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+    end function ddla_d_spr
+
+    function ddla_s_spr2(handle, uplo, n, alpha, x, incx, y, incy, a) &
+        result(status) bind(C, name="ddla_s_spr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+    end function ddla_s_spr2
+
+    function ddla_d_spr2(handle, uplo, n, alpha, x, incx, y, incy, a) &
+        result(status) bind(C, name="ddla_d_spr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+    end function ddla_d_spr2
+
+    function ddla_s_symv(handle, uplo, n, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_s_symv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_s_symv
+
+    function ddla_d_symv(handle, uplo, n, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_d_symv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_d_symv
+
+    function ddla_c_symv(handle, uplo, n, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_c_symv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_c_symv
+
+    function ddla_z_symv(handle, uplo, n, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_z_symv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_z_symv
+
+    function ddla_s_syr(handle, uplo, n, alpha, x, incx, a, lda) &
+        result(status) bind(C, name="ddla_s_syr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_s_syr
+
+    function ddla_d_syr(handle, uplo, n, alpha, x, incx, a, lda) &
+        result(status) bind(C, name="ddla_d_syr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_d_syr
+
+    function ddla_c_syr(handle, uplo, n, alpha, x, incx, a, lda) &
+        result(status) bind(C, name="ddla_c_syr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_c_syr
+
+    function ddla_z_syr(handle, uplo, n, alpha, x, incx, a, lda) &
+        result(status) bind(C, name="ddla_z_syr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_z_syr
+
+    function ddla_s_syr2(handle, uplo, n, alpha, x, incx, y, incy, a, lda) &
+        result(status) bind(C, name="ddla_s_syr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_s_syr2
+
+    function ddla_d_syr2(handle, uplo, n, alpha, x, incx, y, incy, a, lda) &
+        result(status) bind(C, name="ddla_d_syr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_d_syr2
+
+    function ddla_c_syr2(handle, uplo, n, alpha, x, incx, y, incy, a, lda) &
+        result(status) bind(C, name="ddla_c_syr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_c_syr2
+
+    function ddla_z_syr2(handle, uplo, n, alpha, x, incx, y, incy, a, lda) &
+        result(status) bind(C, name="ddla_z_syr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_z_syr2
+
+    function ddla_s_tbmv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_s_tbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_s_tbmv
+
+    function ddla_d_tbmv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_d_tbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_d_tbmv
+
+    function ddla_c_tbmv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_c_tbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_c_tbmv
+
+    function ddla_z_tbmv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_z_tbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_z_tbmv
+
+    function ddla_s_tbsv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_s_tbsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_s_tbsv
+
+    function ddla_d_tbsv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_d_tbsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_d_tbsv
+
+    function ddla_c_tbsv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_c_tbsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_c_tbsv
+
+    function ddla_z_tbsv(handle, uplo, trans, diag, n, k, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_z_tbsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_z_tbsv
+
+    function ddla_s_tpmv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_s_tpmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_s_tpmv
+
+    function ddla_d_tpmv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_d_tpmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_d_tpmv
+
+    function ddla_c_tpmv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_c_tpmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_c_tpmv
+
+    function ddla_z_tpmv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_z_tpmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_z_tpmv
+
+    function ddla_s_tpsv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_s_tpsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_s_tpsv
+
+    function ddla_d_tpsv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_d_tpsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_d_tpsv
+
+    function ddla_c_tpsv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_c_tpsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_c_tpsv
+
+    function ddla_z_tpsv(handle, uplo, trans, diag, n, ap, x, incx) &
+        result(status) bind(C, name="ddla_z_tpsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: ap
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_z_tpsv
+
+    function ddla_s_trsv(handle, uplo, trans, diag, n, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_s_trsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_s_trsv
+
+    function ddla_d_trsv(handle, uplo, trans, diag, n, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_d_trsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_d_trsv
+
+    function ddla_c_trsv(handle, uplo, trans, diag, n, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_c_trsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_c_trsv
+
+    function ddla_z_trsv(handle, uplo, trans, diag, n, a, lda, x, incx) &
+        result(status) bind(C, name="ddla_z_trsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+    end function ddla_z_trsv
+
+    function ddla_c_hbmv(handle, uplo, n, k, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_c_hbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_c_hbmv
+
+    function ddla_z_hbmv(handle, uplo, n, k, alpha, a, lda, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_z_hbmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      integer(c_int), value :: k
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_z_hbmv
+
+    function ddla_c_hpmv(handle, uplo, n, alpha, a, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_c_hpmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_c_hpmv
+
+    function ddla_z_hpmv(handle, uplo, n, alpha, a, x, incx, beta, y, incy) &
+        result(status) bind(C, name="ddla_z_hpmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+    end function ddla_z_hpmv
+
+    function ddla_c_her(handle, uplo, n, alpha, x, incx, a, lda) &
+        result(status) bind(C, name="ddla_c_her")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_c_her
+
+    function ddla_z_her(handle, uplo, n, alpha, x, incx, a, lda) &
+        result(status) bind(C, name="ddla_z_her")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+    end function ddla_z_her
+
+    function ddla_c_hpr(handle, uplo, n, alpha, x, incx, a) &
+        result(status) bind(C, name="ddla_c_hpr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+    end function ddla_c_hpr
+
+    function ddla_z_hpr(handle, uplo, n, alpha, x, incx, a) &
+        result(status) bind(C, name="ddla_z_hpr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+    end function ddla_z_hpr
+
+    function ddla_c_hpr2(handle, uplo, n, alpha, x, incx, y, incy, a) &
+        result(status) bind(C, name="ddla_c_hpr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+    end function ddla_c_hpr2
+
+    function ddla_z_hpr2(handle, uplo, n, alpha, x, incx, y, incy, a) &
+        result(status) bind(C, name="ddla_z_hpr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+    end function ddla_z_hpr2
+
+    function ddla_s_gemvStridedBatched(handle, trans, m, n, alpha, a, lda, stridea, x, incx, &
+     stridex, beta, y, incy, stridey, batchcount) &
+        result(status) bind(C, name="ddla_s_gemvStridedBatched")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      integer(c_int64_t), value :: stridea
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      integer(c_int64_t), value :: stridex
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      integer(c_int64_t), value :: stridey
+      integer(c_int), value :: batchcount
+    end function ddla_s_gemvStridedBatched
+
+    function ddla_d_gemvStridedBatched(handle, trans, m, n, alpha, a, lda, stridea, x, incx, &
+     stridex, beta, y, incy, stridey, batchcount) &
+        result(status) bind(C, name="ddla_d_gemvStridedBatched")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      integer(c_int64_t), value :: stridea
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      integer(c_int64_t), value :: stridex
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      integer(c_int64_t), value :: stridey
+      integer(c_int), value :: batchcount
+    end function ddla_d_gemvStridedBatched
+
+    function ddla_c_gemvStridedBatched(handle, trans, m, n, alpha, a, lda, stridea, x, incx, &
+     stridex, beta, y, incy, stridey, batchcount) &
+        result(status) bind(C, name="ddla_c_gemvStridedBatched")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      integer(c_int64_t), value :: stridea
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      integer(c_int64_t), value :: stridex
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      integer(c_int64_t), value :: stridey
+      integer(c_int), value :: batchcount
+    end function ddla_c_gemvStridedBatched
+
+    function ddla_z_gemvStridedBatched(handle, trans, m, n, alpha, a, lda, stridea, x, incx, &
+     stridex, beta, y, incy, stridey, batchcount) &
+        result(status) bind(C, name="ddla_z_gemvStridedBatched")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: lda
+      integer(c_int64_t), value :: stridea
+      type(c_ptr), value :: x
+      integer(c_int), value :: incx
+      integer(c_int64_t), value :: stridex
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: incy
+      integer(c_int64_t), value :: stridey
+      integer(c_int), value :: batchcount
+    end function ddla_z_gemvStridedBatched
+
+    function ddla_s_pgemv(handle, trans, m, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_s_pgemv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_s_pgemv
+
+    function ddla_d_pgemv(handle, trans, m, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_d_pgemv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_d_pgemv
+
+    function ddla_c_pgemv(handle, trans, m, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_c_pgemv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_c_pgemv
+
+    function ddla_z_pgemv(handle, trans, m, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_z_pgemv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: trans
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_z_pgemv
+
+    function ddla_s_psymv(handle, uplo, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_s_psymv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_s_psymv
+
+    function ddla_d_psymv(handle, uplo, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_d_psymv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      real(c_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_d_psymv
+
+    function ddla_c_phemv(handle, uplo, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_c_phemv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(ddla_complex_float), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_c_phemv
+
+    function ddla_z_phemv(handle, uplo, n, alpha, a, ia, ja, desca, x, ix, jx, descx, incx, beta, y, iy, jy, descy, incy) &
+        result(status) bind(C, name="ddla_z_phemv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(ddla_complex_double), intent(in) :: beta
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+    end function ddla_z_phemv
+
+    function ddla_s_ptrmv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_s_ptrmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_s_ptrmv
+
+    function ddla_d_ptrmv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_d_ptrmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_d_ptrmv
+
+    function ddla_c_ptrmv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_c_ptrmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_c_ptrmv
+
+    function ddla_z_ptrmv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_z_ptrmv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_z_ptrmv
+
+    function ddla_s_ptrsv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_s_ptrsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_s_ptrsv
+
+    function ddla_d_ptrsv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_d_ptrsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_d_ptrsv
+
+    function ddla_c_ptrsv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_c_ptrsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_c_ptrsv
+
+    function ddla_z_ptrsv(handle, uplo, trans, diag, n, a, ia, ja, desca, x, ix, jx, descx, incx) &
+        result(status) bind(C, name="ddla_z_ptrsv")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      character(kind=c_char), value :: trans
+      character(kind=c_char), value :: diag
+      integer(c_int), value :: n
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+    end function ddla_z_ptrsv
+
+    function ddla_s_pger(handle, m, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_s_pger")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_s_pger
+
+    function ddla_d_pger(handle, m, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_d_pger")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_d_pger
+
+    function ddla_c_pgeru(handle, m, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_c_pgeru")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_c_pgeru
+
+    function ddla_z_pgeru(handle, m, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_z_pgeru")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_z_pgeru
+
+    function ddla_c_pgerc(handle, m, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_c_pgerc")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_c_pgerc
+
+    function ddla_z_pgerc(handle, m, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_z_pgerc")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      integer(c_int), value :: m
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_z_pgerc
+
+    function ddla_s_psyr(handle, uplo, n, alpha, x, ix, jx, descx, incx, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_s_psyr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_s_psyr
+
+    function ddla_d_psyr(handle, uplo, n, alpha, x, ix, jx, descx, incx, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_d_psyr")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_d_psyr
+
+    function ddla_c_pher(handle, uplo, n, alpha, x, ix, jx, descx, incx, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_c_pher")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_c_pher
+
+    function ddla_z_pher(handle, uplo, n, alpha, x, ix, jx, descx, incx, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_z_pher")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_z_pher
+
+    function ddla_s_psyr2(handle, uplo, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_s_psyr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_s_psyr2
+
+    function ddla_d_psyr2(handle, uplo, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_d_psyr2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      real(c_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_d_psyr2
+
+    function ddla_c_pher2(handle, uplo, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_c_pher2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_float), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_c_pher2
+
+    function ddla_z_pher2(handle, uplo, n, alpha, x, ix, jx, descx, incx, y, iy, jy, descy, incy, a, ia, ja, desca) &
+        result(status) bind(C, name="ddla_z_pher2")
+      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double
+      implicit none
+      integer(c_int) :: status
+      type(c_ptr), value :: handle
+      character(kind=c_char), value :: uplo
+      integer(c_int), value :: n
+      type(ddla_complex_double), intent(in) :: alpha
+      type(c_ptr), value :: x
+      integer(c_int), value :: ix
+      integer(c_int), value :: jx
+      integer(c_int), intent(in) :: descx(9)
+      integer(c_int), value :: incx
+      type(c_ptr), value :: y
+      integer(c_int), value :: iy
+      integer(c_int), value :: jy
+      integer(c_int), intent(in) :: descy(9)
+      integer(c_int), value :: incy
+      type(c_ptr), value :: a
+      integer(c_int), value :: ia
+      integer(c_int), value :: ja
+      integer(c_int), intent(in) :: desca(9)
+    end function ddla_z_pher2
 
     function ddla_s_scal(handle, n, alpha, x, incx) &
         result(status) bind(C, name="ddla_s_scal")

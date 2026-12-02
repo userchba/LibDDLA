@@ -3020,6 +3020,240 @@ template<typename T>
 void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA,
                   std::complex<typename real_type<T>::type>& result);
 
+/**
+ * @name Level 2 BLAS
+ * Column-major BLAS storage and vector increments apply. Band matrices store
+ * the main diagonal in row ku (general), k (upper), or 0 (lower), zero-based.
+ * Packed matrices store successive columns of the selected triangle without
+ * padding. Unit triangular diagonals are implicit. Batched GEMV outputs must
+ * be disjoint.
+ * @{
+ */
+/// General band matrix-vector product with kl subdiagonals and ku superdiagonals.
+template <typename T>
+void gbmv(const DdlaHandle_t& handle,
+    char trans, int m, int n, int kl, int ku, const T& alpha, const T* A, int lda,
+    const T* x, int incx, const T& beta, T* y, int incy);
+
+/// Real rank-one update A += alpha*x*y^T.
+template <typename T>
+void ger(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A,
+    int lda);
+
+/// Real symmetric band matrix-vector product.
+template <typename T>
+void sbmv(const DdlaHandle_t& handle,
+    char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx,
+    const T& beta, T* y, int incy);
+
+/// Real symmetric packed matrix-vector product.
+template <typename T>
+void spmv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y,
+    int incy);
+
+/// Real symmetric packed rank-one update.
+template <typename T>
+void spr(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, T* A);
+
+/// Real symmetric packed rank-two update.
+template <typename T>
+void spr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A);
+
+/// Symmetric matrix-vector product, including unconjugated complex symmetry.
+template <typename T>
+void symv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* A, int lda, const T* x, int incx,
+    const T& beta, T* y, int incy);
+
+/// Symmetric rank-one update A += alpha*x*x^T.
+template <typename T>
+void syr(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, T* A, int lda);
+
+/// Symmetric rank-two update A += alpha*(x*y^T + y*x^T).
+template <typename T>
+void syr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A,
+    int lda);
+
+/// In-place triangular band matrix-vector product.
+template <typename T>
+void tbmv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx);
+
+/// In-place solve with a triangular band matrix.
+template <typename T>
+void tbsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx);
+
+/// In-place triangular packed matrix-vector product.
+template <typename T>
+void tpmv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, const T* AP, T* x, int incx);
+
+/// In-place solve with a triangular packed matrix.
+template <typename T>
+void tpsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, const T* AP, T* x, int incx);
+
+/// In-place solve op(A)*x = b with a dense triangular matrix.
+template <typename T>
+void trsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, const T* A, int lda, T* x, int incx);
+
+/// Complex Hermitian band matrix-vector product.
+template <typename T>
+void hbmv(const DdlaHandle_t& handle,
+    char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx,
+    const T& beta, T* y, int incy);
+
+/// Complex Hermitian packed matrix-vector product.
+template <typename T>
+void hpmv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y,
+    int incy);
+
+/// Hermitian rank-one update A += alpha*x*x^H with real alpha.
+template <typename T>
+void her(const DdlaHandle_t& handle,
+    char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A,
+    int lda);
+
+/// Hermitian packed rank-one update with real alpha.
+template <typename T>
+void hpr(const DdlaHandle_t& handle,
+    char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A);
+
+/// Hermitian packed rank-two update A += alpha*x*y^H + conj(alpha)*y*x^H.
+template <typename T>
+void hpr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A);
+
+/// Independent GEMVs. Pointer tables and buffers reside in the handle memory space.
+template <typename T>
+void gemvBatched(const DdlaHandle_t& handle,
+    char trans, int m, int n, const T& alpha, const T* const Aarray[], int lda,
+    const T* const xarray[], int incx, const T& beta, T* const yarray[], int incy,
+    int batchCount);
+
+/// Independent GEMVs at nonzero batch strides, measured in elements.
+template <typename T>
+void gemvStridedBatched(const DdlaHandle_t& handle,
+    char trans, int m, int n, const T& alpha, const T* A, int lda, long long strideA,
+    const T* x, int incx, long long stridex, const T& beta, T* y, int incy,
+    long long stridey, int batchCount);
+/// @}
+
+/**
+ * @name Distributed Level 2 BLAS
+ * Collective on the handle grid. A, x and y use block-cyclic descriptors;
+ * ia/ja, ix/jx and iy/jy are one-based global starting coordinates. A vector
+ * increment of 1 selects a column and the descriptor's global row count
+ * selects a row. For a 1-by-N descriptor, increment 1 selects the row.
+ * uplo selects the stored triangle of the addressed submatrix.
+ * @{
+ */
+/// Distributed y = alpha*op(A)*x + beta*y.
+template <typename T>
+void pgemv(const DdlaHandle_t& handle,
+    char trans, int m, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* descA,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descY, int incy);
+
+/// Distributed real symmetric matrix-vector product.
+template <typename T>
+void psymv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* descA,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descY, int incy);
+
+/// Distributed complex Hermitian matrix-vector product.
+template <typename T>
+void phemv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* descA,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descY, int incy);
+
+/// Distributed in-place triangular product x = op(A)*x.
+template <typename T>
+void ptrmv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n,
+    const T* A, int ia, int ja, const int* descA,
+    T* x, int ix, int jx, const int* descX, int incx);
+
+/// Distributed triangular solve op(A)*x = b, overwriting x.
+template <typename T>
+void ptrsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n,
+    const T* A, int ia, int ja, const int* descA,
+    T* x, int ix, int jx, const int* descX, int incx);
+
+/// Distributed real rank-one update A += alpha*x*y^T.
+template <typename T>
+void pger(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed unconjugated complex rank-one update A += alpha*x*y^T.
+template <typename T>
+void pgeru(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed conjugated complex rank-one update A += alpha*x*y^H.
+template <typename T>
+void pgerc(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed real symmetric rank-one update.
+template <typename T>
+void psyr(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed complex Hermitian rank-one update with real alpha.
+template <typename T>
+void pher(const DdlaHandle_t& handle,
+    char uplo, int n, const typename real_type<T>::type& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed real symmetric rank-two update.
+template <typename T>
+void psyr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed complex Hermitian rank-two update.
+template <typename T>
+void pher2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+/// @}
+
+
 /** @brief Local Level-1 vector copy, sum of absolute values and minimum index.
  * These routines accept nonnegative n and positive increments for nonempty
  * vectors in the handle's memory domain. Empty vectors permit null arrays.
