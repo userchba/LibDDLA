@@ -780,6 +780,15 @@ with prefix `i`. Vector scaling binds as `pscal_vector` or
 
 ### Local BLAS and triangular products
 
+Local `copy`, `asum`, `iamin`, `dotu`, `rot`, `rotm`, `rotg`, and
+`rotmg` use native backend BLAS; local scalar pointer outputs use backend
+memory except the HOST integer index of `iamin`. Local `rot` coefficients
+and `rotm` parameters are HOST inputs; all `rotg`/`rotmg` scalar pointers
+use backend memory. Nonempty new local vector routines require positive
+increments. C, Fortran, and low-level Python expose integer
+copy with the type prefix `i` and real-coefficient complex scaling as
+`scal_real`.
+
 Local calls perform no inter-rank communication. Their column-major matrices
 must live in the handle's memory space, and GPU work uses the handle's stream.
 
