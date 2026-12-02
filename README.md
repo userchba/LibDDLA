@@ -774,20 +774,17 @@ These include all standard [PBLAS Level-1 families](https://www.netlib.org/scala
 `prot` applies `x'=c*x+s*y`, `y'=c*y-conj(s)*x`; `protm` uses the five
 HOST BLAS modified-rotation parameters. Rotation outputs must be disjoint.
 `protg`/`protmg` take HOST scalars from rank zero and broadcast the generated
-outputs. C, Fortran, and low-level Python expose integer distributed copy
-with prefix `i`. Vector scaling binds as `pscal_vector` or
-`pscal_vector_real` to distinguish it from matrix-region scaling.
-
-### Local BLAS and triangular products
-
-Local `copy`, `asum`, `iamin`, `dotu`, `rot`, `rotm`, `rotg`, and
+outputs. Local `copy`, `asum`, `iamin`, `dotu`, `rot`, `rotm`, `rotg`, and
 `rotmg` use native backend BLAS; local scalar pointer outputs use backend
 memory except the HOST integer index of `iamin`. Local `rot` coefficients
 and `rotm` parameters are HOST inputs; all `rotg`/`rotmg` scalar pointers
 use backend memory. Nonempty new local vector routines require positive
-increments. C, Fortran, and low-level Python expose integer
-copy with the type prefix `i` and real-coefficient complex scaling as
-`scal_real`.
+increments. The C/Fortran bindings expose integer copy with prefix `i` and
+mixed real-coefficient scaling as `scal_real`/`pscal_vector_real`; the
+distributed vector scaling binding is named `pscal_vector` to keep it distinct
+from matrix-region scaling bindings.
+
+### Local BLAS and triangular products
 
 Local calls perform no inter-rank communication. Their column-major matrices
 must live in the handle's memory space, and GPU work uses the handle's stream.
