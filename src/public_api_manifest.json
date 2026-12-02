@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 218,
-  "public_concrete_specializations": 754,
+  "public_backend_overloads": 225,
+  "public_concrete_specializations": 782,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -16,7 +16,8 @@
     "sygvd": "src/Eigensolver/hegvd.cpp LOCAL",
     "hegvd": "src/Eigensolver/hegvd.cpp LOCAL",
     "phegst": "src/Eigensolver/phegst.cpp PHEGST_INSTANTIATE",
-    "pheevd_chebyshev": "src/Eigensolver/chebyshev.cpp INSTANTIATE_PUBLIC"
+    "pheevd_chebyshev": "src/Eigensolver/chebyshev.cpp INSTANTIATE_PUBLIC",
+    "matrix_inverse": "src/BLAS/trtri.cpp; src/Cholesky/{potri,ppotri}.cpp; src/PBLAS/ptrtri.cpp; src/LU/pgetri*.cpp"
   },
   "overloads": [
     {
@@ -3614,6 +3615,125 @@
       "supported_scalar_arguments": [
         "float",
         "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 218,
+      "name": "trtri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, int lda, int* info)",
+      "private_signature": "void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, int lda, int* info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 219,
+      "name": "potri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void potri(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info)",
+      "private_signature": "void potri(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 220,
+      "name": "ptrtri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, const int* descA, int& info)",
+      "private_signature": "void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, const int* descA, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 221,
+      "name": "ppotri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ppotri(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, int& info)",
+      "private_signature": "void ppotri(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 222,
+      "name": "pgetri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "private_signature": "void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 223,
+      "name": "pgetri_nopiv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, int& info)",
+      "private_signature": "void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 224,
+      "name": "pgetri_bpiv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "private_signature": "void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
       ],
       "policy": "direct_backend_forward"
     }

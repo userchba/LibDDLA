@@ -662,6 +662,27 @@ void protg(const DdlaHandle_t& handle, T& a, T& b, typename real_type<T>::type& 
 template <DdlaBackend Backend, typename T>
 void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* param);
 
+template <DdlaBackend Backend, typename T>
+void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, int lda, int* info);
+
+template <DdlaBackend Backend, typename T>
+void potri(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info);
+
+template <DdlaBackend Backend, typename T>
+void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, const int* descA, int& info);
+
+template <DdlaBackend Backend, typename T>
+void ppotri(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, int& info);
+
+template <DdlaBackend Backend, typename T>
+void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info);
+
+template <DdlaBackend Backend, typename T>
+void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, int& info);
+
+template <DdlaBackend Backend, typename T>
+void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info);
+
 } // namespace ddla
 
 #endif // DDLA_BACKEND_API_H

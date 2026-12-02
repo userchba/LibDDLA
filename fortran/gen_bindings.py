@@ -59,6 +59,21 @@ def scalar_types(spec):
 #   pwork  generic backend pointer (iwork; pass c_null_ptr)
 
 FUNCS = [
+    # ---------------- matrix inverses ----------------
+    ("trtri", "all4", [("h","handle"),("c","uplo"),("c","diag"),("i","n"),
+                       ("pm_io","A"),("i","lda"),("pi_io","info")], {}),
+    ("potri", "all4", [("h","handle"),("c","uplo"),("i","n"),
+                       ("pm_io","A"),("i","lda"),("pi_io","info")], {}),
+    ("ptrtri", "all4", [("h","handle"),("c","uplo"),("c","diag"),("i","n"),
+                        ("pm_io","A"),("d","descA"),("ip","info")], {"collective_host_refs": True}),
+    ("ppotri", "all4", [("h","handle"),("c","uplo"),("i","n"),
+                        ("pm_io","A"),("d","descA"),("ip","info")], {"collective_host_refs": True}),
+    ("pgetri", "all4", [("h","handle"),("i","n"),("pm_io","A"),("d","descA"),
+                        ("pi_i","ipiv"),("ip","info")], {"collective_host_refs": True}),
+    ("pgetri_nopiv", "all4", [("h","handle"),("i","n"),("pm_io","A"),("d","descA"),
+                              ("ip","info")], {"collective_host_refs": True}),
+    ("pgetri_bpiv", "all4", [("h","handle"),("i","n"),("pm_io","A"),("d","descA"),
+                             ("pi_i","ipiv"),("ip","info")], {"collective_host_refs": True}),
     # ---------------- distributed Level-1 vectors ----------------
     ("pamax", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
                         ("d","descX"),("i","incx"),("s_out","value"),("ip","index")], {"collective_host_refs": True}),

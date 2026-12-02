@@ -93,6 +93,40 @@ inline gpusolverFillMode_t gpusolverFillMode(gpublasFillMode_t uplo) { return up
 #define gpusolverCgesvd_bufferSize(h, ju, jv, m, n, work) cusolverDnCgesvd_bufferSize(h, m, n, work)
 #define gpusolverZgesvd_bufferSize(h, ju, jv, m, n, work) cusolverDnZgesvd_bufferSize(h, m, n, work)
 
+// Native matrix inverse auxiliaries. Xtrtri was introduced in CUDA11.8.
+#if CUDART_VERSION >= 11080
+#define GPU_HAS_SOLVER_TRTRI 1
+#define gpusolverXtrtri_bufferSize cusolverDnXtrtri_bufferSize
+#define gpusolverXtrtri cusolverDnXtrtri
+#else
+#define GPU_HAS_SOLVER_TRTRI 0
+#endif
+// NVIDIA fixed Xtrtri_bufferSize's device-byte underreport in cuSOLVER11.6.1
+// (CUDA12.4 Update1). Earlier versions require the queried size times sizeof(T).
+#if CUSOLVER_VERSION < 11601
+#define GPU_NEEDS_TRTRI_WORKSPACE_BYTE_FIX 1
+#else
+#define GPU_NEEDS_TRTRI_WORKSPACE_BYTE_FIX 0
+#endif
+#define GPU_HAS_SOLVER_POTRI 1
+#define GPU_HAS_SOLVER_LAUUM 1
+#define gpusolverSpotri_bufferSize cusolverDnSpotri_bufferSize
+#define gpusolverDpotri_bufferSize cusolverDnDpotri_bufferSize
+#define gpusolverCpotri_bufferSize cusolverDnCpotri_bufferSize
+#define gpusolverZpotri_bufferSize cusolverDnZpotri_bufferSize
+#define gpusolverSpotri cusolverDnSpotri
+#define gpusolverDpotri cusolverDnDpotri
+#define gpusolverCpotri cusolverDnCpotri
+#define gpusolverZpotri cusolverDnZpotri
+#define gpusolverSlauum_bufferSize cusolverDnSlauum_bufferSize
+#define gpusolverDlauum_bufferSize cusolverDnDlauum_bufferSize
+#define gpusolverClauum_bufferSize cusolverDnClauum_bufferSize
+#define gpusolverZlauum_bufferSize cusolverDnZlauum_bufferSize
+#define gpusolverSlauum cusolverDnSlauum
+#define gpusolverDlauum cusolverDnDlauum
+#define gpusolverClauum cusolverDnClauum
+#define gpusolverZlauum cusolverDnZlauum
+
 // ---- vendor features and launch helpers --------------------------------------------------
 // cuSOLVER has laswp, hipSOLVER does not (HIP falls back to a row-swap loop, see laswp.cpp).
 #define GPU_HAS_SOLVER_LASWP 1

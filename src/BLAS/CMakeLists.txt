@@ -1,5 +1,6 @@
 # BLAS wrappers. Sources containing device kernels use CUDA or HIP below.
 target_sources(ddla_lib PRIVATE
+    trtri.cpp
     copy.cpp
     asum.cpp
     iamin.cpp

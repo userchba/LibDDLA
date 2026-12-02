@@ -3155,4 +3155,109 @@ void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* par
 template void protmg<float>(const DdlaHandle_t& handle, float& d1, float& d2, float& x1, const float& y1, float* param);
 template void protmg<double>(const DdlaHandle_t& handle, double& d1, double& d2, double& x1, const double& y1, double* param);
 
+template <typename T>
+void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, int lda, int* info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return trtri<DdlaBackend::GPU, T>(handle, uplo, diag, n, A, lda, info);
+#endif
+    return trtri<DdlaBackend::CPU, T>(handle, uplo, diag, n, A, lda, info);
+}
+
+template void trtri<float>(const DdlaHandle_t& handle, char uplo, char diag, int n, float* A, int lda, int* info);
+template void trtri<double>(const DdlaHandle_t& handle, char uplo, char diag, int n, double* A, int lda, int* info);
+template void trtri<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char diag, int n, std::complex<float>* A, int lda, int* info);
+template void trtri<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char diag, int n, std::complex<double>* A, int lda, int* info);
+
+template <typename T>
+void potri(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return potri<DdlaBackend::GPU, T>(handle, uplo, n, A, lda, info);
+#endif
+    return potri<DdlaBackend::CPU, T>(handle, uplo, n, A, lda, info);
+}
+
+template void potri<float>(const DdlaHandle_t& handle, char uplo, int n, float* A, int lda, int* info);
+template void potri<double>(const DdlaHandle_t& handle, char uplo, int n, double* A, int lda, int* info);
+template void potri<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<float>* A, int lda, int* info);
+template void potri<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* A, int lda, int* info);
+
+template <typename T>
+void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, const int* descA, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return ptrtri<DdlaBackend::GPU, T>(handle, uplo, diag, n, A, descA, info);
+#endif
+    return ptrtri<DdlaBackend::CPU, T>(handle, uplo, diag, n, A, descA, info);
+}
+
+template void ptrtri<float>(const DdlaHandle_t& handle, char uplo, char diag, int n, float* A, const int* descA, int& info);
+template void ptrtri<double>(const DdlaHandle_t& handle, char uplo, char diag, int n, double* A, const int* descA, int& info);
+template void ptrtri<std::complex<float>>(const DdlaHandle_t& handle, char uplo, char diag, int n, std::complex<float>* A, const int* descA, int& info);
+template void ptrtri<std::complex<double>>(const DdlaHandle_t& handle, char uplo, char diag, int n, std::complex<double>* A, const int* descA, int& info);
+
+template <typename T>
+void ppotri(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return ppotri<DdlaBackend::GPU, T>(handle, uplo, n, A, descA, info);
+#endif
+    return ppotri<DdlaBackend::CPU, T>(handle, uplo, n, A, descA, info);
+}
+
+template void ppotri<float>(const DdlaHandle_t& handle, char uplo, int n, float* A, const int* descA, int& info);
+template void ppotri<double>(const DdlaHandle_t& handle, char uplo, int n, double* A, const int* descA, int& info);
+template void ppotri<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<float>* A, const int* descA, int& info);
+template void ppotri<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* A, const int* descA, int& info);
+
+template <typename T>
+void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgetri<DdlaBackend::GPU, T>(handle, n, A, descA, ipiv, info);
+#endif
+    return pgetri<DdlaBackend::CPU, T>(handle, n, A, descA, ipiv, info);
+}
+
+template void pgetri<float>(const DdlaHandle_t& handle, int n, float* A, const int* descA, const int* ipiv, int& info);
+template void pgetri<double>(const DdlaHandle_t& handle, int n, double* A, const int* descA, const int* ipiv, int& info);
+template void pgetri<std::complex<float>>(const DdlaHandle_t& handle, int n, std::complex<float>* A, const int* descA, const int* ipiv, int& info);
+template void pgetri<std::complex<double>>(const DdlaHandle_t& handle, int n, std::complex<double>* A, const int* descA, const int* ipiv, int& info);
+
+template <typename T>
+void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgetri_nopiv<DdlaBackend::GPU, T>(handle, n, A, descA, info);
+#endif
+    return pgetri_nopiv<DdlaBackend::CPU, T>(handle, n, A, descA, info);
+}
+
+template void pgetri_nopiv<float>(const DdlaHandle_t& handle, int n, float* A, const int* descA, int& info);
+template void pgetri_nopiv<double>(const DdlaHandle_t& handle, int n, double* A, const int* descA, int& info);
+template void pgetri_nopiv<std::complex<float>>(const DdlaHandle_t& handle, int n, std::complex<float>* A, const int* descA, int& info);
+template void pgetri_nopiv<std::complex<double>>(const DdlaHandle_t& handle, int n, std::complex<double>* A, const int* descA, int& info);
+
+template <typename T>
+void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pgetri_bpiv<DdlaBackend::GPU, T>(handle, n, A, descA, ipiv, info);
+#endif
+    return pgetri_bpiv<DdlaBackend::CPU, T>(handle, n, A, descA, ipiv, info);
+}
+
+template void pgetri_bpiv<float>(const DdlaHandle_t& handle, int n, float* A, const int* descA, const int* ipiv, int& info);
+template void pgetri_bpiv<double>(const DdlaHandle_t& handle, int n, double* A, const int* descA, const int* ipiv, int& info);
+template void pgetri_bpiv<std::complex<float>>(const DdlaHandle_t& handle, int n, std::complex<float>* A, const int* descA, const int* ipiv, int& info);
+template void pgetri_bpiv<std::complex<double>>(const DdlaHandle_t& handle, int n, std::complex<double>* A, const int* descA, const int* ipiv, int& info);
+
 } // namespace ddla

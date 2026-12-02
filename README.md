@@ -816,6 +816,28 @@ triangle-only update schedule. Both routines support CPU and GPU backends and
 all four scalar types. Zero alpha skips A/B; zero beta skips reading the selected
 C entries; n=0 or alpha=0,beta=1 permits null data pointers.
 
+### Matrix inverses
+
+`pgetri`, `pgetri_nopiv` and `pgetri_bpiv` overwrite the leading square block
+of distributed LU factors with its inverse. Use the matching `pgetrf` family:
+standard global row pivots and block-relative BPIV pivots are different formats.
+Pivots remain read-only backend arrays. `ptrtri(handle,uplo,diag,n,A,descA,info)`
+inverts a distributed triangular matrix; `ppotri(handle,uplo,n,A,descA,info)`
+inverts from its Cholesky factor. Square-block descriptors may use rectangular
+grids, nonzero source coordinates and padded parent matrices. Matrix data and
+quadratic scratch remain distributed. Distributed `info` is a HOST scalar on
+every rank: zero on success, or the first one-based zero diagonal index.
+
+Local `trtri(handle,uplo,diag,n,A,lda,info)` and
+`potri(handle,uplo,n,A,lda,info)` take a backend-memory `int* info`, including a
+device pointer on GPU. All routines support the four floating scalar types.
+Triangular routines preserve the opposite triangle; unit-diagonal inversion
+also ignores and preserves stored diagonal entries. Cholesky inversion writes
+only the selected triangle, preserving the opposite triangle relative to the
+factor supplied by the caller. Every routine preserves parent entries outside
+the leading block and leading-dimension padding. Invalid distributed arguments
+are rejected collectively; empty matrices permit null matrix/pivot pointers.
+
 ### LU factorization, solve, and drivers
 
 | Function | Description |

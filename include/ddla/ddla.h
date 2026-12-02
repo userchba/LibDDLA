@@ -3425,6 +3425,80 @@ template <typename T>
 void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1,
             const T& y1, T* param);
 
+/** @brief Invert a local triangular matrix or Cholesky factor in place.
+ * trtri inverts the selected U/L triangle. diag='U' treats the diagonal as
+ * implicit ones, neither reads nor overwrites its stored entries; diag='N'
+ * uses explicit diagonal entries. The opposite triangle and leading-dimension
+ * padding are preserved. potri takes the U/L factor produced by potrf and
+ * returns only the selected triangle of the inverse Hermitian matrix.
+ * Both routines support all four floating scalar types. A and the scalar
+ * INFO pointer use backend memory: HOST for CPU, DEVICE for GPU. INFO is zero
+ * on success, or the first one-based zero diagonal index when singular.
+ * Empty n=0 permits null A but requires INFO. Invalid arguments throw.
+ * Calls use the handle stream; synchronize before inspecting DEVICE INFO.
+ */
+template <typename T>
+void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n,
+           T* A, int lda, int* info);
+template <typename T>
+void potri(const DdlaHandle_t& handle, char uplo, int n,
+           T* A, int lda, int* info);
+
+/** @brief Invert a distributed triangular matrix in place.
+ * Inverts the selected U/L triangle of the leading n-by-n block using the
+ * handle's process grid and a square-block ScaLAPACK descriptor. Rectangular
+ * grids, source coordinates and padded parent descriptors are supported.
+ * diag='U' ignores and preserves the stored diagonal; diag='N' uses it.
+ * The opposite triangle, parent entries outside the leading block and local
+ * padding are preserved. All matrix data and quadratic scratch remain
+ * distributed in backend memory; no full matrix is gathered. INFO is a HOST
+ * reference on every rank, zero on success or the first one-based zero
+ * diagonal index. All ranks call with matching metadata; invalid arguments
+ * throw collectively. Supports all four floating scalar types.
+ */
+template <typename T>
+void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n,
+            T* A, const int* descA, int& info);
+
+/** @brief Invert a distributed Hermitian matrix from its Cholesky factor.
+ * A contains the U/L factor produced by ppotrf in the leading n-by-n block.
+ * Only the selected triangle is replaced by the inverse; the other triangle,
+ * parent entries outside the block and local padding are preserved relative
+ * to the supplied factor. Descriptor, backend ownership, collective checking
+ * and HOST INFO conventions follow ptrtri. A zero factor diagonal reports
+ * its first one-based index. Supports all four floating scalar types.
+ */
+template <typename T>
+void ppotri(const DdlaHandle_t& handle, char uplo, int n,
+            T* A, const int* descA, int& info);
+
+/** @brief In-place inverse from distributed LU factors.
+ * pgetri consumes the leading n-by-n factors produced by pgetrf. ipiv is
+ * read-only backend storage with pgetrf's distributed one-based global row
+ * indices, local-row ownership and process-column replication. pgetri_nopiv
+ * consumes pgetrf_nopiv factors without pivots. pgetri_bpiv consumes the
+ * factors and block-relative backend pivots produced by pgetrf_bpiv; these
+ * pivot formats are not interchangeable. All three overwrite the leading
+ * block with the full inverse, preserving the parent matrix outside it and
+ * local leading-dimension padding. Pivots are preserved. Square blocks on
+ * arbitrary process-grid shapes and nonzero source coordinates are supported.
+ * All matrix-sized storage remains distributed, including scratch; no full
+ * matrix is gathered on any rank. INFO is a HOST reference replicated on
+ * every rank: zero on success, or the first one-based zero U diagonal index.
+ * Every rank calls with matching metadata. Empty n=0 permits null data and
+ * pivot pointers. Invalid arguments throw collectively. Supports all four
+ * floating scalar types and both backend memory domains.
+ */
+template <typename T>
+void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA,
+            const int* ipiv, int& info);
+template <typename T>
+void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A,
+                  const int* descA, int& info);
+template <typename T>
+void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA,
+                 const int* ipiv, int& info);
+
 } // namespace ddla
 
 #endif // DDLA_H

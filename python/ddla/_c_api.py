@@ -272,6 +272,286 @@ _ROUTINE_ARGS = {}
 
 
 try:
+    _fn = getattr(lib, "ddla_s_trtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("trtri", "s")] = _fn
+    _ROUTINE_ARGS[("trtri", "s")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_trtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("trtri", "d")] = _fn
+    _ROUTINE_ARGS[("trtri", "d")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_trtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("trtri", "c")] = _fn
+    _ROUTINE_ARGS[("trtri", "c")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_trtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("trtri", "z")] = _fn
+    _ROUTINE_ARGS[("trtri", "z")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_s_potri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("potri", "s")] = _fn
+    _ROUTINE_ARGS[("potri", "s")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_potri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("potri", "d")] = _fn
+    _ROUTINE_ARGS[("potri", "d")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_potri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("potri", "c")] = _fn
+    _ROUTINE_ARGS[("potri", "c")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_potri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    _TYPED_ROUTINES[("potri", "z")] = _fn
+    _ROUTINE_ARGS[("potri", "z")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('i', 'lda'), ('pi_io', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_s_ptrtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ptrtri", "s")] = _fn
+    _ROUTINE_ARGS[("ptrtri", "s")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_ptrtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ptrtri", "d")] = _fn
+    _ROUTINE_ARGS[("ptrtri", "d")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_ptrtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ptrtri", "c")] = _fn
+    _ROUTINE_ARGS[("ptrtri", "c")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_ptrtri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ptrtri", "z")] = _fn
+    _ROUTINE_ARGS[("ptrtri", "z")] = [('h', 'handle'), ('c', 'uplo'), ('c', 'diag'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_s_ppotri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ppotri", "s")] = _fn
+    _ROUTINE_ARGS[("ppotri", "s")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_ppotri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ppotri", "d")] = _fn
+    _ROUTINE_ARGS[("ppotri", "d")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_ppotri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ppotri", "c")] = _fn
+    _ROUTINE_ARGS[("ppotri", "c")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_ppotri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("ppotri", "z")] = _fn
+    _ROUTINE_ARGS[("ppotri", "z")] = [('h', 'handle'), ('c', 'uplo'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_s_pgetri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri", "s")] = _fn
+    _ROUTINE_ARGS[("pgetri", "s")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_pgetri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri", "d")] = _fn
+    _ROUTINE_ARGS[("pgetri", "d")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_pgetri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri", "c")] = _fn
+    _ROUTINE_ARGS[("pgetri", "c")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_pgetri")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri", "z")] = _fn
+    _ROUTINE_ARGS[("pgetri", "z")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_s_pgetri_nopiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_nopiv", "s")] = _fn
+    _ROUTINE_ARGS[("pgetri_nopiv", "s")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_pgetri_nopiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_nopiv", "d")] = _fn
+    _ROUTINE_ARGS[("pgetri_nopiv", "d")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_pgetri_nopiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_nopiv", "c")] = _fn
+    _ROUTINE_ARGS[("pgetri_nopiv", "c")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_pgetri_nopiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_nopiv", "z")] = _fn
+    _ROUTINE_ARGS[("pgetri_nopiv", "z")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_s_pgetri_bpiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_bpiv", "s")] = _fn
+    _ROUTINE_ARGS[("pgetri_bpiv", "s")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_d_pgetri_bpiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_bpiv", "d")] = _fn
+    _ROUTINE_ARGS[("pgetri_bpiv", "d")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_c_pgetri_bpiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_bpiv", "c")] = _fn
+    _ROUTINE_ARGS[("pgetri_bpiv", "c")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
+    _fn = getattr(lib, "ddla_z_pgetri_bpiv")
+    _fn.restype = ctypes.c_int
+    _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _TYPED_ROUTINES[("pgetri_bpiv", "z")] = _fn
+    _ROUTINE_ARGS[("pgetri_bpiv", "z")] = [('h', 'handle'), ('i', 'n'), ('pm_io', 'A'), ('d', 'descA'), ('pi_i', 'ipiv'), ('ip', 'info')]
+except AttributeError:
+    pass
+
+
+try:
     _fn = getattr(lib, "ddla_s_pamax")
     _fn.restype = ctypes.c_int
     _fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
