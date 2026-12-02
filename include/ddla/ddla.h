@@ -381,9 +381,11 @@ void plapiv(
  * @brief Swap two rows or two columns between distributed matrices.
  *
  * Exchanges the segment of length N starting at (ia,ja) in A with the
- * segment starting at (ib,jb) in B.  inca=1 swaps columns, inca=m swaps rows.
- * Communication occurs only when the source and target rows/columns reside on
- * different processes.
+ * segment starting at (ib,jb) in B. The increment equal to the descriptor
+ * global row count selects a row (also when that count is one); otherwise an
+ * increment of one selects a column. Independent source/destination blocks,
+ * source coordinates, orientations and origins are supported by redistribution.
+ * Selected outputs must be disjoint; an identical logical view is a no-op.
  *
  * @tparam T        Scalar type.
  * @param handle Handle owning the process grid and stream.
@@ -392,12 +394,12 @@ void plapiv(
  * @param ia    Starting global row index in A (1-based).
  * @param ja    Starting global column index in A (1-based).
  * @param descA ScaLAPACK int[9] descriptor for A.
- * @param inca  1 (swap columns) or m_A (swap rows).
+ * @param inca  m_A (row, taking priority) or 1 (column).
  * @param B     Pointer in the selected backend to distributed matrix B.
  * @param ib    Starting global row index in B (1-based).
  * @param jb    Starting global column index in B (1-based).
  * @param descB ScaLAPACK int[9] descriptor for B.
- * @param incb  Increment for B (must match inca when inca == 1).
+ * @param incb  m_B (row, taking priority) or 1 (column).
  */
 template <typename T>
 void pswap(
