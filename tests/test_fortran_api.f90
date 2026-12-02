@@ -249,6 +249,21 @@ program test_fortran_api
   st = ddla_memcpy(h, pa0, pa, bytes_d(llda, ncola))              ! A0 = A
   call ddla_check(st, 'copy A->A0')
 
+  ! Compare the first column against the independent matrix-matrix product.
+  st = ddla_d_pgemv(h, 'N', n, n, one, pa, 1, 1, desca, px, 1, 1, descx, 1, &
+                    zero, pr, 1, 1, descb, 1)
+  call ddla_check(st, 'pgemv first column')
+  if (mypc == 0 .and. mloc > 0) then
+     st = ddla_memcpy(h, c_loc(hr(1, 1)), pr, bytes_d(mloc, 1))
+     call ddla_check(st, 'download pgemv')
+     st = ddla_synchronize(h)
+     call ddla_check(st, 'sync pgemv')
+     if (.not. all(abs(hr(1:mloc, 1) - hb(1:mloc, 1)) < TOL)) then
+        write (*, '(A,I0)') 'pgemv disagrees with pgemm on rank ', me
+        nfail = nfail + 1
+     end if
+  end if
+
   st = ddla_d_pgesv(h, 'L', 'N', n, nrhs, pa, desca, pb, descb)
   call ddla_check(st, 'pgesv')
 
