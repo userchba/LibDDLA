@@ -23,11 +23,11 @@ void pgetf2_find_local_pivot(const DdlaHandle_t& handle, const T* d_column, int 
                              void* d_workspace,
                              double& metric, int& local_index, T& value);
 
+// All pointers are on the GPU, and rows and cols are positive.
 template <typename T>
-void pgetf2_scale_update(const DdlaHandle_t& handle, int length_row, int length_col,
-                         const T& inverse_pivot,
-                         T* d_column, const T* d_pivot_row,
-                         T* d_trailing, int lld);
+void pgetf2_rscl_update(const DdlaHandle_t& handle, int rows, int cols,
+                        const T& pivot, T* column, const T* pivot_row,
+                        T* trailing, int lld);
 
 } // namespace ddla::detail
 
