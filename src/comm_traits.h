@@ -102,18 +102,43 @@ inline void commAllReduce(const DdlaHandle_t& h, CommScope scope,
     }
 }
 
+namespace detail {
+// Leave room for backends that reduce a complex element as two real components.
+constexpr int reduction_chunk_size(std::size_t remaining)
+{
+    return static_cast<int>(std::min(remaining, std::size_t(INT_MAX / 2)));
+}
+
+template <class Apply>
+inline void for_each_reduction_chunk(std::size_t count, Apply apply)
+{
+    for (std::size_t offset = 0; offset < count;) {
+        const int length = reduction_chunk_size(count - offset);
+        apply(offset, length);
+        offset += length;
+    }
+}
+} // namespace detail
+
+template <DdlaBackend Backend = detail::local_backend_v, typename T>
+inline void commAllReduceSum(const DdlaHandle_t& h, CommScope scope,
+                             const T* send, T* recv, std::size_t count, void* queue = nullptr)
+{
+    detail::for_each_reduction_chunk(count, [&](std::size_t offset, int length) {
+        commAllReduce<Backend>(h, scope, send + offset, recv + offset, length, cclSum, queue);
+    });
+}
+
 template <DdlaBackend Backend = detail::local_backend_v, typename T>
 inline void commReduceSum(const DdlaHandle_t& h, CommScope scope,
                           const T* send, T* recv, std::size_t count, int root, void* queue = nullptr)
 {
     // Bound MPI counts and CCL real-component counts without allocating a
     // global reduction buffer. Only the root's output is defined afterwards.
-    for (std::size_t offset = 0; offset < count; ) {
-        const int length = static_cast<int>(std::min(count - offset, std::size_t(INT_MAX / 2)));
+    detail::for_each_reduction_chunk(count, [&](std::size_t offset, int length) {
         communicator<Backend>(h).reduce_sum(h, scope, send + offset, recv + offset, length,
                                              detail::mpi_datatype<T>(), sizeof(T), root, queue);
-        offset += length;
-    }
+    });
 }
 
 template <DdlaBackend Backend = detail::local_backend_v, typename T>

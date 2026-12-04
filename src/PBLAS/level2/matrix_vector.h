@@ -32,13 +32,9 @@ void unpack(const DdlaHandle_t& h, View x, int n, T* X, const T* buf)
 }
 
 template <DdlaBackend B, typename T>
-void sum_vector(const DdlaHandle_t& h, T* buf, int n)
+void sum_vector(const DdlaHandle_t& h, T* buf, std::size_t count)
 {
-    for (int k = 0; k < n; ) {
-        const int w = std::min(n - k, INT_MAX / 2);
-        commAllReduce<B>(h, CommScope::Grid, buf + k, buf + k, w, cclSum);
-        k += w;
-    }
+    commAllReduceSum<B>(h, CommScope::Grid, buf, buf, count);
 }
 
 template <typename F>

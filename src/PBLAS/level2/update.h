@@ -8,6 +8,20 @@ struct UpdateTile {
     int row, col, rows, cols;
 };
 
+template <DdlaBackend B, typename T>
+bool combine_update_vectors(const DdlaHandle_t& h, int m, int n)
+{
+    if (h->node_ranks != h->nprocs) return false;
+    // On-node host MPI can switch protocols at 4 KiB. Preserve two short
+    // messages when only their concatenation would cross that boundary.
+    constexpr int small = 4096 / sizeof(T);
+    if constexpr (B == DdlaBackend::CPU)
+        return std::size_t(m) + n < small || std::max(m, n) >= small;
+    // Small CCL messages benefit from a single launch. Keep the two existing
+    // calls for larger payloads and the per-vector buffer bound for host staging.
+    return h->communication() == DdlaCommunication::CCL && std::max(m, n) < small;
+}
+
 template <DdlaBackend B, bool SameInput = false, typename T, typename Tile>
 void run_update(const DdlaHandle_t& h, const Update<T>& call, T* work, char triangle, Tile apply)
 {
@@ -22,10 +36,14 @@ void run_update(const DdlaHandle_t& h, const Update<T>& call, T* work, char tria
     T* xp = work;
     T* yp = SameInput ? xp : xp + m;
     pack(h, x, m, X, xp);
-    sum_vector<B>(h, xp, m);
-    if constexpr (!SameInput) {
+    if constexpr (SameInput) {
+        sum_vector<B>(h, xp, m);
+    } else {
+        const bool combine = combine_update_vectors<B, T>(h, m, n);
+        if (!combine) sum_vector<B>(h, xp, m);
         pack(h, y, n, Y, yp);
-        sum_vector<B>(h, yp, n);
+        if (combine) sum_vector<B>(h, xp, std::size_t(m) + n);
+        else sum_vector<B>(h, yp, n);
     }
     tiles(h, a, m, n, triangle, [&](int r, int c, int mr, int nc, std::size_t offset) {
         apply(UpdateTile{r, c, mr, nc}, xp, 1, yp, 1, A + offset, lda);
