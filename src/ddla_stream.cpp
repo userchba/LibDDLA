@@ -187,8 +187,15 @@ int DdlaStream::getLocalDevice(MPI_Comm local_comm) const
     if (backend == DdlaBackend::CPU) return 0;
 #if DDLA_HAS_GPU
     int count = 0;
-    GPU_CHECK(gpuGetDeviceCount(&count));
-    if (count == 0) throw std::runtime_error("ddla: no GPU devices available");
+    const auto status = gpuGetDeviceCount(&count);
+    int available = status == gpuSuccess && count > 0;
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, &available, 1, MPI_INT, MPI_MIN, local_comm));
+    // Device discovery is rank-local and must finish before any rank splits
+    // the communicator to determine its device number.
+    if (!available) {
+        GPU_CHECK(status);
+        throw std::runtime_error("ddla: an MPI rank has no available GPU device");
+    }
     int world_compare = MPI_UNEQUAL;
     MPI_CHECK(MPI_Comm_compare(local_comm, MPI_COMM_WORLD, &world_compare));
     const bool spans_world = world_compare != MPI_UNEQUAL;
@@ -203,13 +210,18 @@ int DdlaStream::getLocalDevice(MPI_Comm local_comm) const
         if (process_device < 0) process_device = world_device;
         return process_device;
     }
+    const int launcher_rank = process_device >= 0 ? -1 : launcher_node_rank();
+    int needs_node_rank = process_device < 0 && launcher_rank < 0;
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, &needs_node_rank, 1, MPI_INT, MPI_MAX, local_comm));
+    // The device cache and launcher environment are process-local. Enter a
+    // fallback split together even if only one rank needs its result.
+    const int fallback_rank = needs_node_rank ? node_rank_in(local_comm, 0) : 0;
     if (process_device >= 0) return process_device;
-    const int launcher_rank = launcher_node_rank();
     if (launcher_rank >= 0) {
         process_device = launcher_rank % count;
         return process_device;
     }
-    return node_rank_in(local_comm, 0) % count;
+    return fallback_rank % count;
 #else
     (void)local_comm;
     throw std::runtime_error("ddla: GPU resources unavailable in this build");
@@ -245,8 +257,18 @@ void DdlaStream::init(int rows, int cols, MPI_Comm comm_group, char order)
     const DdlaBackend saved_backend = backend;
     clean();
     backend = saved_backend;
-    if (backend == DdlaBackend::GPU) set_local_device(getLocalDevice(comm_group));
-    else local_device = 0;
+    if (backend == DdlaBackend::GPU) {
+        const int device = getLocalDevice(comm_group);
+        std::exception_ptr bind_error;
+        try { set_local_device(device); }
+        catch (...) { bind_error = std::current_exception(); }
+        int failed = bind_error ? 1 : 0;
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, comm_group));
+        if (bind_error) std::rethrow_exception(bind_error);
+        if (failed) throw std::runtime_error("ddla: GPU device binding failed on another rank");
+    } else {
+        local_device = 0;
+    }
     major = order;
     MPI_CHECK(MPI_Comm_dup(comm_group, &comm));
     MPI_CHECK(MPI_Comm_rank(comm, &myid));
