@@ -1,6 +1,7 @@
 #pragma once
 
 #include "matrix_vector.h"
+#include "BLAS/blas_impl.h"
 
 namespace ddla::pblas_level2 {
 
@@ -51,15 +52,15 @@ void run_self_adjoint(const DdlaHandle_t& h, const Product<T>& call, T* work)
     const T& alpha = call.alpha;
     run_product<B>(h, call, work, uplo,
         [&](const T* A, int lda, const T* x, int incx, T* y, int incy) {
-            hemv<B, T>(h, uplo, call.n, alpha, A, lda, x, incx, call.beta, y, incy);
+            blas_impl::hemv_run<B, T>(h, uplo, call.n, alpha, A, lda, x, incx, call.beta, y, incy);
         },
         [&](int r, int c, int mr, int nc, const T* A, int lda,
             const T* input, T* partial, T*) {
             if (r == c) {
-                hemv<B, T>(h, uplo, mr, alpha, A, lda, input + r, 1, T(1), partial + r, 1);
+                blas_impl::hemv_run<B, T>(h, uplo, mr, alpha, A, lda, input + r, 1, T(1), partial + r, 1);
             } else {
-                gemv<B, T>(h, 'C', mr, nc, alpha, A, lda, input + r, 1, T(1), partial + c, 1);
-                gemv<B, T>(h, 'N', mr, nc, alpha, A, lda, input + c, 1, T(1), partial + r, 1);
+                blas_impl::gemv_run<B, T>(h, 'C', mr, nc, alpha, A, lda, input + r, 1, T(1), partial + c, 1);
+                blas_impl::gemv_run<B, T>(h, 'N', mr, nc, alpha, A, lda, input + c, 1, T(1), partial + r, 1);
             }
         });
 }

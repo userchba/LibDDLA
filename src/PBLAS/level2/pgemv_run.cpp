@@ -10,11 +10,11 @@ void pgemv_run(const DdlaHandle_t& h, const Product<T>& call, T* work)
     const T& alpha = call.alpha;
     run_product<B>(h, call, work, 'G',
         [&](const T* A, int lda, const T* x, int incx, T* y, int incy) {
-            gemv<B, T>(h, trans, call.m, call.n, alpha, A, lda, x, incx, call.beta, y, incy);
+            blas_impl::gemv_run<B, T>(h, trans, call.m, call.n, alpha, A, lda, x, incx, call.beta, y, incy);
         },
         [&](int r, int c, int mr, int nc, const T* A, int lda,
             const T* input, T* partial, T*) {
-            gemv<B, T>(h, trans, mr, nc, alpha, A, lda, input + (trans == 'N' ? c : r), 1,
+            blas_impl::gemv_run<B, T>(h, trans, mr, nc, alpha, A, lda, input + (trans == 'N' ? c : r), 1,
                        T(1), partial + (trans == 'N' ? r : c), 1);
         });
 }
