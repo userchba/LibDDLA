@@ -5,7 +5,6 @@
 #include "helpers.h"
 
 #include <algorithm>
-#include <climits>
 #include <stdexcept>
 
 namespace ddla::pblas_level2 {
@@ -19,15 +18,6 @@ struct View {
 
     bool row_vector() const { return inc == d[DDLA_M_]; }
     int stride() const { return row_vector() ? d[DDLA_LLD_] : 1; }
-
-    void validate(const DdlaHandle_t& h) const
-    {
-        // The shared num_loc and indxg2l helpers use int for the block cycle.
-        if (d && (static_cast<long long>(d[DDLA_MB_]) * h->nprows_ > INT_MAX ||
-                  static_cast<long long>(d[DDLA_NB_]) * h->npcols_ > INT_MAX))
-            throw std::overflow_error("PBLAS level 2: block cycle exceeds int capacity");
-        check_desc(d, h);
-    }
 
     void check_region(const DdlaHandle_t& h, int m, int n, const void* data, bool used) const
     {
@@ -67,7 +57,7 @@ struct View {
     {
         const int lr = indxg2l(i - 1 + r, d[DDLA_MB_], h->nprows_);
         const int lc = indxg2l(j - 1 + c, d[DDLA_NB_], h->npcols_);
-        return lr + std::size_t(lc) * d[DDLA_LLD_];
+        return local_matrix_offset(lr, lc, d[DDLA_LLD_]);
     }
 
     template <typename F>

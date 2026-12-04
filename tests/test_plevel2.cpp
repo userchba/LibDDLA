@@ -215,8 +215,14 @@ void argument_checks(DdlaHandle_t h)
 {
     if (indxg2p(std::numeric_limits<int>::max() - 1, 1, 2, 3) != 2)
         throw std::runtime_error("wrong owner for a large global index");
+    const int large_block = 1 << 30;
+    if (num_loc(1, large_block, 0, 0, 4) != 1 ||
+        num_loc(1, large_block, 3, 0, 4) != 0 ||
+        indxg2l(large_block + 1, large_block, 4) != 1 ||
+        indxl2g(1, large_block, 0, 3, 4) != large_block + 1)
+        throw std::runtime_error("incorrect large block-cycle mapping");
     int d[DDLA_DLEN_];
-    DDLA_CHECK(ddlaDescInit(d, h, 1, 1, 2, 3, 0, 0));
+    DDLA_CHECK(ddlaDescInit(d, h, 1, 1, large_block, large_block, 0, 0));
     const bool owns = h->myprow_ == 0 && h->mypcol_ == 0;
     ddla::vector<double> a(h, owns ? 3 : 0);
     double* A = a.data();
@@ -230,6 +236,12 @@ void argument_checks(DdlaHandle_t h)
     pgemv<double>(h,'N',1,1,1.,A,1,1,d,x,1,1,d,1,1.,y,1,1,d,1);
     const auto result = download(h,y,owns ? 1 : 0);
     require_close(h,"null operands on empty ranks",owns ? std::abs(result[0] - 10.) : 0.,0.);
+    double dot = 0;
+    pdot<double>(h, 1, A, 1, 1, d, 1, x, 1, 1, d, 1, dot);
+    require_close(h, "PDOT with an oversized block cycle", std::abs(dot - 6.), 0.);
+    pger<double>(h,1,1,1.,x,1,1,d,1,y,1,1,d,1,A,1,1,d);
+    const auto updated = download(h,A,owns ? 1 : 0);
+    require_close(h,"two-input update on empty owners",owns ? std::abs(updated[0] - 32.) : 0.,0.);
     auto rejects = [&](const char* name, auto call) {
         bool caught = false;
         try { call(); } catch (const std::exception&) { caught = true; }

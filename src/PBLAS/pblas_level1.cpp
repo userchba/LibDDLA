@@ -1,30 +1,9 @@
 #include "pblas_level1_impl.h"
-#include <climits>
 
 namespace ddla::level1_impl
 {
-namespace
-{
-void descriptor_capacity(const DdlaHandle_t& h, const int* d)
-{
-    if (!d || d[DDLA_DTYPE_] != DDLA_BLOCK_CYCLIC_2D || d[DDLA_M_] < 0 || d[DDLA_N_] < 0 ||
-        d[DDLA_MB_] <= 0 || d[DDLA_NB_] <= 0 || h->nprows_ < 1 || h->npcols_ < 1 ||
-        d[DDLA_RSRC_] < 0 || d[DDLA_RSRC_] >= h->nprows_ || d[DDLA_CSRC_] < 0 ||
-        d[DDLA_CSRC_] >= h->npcols_)
-        return;
-    auto axis = [](int length, int block, int source, int p) {
-        return static_cast<long long>(block) * p <= INT_MAX &&
-               static_cast<long long>(std::max(0, length - 1)) / block + source <= INT_MAX &&
-               2LL * p - 1 - source <= INT_MAX;
-    };
-    if (!axis(d[DDLA_M_], d[DDLA_MB_], d[DDLA_RSRC_], h->nprows_) ||
-        !axis(d[DDLA_N_], d[DDLA_NB_], d[DDLA_CSRC_], h->npcols_))
-        throw std::overflow_error("PBLAS Level1: descriptor indexing exceeds int capacity");
-}
-} // namespace
 View geometry(const DdlaHandle_t& h, int n, int ix, int jx, const int* d, int inc)
 {
-    descriptor_capacity(h, d);
     check_desc(d, h);
     View v;
     v.row = inc == d[DDLA_M_];
@@ -53,8 +32,8 @@ View geometry(const DdlaHandle_t& h, int n, int ix, int jx, const int* d, int in
     if (v.fixed_owner == fixed_me) {
         v.count = num_loc(v.start + n, v.block, v.coordinate, v.source, v.processes) - v.first;
         const int fixed_local = indxg2l(v.fixed, fixed_block, fixed_processes);
-        v.offset = v.row ? std::size_t(fixed_local) + std::size_t(v.first) * d[DDLA_LLD_]
-                         : std::size_t(v.first) + std::size_t(fixed_local) * d[DDLA_LLD_];
+        v.offset = v.row ? local_matrix_offset(fixed_local, v.first, d[DDLA_LLD_])
+                         : local_matrix_offset(v.first, fixed_local, d[DDLA_LLD_]);
     }
     return v;
 }

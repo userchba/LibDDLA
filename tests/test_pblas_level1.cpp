@@ -1,5 +1,6 @@
 #include "api_grid_test_common.h"
 #include "ddla_stream.h"
+#include "ddla_desc.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -12,6 +13,8 @@ using namespace ddla;
 using namespace api_grid_test;
 namespace
 {
+static_assert(local_matrix_offset(11, 50000, 50000) == 2500000011ULL,
+              "padded vector offsets must remain representable beyond INT_MAX");
 template <class T> using Real = typename real_type<T>::type;
 template <class T> constexpr bool complex_v = !std::is_arithmetic_v<T>;
 template <class T> T scalar(double re, double im = 0)

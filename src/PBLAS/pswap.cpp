@@ -164,8 +164,8 @@ void pswap_run(const DdlaHandle_t& handle, int N,
         const int ib_loc = num_loc(ib, array_descB[DDLA_MB_], myprow, array_descB[DDLA_RSRC_], nprows);
         const int jb_loc = num_loc(jb, array_descB[DDLA_NB_], mypcol, array_descB[DDLA_CSRC_], npcols);
 
-        const size_t a_offset = ia_loc + ja_loc * array_descA[DDLA_LLD_];
-        const size_t b_offset = ib_loc + jb_loc * array_descB[DDLA_LLD_];
+        const std::size_t a_offset = local_matrix_offset(ia_loc, ja_loc, array_descA[DDLA_LLD_]);
+        const std::size_t b_offset = local_matrix_offset(ib_loc, jb_loc, array_descB[DDLA_LLD_]);
 
         // The exchange buffers, in the order pswap_workspace_size counts them.
         const std::size_t temp_len = exchange_length(handle, array_descA);

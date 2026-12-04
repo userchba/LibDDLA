@@ -19,9 +19,9 @@ void check(const DdlaHandle_t& h, Op op, char& uplo, char& trans, char& diag, in
         uplo = detail::check_uplo(uplo);
         trans = detail::check_trans(trans);
         diag = detail::check_diag(diag);
-        a.validate(h);
-        x.validate(h);
-        y.validate(h);
+        check_desc(a.d, h);
+        check_desc(x.d, h);
+        check_desc(y.d, h);
         const bool active = m && n, product = active && alpha != T(0);
         a.check_region(h, m, n, A, product);
         const int nx = update || trans != 'N' ? m : n;
