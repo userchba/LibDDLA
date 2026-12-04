@@ -323,6 +323,38 @@ R scalar_reduction(const DdlaHandle_t& h, const View& v, const T* x, Local&& loc
     return value;
 }
 
+template <Operation Op, DdlaBackend B, class T>
+void distributed_dot(const DdlaHandle_t& h, int n, const T* x, int ix, int jx, const int* dx,
+                     int incx, const T* y, int iy, int jy, const int* dy, int incy, T& result)
+{
+    const auto p = check<B, T>(h, Op, n, x, ix, jx, dx, incx, y, iy, jy, dy, incy, true);
+    if (!n) {
+        result = T(0);
+        return;
+    }
+    const auto local_dot = [&](const T* aligned_x, int stride_x) {
+        return scalar_reduction<B, T, T>(h, p[1], y,
+            [&](int count, const T* local_y, int stride_y, T* out) {
+                if constexpr (Op == Dotu)
+                    dotu<B, T>(h, count, aligned_x, stride_x, local_y, stride_y, out);
+                else
+                    dotc<B, T>(h, count, aligned_x, stride_x, local_y, stride_y, out);
+            });
+    };
+
+    T local;
+    if (colocated(h, n, p[0], p[1])) {
+        local = local_dot(data(x, p[0]), p[0].stride);
+    } else {
+        Exchange<B, T> aligned(h, n, p[0], p[1]);
+        aligned.execute(h, x);
+        local = local_dot(aligned.aligned.data(), 1);
+    }
+    T total{};
+    MPI_CHECK(MPI_Allreduce(&local, &total, 1, detail::mpi_datatype<T>(), MPI_SUM, h->comm));
+    result = total;
+}
+
 template <DdlaBackend B, class T>
 void extreme(const DdlaHandle_t& h, bool maximum, int n, const T* x, int ix, int jx, const int* dx,
              int incx, T& value, int& index)
