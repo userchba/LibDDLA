@@ -1,5 +1,6 @@
 #ifndef DDLA_LDLT_DISTRIBUTED_H
 #define DDLA_LDLT_DISTRIBUTED_H
+#include "BLAS/blas_impl.h"
 #include "BLAS/gemmt_impl.h"
 #include "BLAS/hemmt_impl.h"
 #include "PBLAS/pgeadd_impl.h"
@@ -128,7 +129,7 @@ void diagonal_divide(const DdlaHandle_t& h, int rows, int cols, const T* d, int 
         for (int j = 0; j < cols; ++j) {
             const T value = d[j + std::size_t(j) * ldd];
             const T pivot = H ? T(std::real(value)) : value;
-            blas_impl::scal_run<B, T>(h, rows, T(1) / pivot, l + std::size_t(j) * ldl, 1);
+            blas_impl::rscl_run<B, T>(h, rows, pivot, l + std::size_t(j) * ldl, 1);
         }
     }
     else
@@ -176,7 +177,7 @@ void normalize_columns(const DdlaHandle_t& h, int first, int count, int current,
             DDLA_CHECK(ddlaMemcpy(h, l0 + first, w0 + first, std::size_t(count) * sizeof(T)));
             const T d = H ? T(std::real(w0[current])) : w0[current];
             if (d != T(0))
-                blas_impl::scal_run<B, T>(h, count, T(1) / T(d), l0 + first, 1);
+                blas_impl::rscl_run<B, T>(h, count, d, l0 + first, 1);
             l0[current] = T(d);
         }
         else

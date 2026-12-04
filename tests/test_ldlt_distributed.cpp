@@ -64,6 +64,38 @@ template <class T> void check_tiny_pivots(DdlaHandle_t h)
         }
     }
 }
+// One-by-one diagonal blocks force the no-pivot factorization to divide the
+// off-diagonal column on a separate panel. Both factors have L(1,0) = 1/2.
+template<class T> void check_tiny_factor(DdlaHandle_t h)
+{
+    const double tiny = std::ldexp(1.0, -1030);
+    const T d = number<T>(tiny, tiny);
+    int desc[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(desc, h, 2, 2, 1, 1, 0, 0));
+    for (char uplo : {'L', 'U'}) {
+        const int first = uplo == 'L' ? 0 : 1;
+        auto matrix = make_local<T>(h, desc, [&](int i, int j) {
+            if (i == j) return i == first ? d : T(1);
+            return j == first ? d * 0.5 : T(0);
+        });
+        DeviceBuffer<T> a(h, matrix.size());
+        for (bool pivoted : {false, true}) {
+            upload(h, a.ptr, matrix);
+            int piv[2], info = -1;
+            if (pivoted)
+                psytrf<T>(h, uplo, 2, a.ptr, desc, piv, info);
+            else
+                psytrf_nopiv<T>(h, uplo, 2, a.ptr, desc, info);
+            const auto out = download(h, a.ptr, matrix.size());
+            require_close(h, "tiny LDLT factor info", std::abs(info), 0);
+            require_close(h, "tiny LDLT factor multiplier",
+                          local_max_error<T>(h, desc, out, [&](int i, int j) {
+                              if (i == j) return i == first ? d : T(1) - d * 0.25;
+                              return j == first ? T(0.5) : T(0);
+                          }), 0);
+        }
+    }
+}
 template<class T> void check_pair_range(DdlaHandle_t h)
 {
     using R = typename real_type<T>::type;
@@ -648,6 +680,10 @@ int main(int argc, char **argv)
                 typed(std::complex<double>{});
             if (n < 0)
             {
+                if constexpr (B == DdlaBackend::CPU) {
+                    check_tiny_factor<double>(h);
+                    check_tiny_factor<std::complex<double>>(h);
+                }
                 check_tiny_pivots<double>(h);
                 check_tiny_pivots<std::complex<double>>(h);
                 check_pair_range<float>(h);
