@@ -22,6 +22,7 @@
 #include "ddla_stream.h"
 #include "ddla_desc.h"
 #include "mpi_datatype.h"
+#include "QR/qr_tau.h"
 #include "pgesvd_workspace.h"
 #include "gesvd_local.h"
 #include "check_agree.h"
@@ -265,15 +266,8 @@ void shape_run(const DdlaHandle_t& h,const PgesvdPlan& p,detail::DcHostTeam* tea
     if(wide)adjoint_panels<B,T>(h,p.n,p.k,a,p.descA.data(),factor,qd,base+fbytes,bytes-fbytes,hw,rest_h);
     qr_impl::pgeqrf_run<B,T>(h,'U',p.qr_inplace,long_dimension,p.k,factor,qd,tau,
         base+fbytes,bytes-fbytes,hw,rest_h);
-    if(apply) {
-        std::fill_n(complete_tau,p.k,T(0));
-        for(int j=0;j<int(local_tau);++j) {
-            const int global=indxl2g(j,qd[DDLA_NB_],h->mypcol_,qd[DDLA_CSRC_],h->npcols_);
-            if(global<p.k)complete_tau[global]=tau[j];
-        }
-        // tau lives in HOST memory even for GPU handles; do not pass it to CCL.
-        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,complete_tau,p.k,detail::mpi_datatype<T>(),MPI_SUM,h->row_comm));
-    }
+    if (apply)
+        qr_impl::replicate_tau(h, p.k, qd[DDLA_NB_], qd[DDLA_CSRC_], tau, complete_tau);
     T* r=reinterpret_cast<T*>(base+fbytes);
     extract_upper_r(h,p.k,factor,qd,r,p.descR.data());
     const std::size_t rbytes=shape_bytes<T>(matrix_elements(h,p.descR.data()));

@@ -10,7 +10,7 @@
 #include "helpers.h"
 #include "host_parallel.h"
 #include "instantiate.h"
-#include "mpi_datatype.h"
+#include "QR/qr_tau.h"
 #include "plan_util.h"
 #include "require_backend.h"
 #include <algorithm>
@@ -642,11 +642,7 @@ bool orthogonalize(const DdlaHandle_t &h, const Plan &p, Resources<T> &r, T *ori
             ++count.qr_retries;
             continue;
         }
-        std::fill(r.tau.begin(), r.tau.end(), T(0));
-        for (int j = 0; j < p.columns; ++j)
-            r.tau[global_index(j, p.bq, p.c, p.pc)] = r.local_tau[j];
-        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, r.tau.data(), p.q, detail::mpi_datatype<T>(), MPI_SUM,
-                                h->row_comm));
+        qr_impl::replicate_tau(h, p.q, p.bq, p.basis[DDLA_CSRC_], r.local_tau.data(), r.tau.data());
         transform<B>(h, p, r, output, static_cast<const T *>(nullptr), 0);
         int info = 0;
         punmbr_run<B, T>(h, p.apply, reflectors, p.basis.data(), r.tau.data(), output,
