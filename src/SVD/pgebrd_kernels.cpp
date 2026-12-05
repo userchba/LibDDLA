@@ -257,11 +257,10 @@ __global__ void __launch_bounds__(kBrdThreads) brd_mv_kernel(const MvArgsR<rt> a
         rt ar = rt(0), ai = rt(0);
         if (valid) {
             const rt sg = op.scalex ? a.sigma[0] : rt(1);
-            const rt* mc = op.M + static_cast<long long>(j) * op.ld;
             #pragma unroll 4
             for (int i = lane; i < op.nrow; i += 32) {
                 const rt* xp = op.x + static_cast<long long>(i) * op.incx;
-                const rt* mp = mc + static_cast<long long>(i) * W;
+                const rt* mp = op.M + static_cast<long long>(j) * op.ld + static_cast<long long>(i) * W;
                 if constexpr (Cplx) {
                     const rt xr = xp[0] * sg, xi = xp[1] * sg;
                     const rt mr = mp[0], mi = mp[1];
@@ -293,11 +292,10 @@ __global__ void __launch_bounds__(kBrdThreads) brd_mv_kernel(const MvArgsR<rt> a
         rt ar = rt(0), ai = rt(0);
         if (row < op.nout) {
             const rt sg = op.scalex ? a.sigma[0] : rt(1);
-            const rt* mp = op.M + static_cast<long long>(row) * W;
             #pragma unroll 4
             for (int j = w; j < op.ncol; j += 4) {
                 const rt* xp = op.x + static_cast<long long>(j) * op.incx;
-                const rt* mq = mp + static_cast<long long>(j) * op.ld;
+                const rt* mq = op.M + static_cast<long long>(j) * op.ld + static_cast<long long>(row) * W;
                 if constexpr (Cplx) {
                     const rt xr = xp[0] * sg;
                     const rt xi = op.conjx ? -(xp[1] * sg) : xp[1] * sg;

@@ -100,7 +100,8 @@ void run_case(const ddla::DdlaHandle_t& handle, const CaseGeom& g, const std::st
     std::vector<T> tq(static_cast<std::size_t>(std::max(k, 1)), T(0));
     std::vector<T> tp(static_cast<std::size_t>(std::max(k, 1)), T(0));
     int info = -1;
-    call_pgebrd<T>(handle, m, n, d_A.ptr, desc, d.data(), e.data(), tq.data(), tp.data(), info);
+    T* const active_A = ddla_test::m_loc(handle, desc) && ddla_test::n_loc(handle, desc) ? d_A.ptr : nullptr;
+    call_pgebrd<T>(handle, m, n, active_A, desc, d.data(), e.data(), tq.data(), tp.data(), info);
     check_ddla_sync(handle);
     int ginfo = -1;
     MPI_Allreduce(&info, &ginfo, 1, MPI_INT, MPI_MAX, comm);
@@ -305,6 +306,7 @@ void check_pgebrd(const ddla::DdlaHandle_t& handle)
         {9, 7, 1, 2, 0, 0, 9, 7},           // mb = 1
         {1, 5, 2, 2, 0, 0, 1, 5},           // m = 1
         {5, 1, 2, 2, 0, 0, 5, 1},           // n = 1
+        {2, 2, 2, 2, pr, pc, 2, 2},       // all data on the last grid rank
         {2, 2, 1, 1, 0, 0, 2, 2},           // tiny, one element per block
         {0, 5, 2, 2, 0, 0, 0, 5},           // m = 0
         {5, 0, 2, 2, 0, 0, 5, 0},           // n = 0

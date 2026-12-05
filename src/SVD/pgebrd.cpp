@@ -428,10 +428,10 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
             const int nt = mloc - r1;                          // tail rows strictly below it
             const int nq = with_y ? nloc - q0 : 0;             // Y columns of this rank
             const int kw = with_y ? ny + nx_ : 0;              // produced (V,X)/(Y,Ur) columns the corrections ride on
-            T* const acol = A + static_cast<std::size_t>(lc) * lld;
             T* const vcol = vcol_of(i);
             const bool owner = (mypcol == pcc);
             const bool anchor = (myprow == pr0);
+            T* const acol = owner && nr > 0 ? A + std::size_t(lc) * lld : nullptr;
             if (!ride_in) {
                 // owner: A(g0:, c) -= (V,X)(g0:, :ny+nx_) * (Y,Ur)(c, :ny+nx_)^H (ONE GEMM), then the
                 // updated column goes into the V slot; ONE Row bcast hands the UNSCALED column (anchor
@@ -461,9 +461,11 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
             if (with_y) {
                 // p2 = A^H x~, p3 = (V,X)^H x~ over the tail; p1 = conj(A(g0, gy:)), p4 = conj(VX(g0, :kw))
                 // on the anchor's process row (the e_anchor terms of A^H v and (V,X)^H v), 0 elsewhere.
-                mv.op[0] = op_t(A + r1 + static_cast<std::size_t>(q0) * lld, lld, nt, nq, vcol + r1, p2);
+                mv.op[0] = op_t(nt && nq ? A + r1 + std::size_t(q0) * lld : nullptr,
+                                lld, nt, nq, vcol + r1, p2);
                 mv.op[1] = op_t(VX + r1, ldv, nt, kw, vcol + r1, p3);
-                mv.op[2] = op_fill(p1, nq, A + r0 + static_cast<std::size_t>(q0) * lld, lld, anchor ? 2 : 3);
+                mv.op[2] = op_fill(p1, nq, anchor && nq ? A + r0 + std::size_t(q0) * lld : nullptr,
+                                   lld, anchor ? 2 : 3);
                 mv.op[3] = op_fill(p4, kw, VX + r0, ldv, anchor ? 2 : 3);
                 if (carry) {
                     // r_partial = conj(A(row, gy:)) - (Y,Ur)(gy:, :kr) * (V,X)(row, :kr)^H, kr = Y_i's
@@ -474,7 +476,7 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
                     const int lrr = rowown ? indxg2l(rowc, mb, nprows) : 0;
                     const int kr = upper ? 2 * i : 2 * i + 1;
                     mv.op[4] = op_n(pc, nq, YU + q0, ldy, rowown ? kr : 0, VX + lrr, ldv, true, false,
-                                    rowown ? A + lrr + static_cast<std::size_t>(q0) * lld : nullptr, lld,
+                                    rowown && nq ? A + lrr + static_cast<std::size_t>(q0) * lld : nullptr, lld,
                                     true, -1);
                 }
             }
@@ -491,7 +493,7 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
             T* const qc = q4 + kw;
             detail::brd_fold2<T>(handle, reinterpret_cast<const rt*>(reduce_recv), nprows,
                                  vcol + r1, nt, anchor ? vcol + r0 : nullptr,
-                                 owner ? acol + r1 : nullptr, 1, false,
+                                 owner && nt ? acol + r1 : nullptr, 1, false,
                                  (owner && anchor) ? acol + r0 : nullptr,
                                  vcol + mloc, vcol + mloc + 1,
                                  with_y ? ycol_of(i) + q0 : nullptr, nq, q1, q2, q3, q4, kw,
@@ -552,10 +554,11 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
             if (with_x) {
                 // p2 = A r~, p3 = (Y,Ur)^H r~ over the tail; p1 = A(gx:, g0), p4 = conj(YU(g0, :kw)) on the
                 // anchor's process column (the e_anchor terms of A u and (Y,Ur)^H u), 0 elsewhere.
-                mv.op[0] = op_n(p2, nr, A + r0 + static_cast<std::size_t>(q0 + off) * lld, lld, nt,
+                mv.op[0] = op_n(p2, nr, nr && nt ? A + r0 + std::size_t(q0 + off) * lld : nullptr, lld, nt,
                                 ucol + q0 + off, 1, false, true, nullptr, 1, false, 1);
                 mv.op[1] = op_t(YU + q0 + off, ldy, nt, kw, ucol + q0 + off, p3);
-                mv.op[2] = op_fill(p1, nr, A + r0 + static_cast<std::size_t>(q0) * lld, 1, anchor ? 1 : 3);
+                mv.op[2] = op_fill(p1, nr, anchor && nr ? A + r0 + std::size_t(q0) * lld : nullptr,
+                                   1, anchor ? 1 : 3);
                 mv.op[3] = op_fill(p4, kw, YU + q0, ldy, anchor ? 2 : 3);
                 if (carry) {
                     // x_partial = A(gx:, col) - (V,X)(gx:, :kx) * (Y,Ur)(col, :kx)^H, kx = X_i's slot, on the
@@ -566,7 +569,7 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
                     const int lcx = colown ? indxg2l(colc, nb, npcols) : 0;
                     const int kx = upper ? 2 * i + 1 : 2 * i;
                     mv.op[4] = op_n(pc, nr, VX + r0, ldv, colown ? kx : 0, YU + lcx, ldy, true, false,
-                                    colown ? A + r0 + static_cast<std::size_t>(lcx) * lld : nullptr, 1,
+                                    colown && nr ? A + r0 + static_cast<std::size_t>(lcx) * lld : nullptr, 1,
                                     false, -1);
                 }
             }
@@ -583,7 +586,7 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
             // the complete X column and the carried x vector (the next column half's V slot)
             detail::brd_fold2<T>(handle, reinterpret_cast<const rt*>(reduce_recv), npcols,
                                  ucol + q0 + off, nt, anchor ? ucol + q0 : nullptr,
-                                 owner ? A + lrc + static_cast<std::size_t>(q0 + off) * lld : nullptr, lld, true,
+                                 owner && nt ? A + lrc + static_cast<std::size_t>(q0 + off) * lld : nullptr, lld, true,
                                  (owner && anchor) ? A + lrc + static_cast<std::size_t>(q0) * lld : nullptr,
                                  ucol + nloc, ucol + nloc + 1,
                                  with_x ? xcol_of(i) + r0 : nullptr, nr, q1, q2, q3, q4, kw,
@@ -668,28 +671,29 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
             const int r0 = num_loc(g0, mb, myprow, rsrc, nprows);
             const int r1 = num_loc(g0 + 1, mb, myprow, rsrc, nprows);
             const int lc = indxg2l(c, nb, npcols);
-            T* const acol = A + static_cast<std::size_t>(lc) * lld;
             T* const vcol = vcol_of(i);
             if (mypcol == pcc) {
                 const int nr = mloc - r0;
                 const int nt = mloc - r1;
+                T* const acol = nr ? A + std::size_t(lc) * lld : nullptr;
+                T* const tail = nt ? acol + r1 : nullptr;
                 if (nr > 0 && ny + nx_ > 0)
                     blas_impl::gemm_run<Backend, T>(handle, 'N', adj, nr, 1, ny + nx_, T(-1),
                                      VX + r0, ldv, YU + lc, ldy, T(1), acol + r0, lld);
                 T tq{}; rt beta = rt(0);
                 host_larfg<T>(handle->col_comm, nprows, myprow, pr0,
-                              acol + r1, nt, acol + r0, tq, beta, norm_recv);
+                              tail, nt, myprow == pr0 ? acol + r0 : nullptr, tq, beta, norm_recv);
                 if (myprow == pr0) acol[r0] = T(beta);
                 // copy the tail into the V column (with the anchor at r0)
-                std::copy_n(acol + r1, std::max(0, nt), vcol + r1);
+                if (nt) std::copy_n(tail, nt, vcol + r1);
                 if (myprow == pr0 && r0 < ldv) vcol[r0] = T(1);
                 vcol[mloc] = tq;
                 vcol[mloc + 1] = T(beta);
             }
             // Even an empty local vector carries tau and beta in its padding.
             if (npcols > 1)
-                commBcast<Backend>(handle, CommScope::Row, vcol,
-                                   static_cast<std::size_t>(mloc) + 2, pcc);
+                commBcast<Backend>(handle, CommScope::Row, vcol + r0,
+                                   static_cast<std::size_t>(mloc - r0) + 2, pcc);
         };
 
         auto row_step_cpu = [&](int c, int i, int g0, int nv, int nx_) {
@@ -723,8 +727,8 @@ void pgebrd_run(const DdlaHandle_t& handle,const PgebrdPlan& p,T* A,const int*,
                 ucol[nloc + 1] = T(beta);
             }
             if (nprows > 1)
-                commBcast<Backend>(handle, CommScope::Col, ucol,
-                                   static_cast<std::size_t>(nloc) + 2, prc);
+                commBcast<Backend>(handle, CommScope::Col, ucol + q0,
+                                   static_cast<std::size_t>(nq) + 2, prc);
         };
 
         auto y_step_cpu = [&](int i, int gv, int gy, int ny, int nx_, const T& tq) {
