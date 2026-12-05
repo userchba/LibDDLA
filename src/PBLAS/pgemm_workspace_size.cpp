@@ -162,9 +162,10 @@ std::array<std::size_t,2> stationary_staging_bytes(const DdlaHandle_t& h,bool ke
         }
         pblas::staging_max(bytes,pblas::broadcast_staging_bytes(h,g.k_rows,
             input[DDLA_M_],input[DDLA_N_],0,0,input,thin_bytes));
-        // reduce_sum stages both input and output, even on a singleton scope.
-        const auto reduced=pblas::communication_bytes(std::size_t(g.floc)*p.width,result_bytes);
-        pblas::staging_max(bytes,{reduced,reduced});
+        // HostStagedMPI reduces in place in its first host buffer.
+        const auto chunk=detail::reduction_chunk_size(std::size_t(g.floc)*p.width);
+        const auto reduced=pblas::communication_bytes(chunk,result_bytes);
+        pblas::staging_max(bytes,{reduced,0});
         pblas::staging_max(bytes,pgeadd_impl::pgeadd_staging_bytes(h,g.transpose_output?'T':'N','N',true,beta_is_nonzero,
             p.cm,p.cn,g.transpose_output?p.temporary:p.result,1,1,p.output,1,1,p.output,1,1,result_bytes));
     });
