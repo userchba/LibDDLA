@@ -218,13 +218,7 @@ void distributed_solve(const DdlaHandle_t& h, char u, int n, int nrhs, const T* 
                     }
                     ++i;
                 }
-        // Complex all-reduce can use two real components per entry.
-        for (std::size_t offset = 0; offset < diagonal.size();) {
-            const int count = static_cast<int>(std::min(diagonal.size() - offset, std::size_t(INT_MAX / 2)));
-            T* chunk = diagonal.data() + offset;
-            commAllReduce<Backend>(h, CommScope::Grid, chunk, chunk, count, cclSum);
-            offset += count;
-        }
+        commAllReduceSum<Backend>(h, CommScope::Grid, diagonal.data(), diagonal.data(), diagonal.size());
         DDLA_CHECK(ddlaMemcpy(h, host_d.data(), diagonal.data(), host_d.size() * sizeof(T)));
         DDLA_CHECK(ddlaSynchronize(h));
     }
