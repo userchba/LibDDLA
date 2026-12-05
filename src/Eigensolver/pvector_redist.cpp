@@ -306,17 +306,11 @@ void preduce_add_vectors_run(const DdlaHandle_t& handle,const VectorRedistPlan& 
                 src,std::size_t(p.ld_src)*sizeof(T),std::size_t(sum_rows)*sizeof(T),p.nvc));
         send=packed;
     }
-    // Complex reductions expand each element to two reals in CCL. Keep
-    // every individual count representable in both that path and MPI.
-    constexpr auto max_count=std::size_t(std::numeric_limits<int>::max()/2);
-    if(sum_elements==0)
-        commAllReduce<Backend>(handle,CommScope::Row,send,summed,0,cclSum);
-    for(std::size_t offset=0;offset<sum_elements;) {
-        const auto count=std::min(max_count,sum_elements-offset);
-        commAllReduce<Backend>(handle,CommScope::Row,send+offset,summed+offset,
-            static_cast<int>(count),cclSum);
-        offset+=count;
-    }
+    // Retain the scheduled empty-row collective for this redistribution.
+    if (sum_elements)
+        commAllReduceSum<Backend>(handle, CommScope::Row, send, summed, sum_elements);
+    else
+        commAllReduce<Backend>(handle, CommScope::Row, send, summed, 0, cclSum);
     auto compact=p;compact.ld_src=sum_ld;
     ptranspose_vectors_run<Backend,T>(handle,compact,summed,dst,w,backend_bytes-static_cast<std::size_t>(w-base));
 }
