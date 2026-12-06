@@ -41,6 +41,38 @@ struct GramBlock
     std::size_t offset;
 };
 
+// Per-group geometry shared by execution and the host-staging query.
+struct PanelGroup {
+    Panel panels[3]{};
+    GramBlock pairs[3]{};
+    int count = 0, pair_count = 0, width = 0;
+    std::size_t gram_count = 0;
+};
+
+PanelGroup next_group(const GroupedStage5Plan& plan, int& cursor)
+{
+    const bool forward = plan.trans != 'N';
+    PanelGroup group;
+    group.count = std::min(plan.options.group_cap, forward ? plan.steps - cursor : cursor);
+    const int first = forward ? cursor : cursor - group.count;
+    cursor = forward ? first + group.count : first;
+    for (int j = 0; j < group.count; ++j) {
+        const int slot = first + j;
+        const int start = (slot + 1) * plan.nbw;
+        const int width = std::min(plan.nbw, plan.n - start);
+        const int prefix = start + width - plan.nbw;
+        const int rows = num_loc(prefix, plan.nb, plan.mr, 0, plan.pr);
+        group.panels[j] = Panel{slot, start, width, prefix, rows, std::max(1, rows),
+                                indxg2p(start, plan.nb, 0, plan.pc), group.width};
+        group.width += width;
+        for (int i = 0; i < j; ++i) {
+            group.pairs[group.pair_count++] = GramBlock{i, j, group.gram_count};
+            group.gram_count += std::size_t(group.panels[i].width) * width;
+        }
+    }
+    return group;
+}
+
 #if DDLA_HAS_GPU
 // Copy masked tails/unit anchors and diagonal upper factors in one stream operation.
 // A panel's source block column has one owner; row broadcasts follow this pack.
@@ -102,10 +134,10 @@ __global__ void grouped_pack(
 }
 #endif
 
-// Element counts of V, W, W2, S, G and G2 (carving order). K, the widest
+// Element counts of V, W, S, G and G2 (carving order). K, the widest
 // group's columns, is at most min(group_cap, steps) panel widths.
 void grouped_counts(
-    const GroupedStage5Plan& p, bool compact_single, std::size_t count[6])
+    const GroupedStage5Plan& p, bool compact_single, std::size_t count[5])
 {
     const int panels = std::min(p.options.group_cap, p.steps);
     if (panels == 1) {
@@ -114,19 +146,19 @@ void grouped_counts(
         // compact width for a partial panel, avoiding larger tiny-case scratch.
         const int width = compact_single ? std::min(p.nbw, p.n - p.nbw) : p.nbw;
         count[0] = std::size_t(std::max(1, p.max_rows)) * width;
-        count[1] = count[2] = std::size_t(width) * std::max(1, p.zcols);
-        count[3] = count[4] = count[5] = 0;
+        count[1] = std::size_t(width) * std::max(1, p.zcols);
+        count[2] = count[3] = count[4] = 0;
         return;
     }
-    const auto capacity = std::size_t(std::min(panels * p.nbw, p.n - p.nbw));
+    const auto capacity = std::min(std::size_t(panels) * p.nbw, std::size_t(p.n - p.nbw));
     const auto rows = std::size_t(std::max(1, p.max_rows));
     const auto columns = std::size_t(std::max(1, p.zcols));
     const auto gram =
         std::size_t(panels * (panels - 1) / 2) * std::size_t(p.nbw) * std::size_t(p.nbw);
     count[0] = rows * capacity;
-    count[1] = count[2] = capacity * columns;
-    count[3] = capacity * capacity;
-    count[4] = count[5] = std::max(std::size_t(1), gram);
+    count[1] = capacity * columns;
+    count[2] = capacity * capacity;
+    count[3] = count[4] = std::max(std::size_t(1), gram);
 }
 } // namespace
 
@@ -204,38 +236,31 @@ void grouped_stage5_workspace_size(
     *backend_bytes = 0;
     if (!p.steps)
         return;
-    std::size_t count[6];
+    std::size_t count[5];
     grouped_counts(p, ddlaGetBackend(h) == DdlaBackend::GPU, count);
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 5; ++i)
         if (count[i])
             *backend_bytes += padded_bytes<T>(count[i]);
 }
 
-template<class T>std::array<std::size_t,2> grouped_stage5_staging_bytes(const DdlaHandle_t& h,const GroupedStage5Plan& p)
+template<class T>
+std::array<std::size_t,2> grouped_stage5_staging_bytes(const DdlaHandle_t& h, const GroupedStage5Plan& p)
 {
     std::array<std::size_t,2> high{};
-    if(h->backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI)return high;
-    const bool single=std::min(p.options.group_cap,p.steps)==1,adjoint=p.trans!='N';
-    int cursor=adjoint?0:p.steps;
-    const auto both=[&](std::size_t count){const auto b=pblas::communication_bytes(count,sizeof(T));
-        high[0]=std::max(high[0],b);high[1]=std::max(high[1],b);};
-    while(adjoint?cursor<p.steps:cursor>0){
-        const int count=single?1:std::min(p.options.group_cap,adjoint?p.steps-cursor:cursor);
-        const int lo=adjoint?cursor:cursor-count,hi=lo+count;
-        int K=0,previous=0,rows=0;std::size_t gram=0;
-        for(int j=0;j<count;++j){
-            const int start=(lo+j+1)*p.nbw,width=std::min(p.nbw,p.n-start);
-            rows=num_loc(start+width-p.nbw,p.nb,p.mr,0,p.pr);
-            gram+=std::size_t(previous)*width;previous+=width;K+=width;
-        }
-        const auto ldv=std::size_t(std::max(1,rows));
-        for(int j=0;j<count;++j){
-            const int start=(lo+j+1)*p.nbw,width=std::min(p.nbw,p.n-start);
-            high[0]=std::max(high[0],pblas::communication_bytes(ldv*width,sizeof(T)));
-        }
-        if(single){if(p.pr>1&&p.zcols)both(std::size_t(K)*p.zcols);}
-        else {if(gram)both(gram);both(std::size_t(K)*p.zcols);}
-        cursor=adjoint?hi:lo;
+    if (h->backend != DdlaBackend::GPU || h->communication() != DdlaCommunication::HostStagedMPI)
+        return high;
+    const bool forward = p.trans != 'N';
+    int cursor = forward ? 0 : p.steps;
+    while (forward ? cursor < p.steps : cursor > 0) {
+        const PanelGroup group = next_group(p, cursor);
+        const auto ldv = std::size_t(group.panels[group.count - 1].compact_ld);
+        for (int j = 0; j < group.count; ++j)
+            high[0] = std::max(high[0], pblas::communication_bytes(ldv * group.panels[j].width, sizeof(T)));
+        const auto projection = p.pr > 1 ? std::size_t(group.width) * p.zcols : 0;
+        const int chunk = reduction_chunk_size(std::max(group.gram_count, projection));
+        const auto bytes = pblas::communication_bytes(chunk, sizeof(T));
+        high[0] = std::max(high[0], bytes);
+        high[1] = std::max(high[1], bytes);
     }
     return high;
 }
@@ -260,8 +285,6 @@ void grouped_stage5_run_impl(
     info = 0;
     if (!p.steps)
         return;
-    const auto& options = p.options;
-    const int n = p.n;
     const int nbw = p.nbw;
     const int nb = p.nb;
     const int lldA = p.lldA;
@@ -274,15 +297,14 @@ void grouped_stage5_run_impl(
     const int mc = p.mc;
     const char trans = p.trans;
 
-    std::size_t counts[6];
+    std::size_t counts[5];
     grouped_counts(p, Backend == DdlaBackend::GPU, counts);
     char* work = static_cast<char*>(backend_work);
     T* const V = take<T>(work, counts[0]);
     T* const W = take<T>(work, counts[1]);
-    T* const W2 = take<T>(work, counts[2]);
-    T* const S = counts[3] ? take<T>(work, counts[3]) : nullptr;
-    T* const G = counts[4] ? take<T>(work, counts[4]) : nullptr;
-    T* const G2 = counts[5] ? take<T>(work, counts[5]) : nullptr;
+    T* const S = counts[2] ? take<T>(work, counts[2]) : nullptr;
+    T* const G = counts[3] ? take<T>(work, counts[3]) : nullptr;
+    T* const G2 = counts[4] ? take<T>(work, counts[4]) : nullptr;
     assert(std::size_t(work - static_cast<char*>(backend_work)) <= backend_bytes);
     (void)backend_bytes;
     const bool adjoint = trans != 'N';
@@ -291,32 +313,13 @@ void grouped_stage5_run_impl(
     int cursor = adjoint ? 0 : steps;
     // Workspace is allocated once, before processing the groups.
     while (adjoint ? cursor < steps : cursor > 0) {
-        const int count =
-            SinglePanel ? 1 : std::min(options.group_cap, adjoint ? steps - cursor : cursor);
-        const int lo = adjoint ? cursor : cursor - count;
-        const int hi = lo + count;
-        Panel panels[3]{};
-        GramBlock pairs[3];
-        int K = 0;
-        int pair_count = 0;
-        std::size_t q = 0;
-        for (int j = 0; j < count; ++j) {
-            const int slot = lo + j;
-            const int start = (slot + 1) * nbw;
-            const int width = std::min(nbw, n - start);
-            const int prefix = start + width - nbw;
-            const int rows = num_loc(prefix, nb, mr, 0, pr);
-            panels[j] = Panel{
-                slot, start, width, prefix, rows, std::max(1, rows), indxg2p(start, nb, 0, pc), K};
-            K += width;
-            for (int i = 0; i < j; ++i) {
-                pairs[pair_count++] = GramBlock{i, j, q};
-                q += std::size_t(panels[i].width) * width;
-            }
-        }
+        const PanelGroup group = next_group(p, cursor);
+        const auto& panels = group.panels;
+        const auto& pairs = group.pairs;
+        const int count = group.count;
+        const int K = group.width;
         const int rows = panels[count - 1].rows;
         const int ldv = std::max(1, rows);
-        const std::size_t w_count = std::size_t(K) * zcols;
         if constexpr (Backend == DdlaBackend::CPU) {
             for (int j = 0; j < count; ++j) {
                 const Panel& p = panels[j];
@@ -395,31 +398,8 @@ void grouped_stage5_run_impl(
             }
 #endif
         }
-        if constexpr (SinglePanel) {
-            const T* factor = tmat + std::size_t(panels[0].slot) * nbw * nbw;
-            // Borrow T with its original nbw pitch. CPU preserves the original
-            // W pitch; GPU retains its existing compact partial-panel pitch.
-            // No Gram work, combined factor or identity reduction is needed.
-            const int ldw = Backend == DdlaBackend::CPU ? nbw : K;
-            punmtr_run<Backend, T>(handle,
-                                   'L',
-                                   'U',
-                                   factor_op,
-                                   rows,
-                                   zcols,
-                                   K,
-                                   ldv,
-                                   nbw,
-                                   lldZ,
-                                   ldw,
-                                   pr > 1,
-                                   V,
-                                   factor,
-                                   Z,
-                                   W,
-                                   W2);
-        } else {
-            for (int j = 0; j < pair_count; ++j) {
+        if constexpr (!SinglePanel) {
+            for (int j = 0; j < group.pair_count; ++j) {
                 const GramBlock& g = pairs[j];
                 const Panel& a = panels[g.i];
                 const Panel& b = panels[g.j];
@@ -444,8 +424,7 @@ void grouped_stage5_run_impl(
                     DDLA_CHECK(ddlaMemset(
                         handle, G + g.offset, 0, std::size_t(a.width) * b.width * sizeof(T)));
             }
-            if (q)
-                commAllReduce<Backend>(handle, CommScope::Col, G, G2, int(q), cclSum);
+            commAllReduceSum<Backend>(handle, CommScope::Col, G, G2, group.gram_count);
             int previous = 0;
             for (int j = 0; j < count; ++j) {
                 const Panel& p = panels[j];
@@ -457,7 +436,7 @@ void grouped_stage5_run_impl(
                                 block[r + std::size_t(c) * nbw];
                 }
                 if (previous) {
-                    for (int z = 0; z < pair_count; ++z)
+                    for (int z = 0; z < group.pair_count; ++z)
                         if (pairs[z].j == j) {
                             const Panel& a = panels[pairs[z].i];
                             if constexpr (Backend == DdlaBackend::CPU) {
@@ -508,15 +487,15 @@ void grouped_stage5_run_impl(
                 }
                 previous += p.width;
             }
-
-            punmtr_project_run<Backend, T>(handle, 'L', rows, zcols, K, ldv, lldZ, K, V, Z, W);
-            commAllReduce<Backend>(handle, CommScope::Col, W, W2, int(w_count), cclSum);
-            if (zcols > 0)
-                blas_impl::trmm_run<Backend, T>(
-                    handle, 'L', 'U', factor_op, 'N', K, zcols, T(1), S, K, W2, K);
-            punmtr_update_run<Backend, T>(handle, 'L', rows, zcols, K, ldv, lldZ, K, V, W2, Z);
         }
-        cursor = adjoint ? hi : lo;
+
+        // A single panel borrows its original T. CPU retains the original
+        // projection pitch for partial panels; multi-panel groups use the compact width.
+        const T* factor = SinglePanel ? tmat + std::size_t(panels[0].slot) * nbw * nbw : S;
+        const int ldt = SinglePanel ? nbw : K;
+        const int ldw = SinglePanel && Backend == DdlaBackend::CPU ? nbw : K;
+        punmtr_run<Backend, T>(handle, 'L', 'U', factor_op, rows, zcols, K, ldv, ldt,
+                               lldZ, ldw, pr > 1, V, factor, Z, W, W);
     }
 }
 

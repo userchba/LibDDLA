@@ -127,9 +127,7 @@ template<DdlaBackend B,class T>void punmtr(const DdlaHandle_t& h,char side,char 
 
 #define DDLA_UNMTR_INSTANTIATE(B,T) \
     template void punmtr<B,T>(const DdlaHandle_t&,char,char,char,int,int,int,const T*,int,const T*,int,T*,const int*); \
-    template void detail::punmtr_run<B,T>(const DdlaHandle_t&,char,char,char,int,int,int,int,int,int,int,bool,const T*,const T*,T*,T*,T*); \
-    template void detail::punmtr_project_run<B,T>(const DdlaHandle_t&,char,int,int,int,int,int,int,const T*,const T*,T*); \
-    template void detail::punmtr_update_run<B,T>(const DdlaHandle_t&,char,int,int,int,int,int,int,const T*,const T*,T*)
+    template void detail::punmtr_run<B,T>(const DdlaHandle_t&,char,char,char,int,int,int,int,int,int,int,bool,const T*,const T*,T*,T*,T*)
 DDLA_FOR_EACH_BACKEND_TYPE(DDLA_UNMTR_INSTANTIATE)
 #define DDLA_UNMTR_SIZE(T) \
     template void detail::punmtr_check<T>(const DdlaHandle_t&,DdlaBackend,char,char,char,int,int,int,const T*,int,const T*,int,T*,const int*); \

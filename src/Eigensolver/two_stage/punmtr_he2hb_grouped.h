@@ -69,10 +69,10 @@ GroupedStage5Plan grouped_stage5_check(const DdlaHandle_t&,
                                        const int*,
                                        const GroupedStage5Options&);
 
-// Backend bytes, in carving order: V, W and W2; for multiple-panel groups,
+// Backend bytes, in carving order: V and W; for multiple-panel groups,
 // S (K x K), G and G2 (the Gram blocks), where K is the widest group's columns.
 // A one-panel plan borrows the panel's original T slot. CPU retains the old
-// V (max_rows x nbw), W/W2 (nbw x max(zcols,1)) regions; GPU uses the actual
+// V (max_rows x nbw), W (nbw x max(zcols,1)) regions; GPU uses the actual
 // partial-panel width instead of nbw. No combined factor/Gram regions are needed.
 template <class T>
 void grouped_stage5_workspace_size(const DdlaHandle_t&,
