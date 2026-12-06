@@ -550,7 +550,7 @@ template<class T>std::array<std::size_t,2> pheevd_staging_bytes(const DdlaHandle
     high={pblas::communication_bytes(send,sizeof(T)),pblas::communication_bytes(recv,sizeof(T))};
     pblas::staging_max(high,phe2hb_staging_bytes<T>(h,p.reduction));
     if(p.engine==PheevdEngine::Householder){
-        const auto bytes=pblas::communication_bytes(std::min(phb2st_band_count(p.chase.input),std::size_t(INT_MAX/2)),sizeof(T));
+        const auto bytes=pblas::communication_bytes(detail::reduction_chunk_size(phb2st_band_count(p.chase.input)),sizeof(T));
         high[0]=std::max(high[0],bytes);high[1]=std::max(high[1],bytes);
     }
 #if DDLA_HAS_GPU
