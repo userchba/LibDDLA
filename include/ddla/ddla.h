@@ -2761,8 +2761,9 @@ struct hb2st_rot {
  * Multiple ranks choose one-stage or two-stage from scalar type, order, job,
  * block/grid layout, cached host budget, shared-node topology and GPU support.
  * Eligible multi-rank CPU grids on one node use one-stage for full vectors
- * below order 2048; other multi-rank calls retain two-stage. Nonempty two-stage
- * tuning options (for example DDLA_EIG_NBW) retain their two-stage meaning.
+ * below order 2048. Additional one-stage profiles cover 30-core Hygon CPUs
+ * and selected CUDA/HIP devices. See the README for sizes and layouts.
+ * Nonempty two-stage tuning options (e.g. DDLA_EIG_NBW) select two-stage in auto mode.
  * DDLA_EIGEN_METHOD=one_stage or two_stage forces that explicit method.
  * The selector is read on every call and must agree across the process grid.
  * Invalid values or inconsistent selections throw collectively before either
@@ -2816,8 +2817,9 @@ void pheevd_two_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, i
 /**
  * @brief Direct one-stage Hermitian eigensolver using Householder tridiagonalization.
  *
- * Reads the input triangle selected by UPLO, then uses both halves of A as
- * workspace for full-matrix GEMV/GEMM. A is destroyed in both triangles;
+ * Reads the input triangle selected by UPLO. The reduction usually uses both
+ * halves of A as workspace. Tuned Hygon CPU layouts update the stored triangle.
+ * Callers must treat both triangles of A as destroyed. The
  * padding outside the active leading block remains unchanged unless it
  * overlaps Z.
  * w is a host array on every rank; Z remains distributed in descZ. Supports
