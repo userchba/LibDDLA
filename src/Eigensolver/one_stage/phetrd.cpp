@@ -420,6 +420,19 @@ void form_u(const DdlaHandle_t& h, int n, const T* v, const T* y, const T* tau, 
     }
 }
 
+template<DdlaBackend B, class T>
+void form_distributed_u(const DdlaHandle_t& h, int count, const T* v, const T* y,
+                        const T* tau, T* dot, T* u, CommScope scope, int peers)
+{
+    if (count)
+        blas_impl::dotc_run<B, T>(h, count, v, 1, y, 1, dot);
+    else
+        DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
+    if (peers > 1)
+        commAllReduce<B>(h, scope, dot, dot, 1, cclSum);
+    form_u<B, T>(h, count, v, y, tau, dot, u);
+}
+
 // The one-column QL is a distributed LARFG, rather than a vendor QR
 // factorization with per-call workspaces. Native CCL keeps coefficients on
 // the device; CPU/staged paths exchange robust local norms and endpoints.
@@ -886,12 +899,8 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
             if (pc > 1) commAllReduce<B>(h, lower ? CommScope::Col : CommScope::Row, y, y, nr, cclSum);
             if (pr > 1) commAllReduce<B>(h, lower ? CommScope::Row : CommScope::Col, yc, yc, nc, cclSum);
             transpose_vector<B, T>(h, yc, lc, y, lr, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes, true, true);
-            if (nr)
-                blas_impl::dotc_run<B, T>(h, nr, v, 1, y, 1, dot);
-            else
-                DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
-            if (pr > 1) commAllReduce<B>(h, lower ? CommScope::Row : CommScope::Col, dot, dot, 1, cclSum);
-            form_u<B, T>(h, nr, v, y, tau + j - 1, dot, u);
+            form_distributed_u<B>(h, nr, v, y, tau + j - 1, dot, u,
+                                  lower ? CommScope::Row : CommScope::Col, pr);
             transpose_vector<B, T>(h, u, lr, uc, lc, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes);
         } else {
             if (adjoint_av) {
@@ -903,12 +912,8 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
                     DDLA_CHECK(ddlaMemset(h, y, 0, static_cast<std::size_t>(nc) * sizeof(T)));
                 apply_pending_correction<B>(h, pending, nc, nr, cols, lc, rows, lr, v, dot, y);
                 if (pr > 1) commAllReduce<B>(h, CommScope::Col, y, y, nc, cclSum);
-                if (nc)
-                    blas_impl::dotc_run<B, T>(h, nc, vc, 1, y, 1, dot);
-                else
-                    DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
-                if (pc > 1) commAllReduce<B>(h, CommScope::Row, dot, dot, 1, cclSum);
-                form_u<B, T>(h, nc, vc, y, tau + j - 1, dot, uc);
+                form_distributed_u<B>(h, nc, vc, y, tau + j - 1, dot, uc,
+                                      CommScope::Row, pc);
                 if (nr) {
                     if (mr == mc)
                         DDLA_CHECK(ddlaMemcpy(h, u, uc, static_cast<std::size_t>(nr) * sizeof(T)));
@@ -929,12 +934,8 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
                 // reduction is needed (ELPA's local correction schedule).
                 apply_pending_correction<B>(h, pending, nr, nc, rows, lr, cols, lc, vc, dot, y);
                 if (pc > 1) commAllReduce<B>(h, CommScope::Row, y, y, nr, cclSum);
-                if (nr)
-                    blas_impl::dotc_run<B, T>(h, nr, v, 1, y, 1, dot);
-                else
-                    DDLA_CHECK(ddlaMemset(h, dot, 0, sizeof(T)));
-                if (pr > 1) commAllReduce<B>(h, CommScope::Col, dot, dot, 1, cclSum);
-                form_u<B, T>(h, nr, v, y, tau + j - 1, dot, u);
+                form_distributed_u<B>(h, nr, v, y, tau + j - 1, dot, u,
+                                      CommScope::Col, pr);
                 transpose_vector<B, T>(h, u, lr, uc, lc, j, lower, nb, pr, pc, mr, mc, transpose_work, transpose_bytes);
             }
         }
