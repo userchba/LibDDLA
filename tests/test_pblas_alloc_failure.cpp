@@ -138,9 +138,16 @@ int main(int argc, char** argv)
                     ppotrs<double>(h, 'L', 'L', 'N', n, n, a.data(), a.d, c.data(), c.d);
                 else if (op == "pposv")
                     pposv<double>(h, 'L', 'L', 'N', n, n, a.data(), 1, 1, a.d, c.data(), 1, 1, c.d, info);
-                else if (op == "pswap")
-                    pswap<double>(h, n, a.data(), 1, 1, a.d, 1, c.data(), 1, 1, c.d, 1);
-                else if (op == "pgeqrf")
+                else if (op == "pswap") {
+                    // Put the two segments on different ranks so the swap
+                    // reaches its exchange workspace allocation.
+                    if (size / rows > 1)
+                        pswap<double>(h, n, a.data(), 1, 1, a.d, 1,
+                                      c.data(), 1, c.d[DDLA_NB_] + 1, c.d, 1);
+                    else
+                        pswap<double>(h, n, a.data(), 1, 1, a.d, a.d[DDLA_M_],
+                                      c.data(), c.d[DDLA_MB_] + 1, 1, c.d, c.d[DDLA_M_]);
+                } else if (op == "pgeqrf")
                     pgeqrf<double>(h, n, n, a.data(), a.d, tau.data(), info);
                 else if (op == "pgeqrs")
                     pgeqrs<double>(h, n, n, n, a.data(), a.d, tau.data(), c.data(), c.d, info);
