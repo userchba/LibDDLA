@@ -7,6 +7,7 @@ target_sources(ddla_lib PRIVATE
     ppotri.cpp
     potrf.cpp
     ppotrf.cpp
+    ppstrf.cpp
     potrf_bottom_right.cpp
     potrf_bottom_right_transform.cpp
     ppotrf_bottom_right.cpp

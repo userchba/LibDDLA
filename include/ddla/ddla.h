@@ -1137,6 +1137,34 @@ void ppotrf(
 );
 
 /**
+ * @brief Trace-truncated pivoted Cholesky of a positive semidefinite matrix.
+ *
+ * Reads the selected triangle ('L' or 'U') of the leading n-by-n block of A,
+ * a real symmetric or complex Hermitian matrix on the handle's 2D grid.
+ * A is preserved. Produces A ~= L * L^H in the original row order. The
+ * algorithm stops when the residual trace is <= trace_tol or max_rank
+ * columns have been accepted. trace_tol is a nonnegative absolute tolerance.
+ *
+ * Divide n rows among P communicator ranks in contiguous slabs: rank p
+ * owns floor(n/P) + (p < n%P) rows starting at p*floor(n/P) + min(p,n%P).
+ * L is an ldl-by-max_rank backend buffer in column-major order, with
+ * ldl >= max(1, local rows). Only the first rank columns and their active
+ * rows are written. A and L may not alias. With P=1, L has all n rows.
+ *
+ * piv is a host array of max_rank entries on every rank. The first rank
+ * entries are the one-based original indices in selection order. Equal
+ * residual pivots are chosen in order of increasing original index.
+ * rank and residual_trace are replicated host outputs. info is zero on a
+ * normal stop, including at max_rank even if residual_trace > trace_tol.
+ * A detected invalid residual gives info=rank+1 and residual_trace=NaN.
+ * The routine assumes finite PSD input and does not certify that property.
+ */
+template <typename T>
+void ppstrf(const DdlaHandle_t& handle, char uplo, int n, const T* A, const int* descA,
+            int max_rank, T* L, int ldl, double trace_tol, int* piv,
+            int& rank, double& residual_trace, int& info);
+
+/**
  * @brief Single-GPU Cholesky factorization from the bottom-right corner.
  *
  * With uplo='U', computes A = U * U^H and overwrites the upper triangle with

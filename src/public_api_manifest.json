@@ -3765,6 +3765,7 @@
     "public_concrete_specializations"
   ],
   "manual_public_templates": [
-    "pstedc"
+    "pstedc",
+    "ppstrf"
   ]
 }
