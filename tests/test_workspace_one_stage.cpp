@@ -84,6 +84,14 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
         require_close(h,"one-stage default uses tightly packed row D&C",
             p.vectors.n==n&&p.vectors.ldy==std::max(1,rows.count(h->myid))&&
             p.vectors.borrow_q2==(rows.count(h->myid)>0)?0:1,0);
+        const std::size_t capacity = std::size_t(ddla_test::m_loc(h,dz)) * ddla_test::n_loc(h,dz) * (sizeof(T)/sizeof(R));
+        const std::size_t slab = std::size_t(rows.count(h->myid)) * n;
+        const bool borrow = B == DdlaBackend::GPU && tight && !alias && slab && capacity >= slab;
+        require_close(h,"one-stage borrows Q only from a fitting compact output",p.vectors.borrow_q == borrow ? 0 : 1,0);
+        const bool strip = B==DdlaBackend::GPU && tight && !alias && slab && !borrow &&
+            p.vectors.ranks>1 && spectral_impl::pstedc_leaves(p.vectors)>1 &&
+            capacity>=std::size_t(n)*p.vectors.strip;
+        require_close(h,"one-stage borrows a fitting merge strip",p.vectors.borrow_strip==strip?0:1,0);
     }
     MPI_Barrier(h->comm);bool one=true;
     if(h->myid==0){
@@ -242,6 +250,13 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,char major)
     selected_alias_alignment<B>(h);
     cases<B,float>(h);cases<B,double>(h);cases<B,std::complex<float>>(h);cases<B,std::complex<double>>(h);
     exercise<B,double>(h,'U','V',37,false,true);
+    if constexpr (B==DdlaBackend::GPU) {
+        if (pr==2 && pc==2 && major=='R' && !std::getenv("DDLA_EIG_DC_STRIP")) {
+            setenv("DDLA_EIG_DC_STRIP","16",1);
+            exercise<B,double>(h,'U','V',149,false,true);
+            unsetenv("DDLA_EIG_DC_STRIP");
+        }
+    }
     exercise<B,std::complex<double>>(h,'L','V',137);
     for(char uplo:{'U','L'})
         exercise<B,std::complex<double>>(h,uplo,'V',139,false,false,129);

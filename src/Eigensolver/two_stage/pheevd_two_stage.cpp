@@ -340,6 +340,12 @@ static PheevdPlan check_two_stage(const DdlaHandle_t &h, DdlaBackend backend, ch
     p.vectors.ldy = p.ldy;
     // The composite owns Y separately from the replicated d/e/w arrays.
     p.vectors.borrow_q2 = rows.count(h->myid) > 0;
+    // Multi-rank GPU replay reads all of Y into its column strip before
+    // writing Z. A compact output can hold Y until that redistribution.
+    const std::size_t row_elements = std::size_t(p.ldy) * (p.selected_plan.n ? nev : n);
+    p.rows_in_output = backend == DdlaBackend::GPU && h->nprocs > 1 &&
+                       rows.count(h->myid) > 0 && p.output_scratch >= row_elements;
+    borrow_device_merge_work(p.vectors, p.output_scratch - (p.rows_in_output ? row_elements : 0));
     const auto phases = std::is_same<T, R>::value ? 0 : std::size_t(n - 1);
     if (p.engine == PheevdEngine::Householder && backend==DdlaBackend::CPU)
         p.hh_rows = detail::hh_rows_cpu_geometry<T>(h, n, p.ldy, dz, phases,
@@ -462,7 +468,7 @@ void pheevd_workspace_size(const DdlaHandle_t &h, const PheevdPlan &p, T *query_
         pstedc_workspace_size<R>(h, p.values, &later, &later_host);
     else
     {
-        const std::size_t y = padded_bytes<R>(std::size_t(p.ldy) * (p.selected_plan.n?p.nev:p.n));
+        const std::size_t y = p.rows_in_output ? 0 : padded_bytes<R>(std::size_t(p.ldy) * (p.selected_plan.n?p.nev:p.n));
         std::size_t rows = 0;
         tridiagonal_rows_workspace_size<R>(h,p.selected_plan,p.vectors,&rows,&later_host);
         rows = pheevd_round(rows);
@@ -683,7 +689,10 @@ void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &
             if (p.job == 'V')
             {
                 const std::size_t y = std::size_t(p.ldy) * (p.selected_plan.n?p.nev:p.n);
-                if (p.engine == PheevdEngine::ReplayCpu)
+                R* const output_storage = reinterpret_cast<R*>(Z);
+                if (p.rows_in_output)
+                    Y = output_storage;
+                else if (p.engine == PheevdEngine::ReplayCpu)
                 {
                     // Keep the row source behind both D&C scratch and replay input;
                     // replay apply can reuse it once every input panel was read.
@@ -696,8 +705,10 @@ void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &
                     Y = take<R>(solve, y);
                     solve_bytes = later_bytes - static_cast<std::size_t>(solve - later);
                 }
+                R* const output_work = p.vectors.borrow_q || p.vectors.borrow_strip
+                    ? output_storage + (p.rows_in_output ? y : 0) : nullptr;
                 tridiagonal_rows_run<B,R>(h,p.selected_plan,p.vectors,
-                    resources.vectors?&*resources.vectors:nullptr,d,e,values,Y,
+                    resources.vectors?&*resources.vectors:nullptr,d,e,values,Y,output_work,
                     solve,solve_bytes,host_region,host_region_bytes);
             }
             else

@@ -99,7 +99,7 @@ template<DdlaBackend B,class R> void run_case(DdlaHandle_t h,const char* kind,in
     probe.active.store(true,std::memory_order_release);
     bool caught_cpp=false,caught_status=false,caught_other=false;
     try {
-        spectral_impl::tridiagonal_rows_run<B,R>(h,p,unused,nullptr,d.data(),e.data(),w.data(),Y.ptr,
+        spectral_impl::tridiagonal_rows_run<B,R>(h,p,unused,nullptr,d.data(),e.data(),w.data(),Y.ptr,nullptr,
             backend.data(),bb,host.data(),hb);
     } catch (const InjectedDotFailure&) {caught_cpp=true;}
       catch (const std::runtime_error& error) {

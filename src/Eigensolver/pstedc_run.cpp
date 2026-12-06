@@ -643,7 +643,7 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
         dQ2 = policy.borrow_q2 ? dY : take<rt>(bw, slab);
     char* const tail = bw;
     if (nsub > 1) {
-        dS = take<rt>(bw, std::size_t(n) * Wcap);
+        dS = policy.borrow_strip ? scratch : take<rt>(bw, std::size_t(n) * Wcap);
         if constexpr (kGpu) {
             dVec = take<rt>(bw, 5 * std::size_t(n));
             dGcol = take<int>(bw, 2 * std::size_t(n));

@@ -23,7 +23,7 @@ void stedc_rows_workspace_size(const DdlaHandle_t& h, const PstedcVectorPlan& p,
     const std::size_t slab = std::size_t(std::max(1, detail::RowShare(p.n, p.ranks).count(p.rank))) * n;
     std::size_t backend = p.borrow_q ? 0 : padded_bytes<R>(slab);
     if (leaves > 1 && !p.borrow_q2) backend += padded_bytes<R>(slab);
-    std::size_t tail = leaves > 1 ? padded_bytes<R>(n * p.strip) : 0;
+    std::size_t tail = leaves > 1 && !p.borrow_strip ? padded_bytes<R>(n * p.strip) : 0;
     if (gpu) {
         if (leaves > 1)
             tail += padded_bytes<R>(5*n) + padded_bytes<int>(2*n) + padded_bytes<R>(2*n);

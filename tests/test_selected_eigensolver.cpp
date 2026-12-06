@@ -449,7 +449,7 @@ template<DdlaBackend B> void query_contracts(DdlaHandle_t h,spectral_impl::Phb2s
     DeviceBuffer<double> Y(h,std::size_t(ldy)); std::vector<double> untouched(Y.count,-717); upload(h,Y.ptr,untouched);
     spectral_impl::tridiagonal_rows_workspace_size<double>(h,loss,dc,&b,&s); Arena arena(h,b,s);
     bool caught=false;
-    try { spectral_impl::tridiagonal_rows_run<B,double>(h,loss,dc,nullptr,d,e,out,Y.ptr,arena.backend(),b,arena.host(),s); }
+    try { spectral_impl::tridiagonal_rows_run<B,double>(h,loss,dc,nullptr,d,e,out,Y.ptr,nullptr,arena.backend(),b,arena.host(),s); }
     catch (const std::runtime_error&) { caught=true; }
     require_close(h,"selected numerical failure is collective before backtransform",caught?0:1,0);
     require_close(h,"selected failed upload/output stays untouched",

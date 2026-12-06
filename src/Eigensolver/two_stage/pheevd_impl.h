@@ -103,6 +103,7 @@ struct PheevdPlan
     char job = 'N', uplo = 'U';
     int n = 0, nev = 0, nb = 1, band = 1, steps = 0, ldy = 1, workers = 1;
     bool profile = false, automatic_householder = false;
+    bool rows_in_output = false;
     PheevdEngine engine = PheevdEngine::ReplayCpu;
     std::array<int, DDLA_DLEN_> source{}, destination{};
     std::size_t output_scratch = 0, replay_solve_bytes = 0, backup_bytes = 0, sink_bytes = 0,

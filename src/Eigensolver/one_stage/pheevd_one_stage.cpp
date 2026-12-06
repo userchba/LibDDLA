@@ -124,8 +124,8 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
                 result.saved[DDLA_M_] = n;
                 result.saved[DDLA_N_] = result.redirect_output ? nev : n;
                 result.saved[DDLA_LLD_] = std::max(1, ar);
-                result.output_scratch = detail::output_scratch_elements(h, n, a, da, const_cast<T*>(z), dz, nev);
             }
+            result.output_scratch = detail::output_scratch_elements(h, n, a, da, z, dz, nev);
             result.tridiagonal_vectors = result.z;
             result.tridiagonal_vectors[DDLA_LLD_] =
                 std::is_same<T, R>::value && !result.redirect_output ? dz[DDLA_LLD_] : std::max(1, zr);
@@ -158,6 +158,7 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         p.vectors.ldy = std::max(1,rows.count(h->myid));
         // The driver owns a separate, tightly packed row slab, disjoint from d/e/w.
         p.vectors.borrow_q2 = rows.count(h->myid)>0;
+        borrow_device_merge_work(p.vectors, p.output_scratch);
 
     } else
         p.values = pstedc_values_policy<R>(h, n, da[DDLA_MB_]);
@@ -307,7 +308,7 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         R* const rows=detail::take<R>(solve,std::size_t(p.vectors.ldy)*(p.selected_plan.n?p.nev:n));
         const std::size_t solve_bytes=phase_bytes-std::size_t(solve-static_cast<char*>(phase));
         tridiagonal_rows_run<B,R>(h,p.selected_plan,p.vectors,
-            resources.vectors?&*resources.vectors:nullptr,de,de+n,eval,rows,
+            resources.vectors?&*resources.vectors:nullptr,de,de+n,eval,rows,reinterpret_cast<R*>(z),
             solve,solve_bytes,phase_host,phase_host_bytes);
         mark(times ? &times->solve : nullptr);
         const int zr = num_loc(n, dz[DDLA_MB_], p.mr, dz[DDLA_RSRC_], p.pr);

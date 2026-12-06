@@ -39,6 +39,17 @@ selected::Plan selected_rows_policy(const DdlaHandle_t& h,char job,int n,int nev
     return p;
 }
 
+// On a GPU the dense vector output is idle until redistribution. Lend its
+// compact, disjoint storage to the row solver. Prefer the full Q slab; when
+// only a smaller region fits, the distributed merge can use it for its strip.
+inline void borrow_device_merge_work(PstedcVectorPlan& dc, std::size_t capacity)
+{
+    if (dc.backend != DdlaBackend::GPU || !dc.borrow_q2) return;
+    dc.borrow_q = capacity >= std::size_t(dc.n) * dc.ldy;
+    dc.borrow_strip = !dc.borrow_q && dc.ranks > 1 && pstedc_leaves(dc) > 1 &&
+        capacity >= std::size_t(dc.n) * dc.strip;
+}
+
 template<class R>
 void tridiagonal_rows_workspace_size(const DdlaHandle_t& h,const selected::Plan& compact,
     const PstedcVectorPlan& dc,std::size_t* backend_bytes,std::size_t* host_bytes)
@@ -57,12 +68,12 @@ void tridiagonal_rows_workspace_size(const DdlaHandle_t& h,const selected::Plan&
 
 template<DdlaBackend B,class R>
 void tridiagonal_rows_run(const DdlaHandle_t& h,const selected::Plan& compact,
-    const PstedcVectorPlan& dc,PstedcResources* dc_resources,R* d,R* e,R* w,R* Y,
+    const PstedcVectorPlan& dc,PstedcResources* dc_resources,R* d,R* e,R* w,R* Y,R* output_work,
     void* backend_work,std::size_t backend_bytes,void* host_work,std::size_t host_bytes)
 {
     if (!compact.n) {
         assert(dc_resources);
-        pstedc_run<B,R>(h,dc,*dc_resources,d,e,w,Y,nullptr,backend_work,backend_bytes,host_work,host_bytes);
+        pstedc_run<B,R>(h,dc,*dc_resources,d,e,w,Y,dc.borrow_q || dc.borrow_strip ? output_work : nullptr,backend_work,backend_bytes,host_work,host_bytes);
         return;
     }
     R* rows=Y;
