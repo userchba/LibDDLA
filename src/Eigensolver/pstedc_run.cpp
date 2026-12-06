@@ -1062,7 +1062,11 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
         }
 
         // roots: a contiguous share per rank when it pays
-        const bool split = (P > 1) && (K > 2) && (K >= kMinRootsPerRank * P);
+        // Within one shared-memory node the root exchanges are cheap compared
+        // with solving the same secular equations on every rank.
+        const bool local_cpu = B == DdlaBackend::CPU && handle->node_ranks == P && K >= 128;
+        const int roots_per_rank = local_cpu ? 4 : kMinRootsPerRank;
+        const bool split = P > 1 && K > 2 && K / P >= roots_per_rank;
         auto jlo = [&](int p) {
             return split ? static_cast<int>(static_cast<long long>(K) * p / P) : 0;
         };
@@ -1212,6 +1216,8 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
                 const int mu =
                     std::max(0, std::min(rb, s + m1) - ra); // my rows inside the left child's row range
                 const int ml = mr - mu;
+                const int first_row = do_split == 1 && mu == 0 ? kl : 0;
+                const int past_row = do_split == 1 && ml == 0 ? kl + km : K;
                 for (int j0 = 0; j0 < K; j0 += Wcap) {
                     const int wj = std::min(Wcap, K - j0);
                     if constexpr (kGpu) {
@@ -1230,7 +1236,7 @@ void stedc_rows_run(const DdlaHandle_t& handle, const PstedcVectorPlan& policy, 
                                     static_cast<std::size_t>(j0) + static_cast<std::size_t>(jj);
                                 const rt dbJ = dbasev[J], tJ = tauv[J], nJv = nrmv[J];
                                 rt* sc = dS + static_cast<std::size_t>(jj) * K;
-                                for (int k = 0; k < K; ++k)
+                                for (int k = first_row; k < past_row; ++k)
                                     sc[k] = (zS[static_cast<std::size_t>(k)] /
                                              ((dlS[static_cast<std::size_t>(k)] - dbJ) - tJ)) /
                                             nJv;
