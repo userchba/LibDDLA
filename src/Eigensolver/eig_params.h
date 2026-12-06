@@ -183,6 +183,22 @@ inline bool pheevd_local_fallback(int n) noexcept
 }
 // CPU one-stage profile: a rank whose BLAS threads equal its host budget (0 = a BLAS that
 // cannot be queried).  The public dispatcher still requires every rank to agree.
+// The stored-triangle reduction avoids reading the full dense matrix at every
+// Householder step. This crossover was measured on one 30-core Hygon node.
+template<class T>
+inline bool pheevd_cpu_triangle_shape(char job, char uplo, int n, int nev, int block, int pr, int pc, char major) noexcept
+{
+    if (job != 'V' || nev != n || n < 5000 || n > 10000 || major != 'R')
+        return false;
+    if constexpr (std::is_same_v<T, double>)
+        return pr == 3 && pc == 5 && (block == 64 || (block == 32 && uplo == 'U'));
+    if constexpr (std::is_same_v<T, std::complex<double>>)
+        return block == 64 && ((pr == 3 && (pc == 5 || pc == 10)) || (pr == 5 && pc == 6));
+    return false;
+}
+
+bool pheevd_hygon_triangle_workers(int ranks, int node_ranks, int host_threads, int blas_threads) noexcept;
+
 inline bool pheevd_one_stage_cpu_workers(int host_threads, int blas_threads) noexcept
 {
     return host_threads >= 1 && (blas_threads == 0 || blas_threads == host_threads);

@@ -2,6 +2,7 @@
 #include <ddla/ddla_vector.h>
 #include "ddla_connector.h"
 #include "phetrd_impl.h"
+#include "phetrd_cpu_avx2.h"
 #include "PBLAS/pblas_workspace.h"
 #include "BLAS/blas_impl.h"
 #if defined(DDLA_USE_HIP)
@@ -666,6 +667,12 @@ void triangle_av(const DdlaHandle_t& h, int n, const T* a, bool lower, int nb, i
         DDLA_CHECK(ddlaMemset(h, yr, 0, static_cast<std::size_t>(nr) * sizeof(T)));
     if (nc)
         DDLA_CHECK(ddlaMemset(h, yc, 0, static_cast<std::size_t>(nc) * sizeof(T)));
+    if constexpr (B == DdlaBackend::CPU && std::is_same_v<T,double>) {
+        if (partial_r) {
+            upper_triangle_avx2(h,n,nb,a,ld,pr,pc,mr,mc,nr,nc,vr,vc,yr,yc,partial_r);
+            return;
+        }
+    }
     for (int first = 0; first < n; first += nb) {
         if (first / nb % pc != mc)
             continue;
@@ -756,6 +763,7 @@ void reduce_workspace_size(const DdlaHandle_t& h, const spectral_impl::HetrdPlan
         padded_bytes<T>(lr * 2 * cap) + padded_bytes<T>(lc * 2 * cap) + padded_bytes<T>(ly) +
         padded_bytes<T>(2 * cap) + (p.stored_only ? padded_bytes<T>(lc) : 0) +
         (tiles ? padded_bytes<T>(ldr * ((ldc + 31) / 32)) + padded_bytes<T>(ldc * ((ldr + 31) / 32)) : 0) +
+        (p.fused_upper_av ? padded_bytes<T>(lr) : 0) +
         (p.backend == DdlaBackend::GPU ? padded_bytes<R>(4 * (std::size_t(pr) + 1)) +
                                          padded_bytes<R>(2 * std::size_t(p.n)) : 0) + transpose;
 #if defined(DDLA_USE_CCL)
@@ -780,7 +788,7 @@ inline void apply_pending_correction(const DdlaHandle_t& h, int pending, int nou
 }
 
 template <bool StoredOnly, DdlaBackend B, class T>
-void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* tau,
+void reduce(const DdlaHandle_t& h, bool fused_upper_av, char uplo, int n, T* a, const int* desc, T* tau,
             typename real_type<T>::type* de, spectral_impl::HetrdResources& resources, void* backend_work,
             std::size_t backend_bytes, void* host_work, std::size_t host_bytes) {
     const int cap = std::min(32, std::max(1, n - 1));
@@ -803,7 +811,9 @@ void reduce(const DdlaHandle_t& h, char uplo, int n, T* a, const int* desc, T* t
     T* y = take<T>(w, ly);
     T* dot = take<T>(w, 2 * cap);
     T* yc = take<T>(w, StoredOnly ? lc : 0);
-    T* partial_r = take<T>(w, tiles ? std::size_t(ldr) * ((ldc + 31) / 32) : 0);
+    T* partial_r = nullptr;
+    if (tiles) partial_r = take<T>(w, std::size_t(ldr) * ((ldc + 31) / 32));
+    else if (fused_upper_av) partial_r = take<T>(w, lr);
     T* partial_c = take<T>(w, tiles ? std::size_t(ldc) * ((ldr + 31) / 32) : 0);
     R* norm_work = nullptr;
     R* packed = de;
@@ -1124,8 +1134,8 @@ template<DdlaBackend B,class T>void phetrd_run(const DdlaHandle_t& h,const Hetrd
     info=0;if(!p.n)return;
     struct Exit {HetrdResources& resources;~Exit(){resources.cancel_reduction();}} guard{resources};
     try {
-        if(p.stored_only)detail::reduce<true,B,T>(h,p.uplo,p.n,A,p.a.data(),tau,de,resources,work,bytes,host,host_bytes);
-        else detail::reduce<false,B,T>(h,p.uplo,p.n,A,p.a.data(),tau,de,resources,work,bytes,host,host_bytes);
+        if(p.stored_only)detail::reduce<true,B,T>(h,p.fused_upper_av,p.uplo,p.n,A,p.a.data(),tau,de,resources,work,bytes,host,host_bytes);
+        else detail::reduce<false,B,T>(h,false,p.uplo,p.n,A,p.a.data(),tau,de,resources,work,bytes,host,host_bytes);
 #if defined(DDLA_GPUBLAS_HAS_HEURISTICS_CACHE) && DDLA_GPUBLAS_HAS_HEURISTICS_CACHE
         if constexpr(B==DdlaBackend::GPU)detail::agree_local(h,"one-stage eigensolver",[&]{resources.end_reduction();});
 #endif

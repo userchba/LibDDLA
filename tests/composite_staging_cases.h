@@ -42,7 +42,7 @@ struct Prepared {
     sp::PhegvdWorkspace q;
     Prepared(Problem& x,const char* method,char two_method='A',DdlaBackend reduction=DdlaBackend::CPU){
         Method policy(method);p=x.check();
-        auto route=detail::pheevd_select<GPU,Z>(x.h,'V',x.n,x.nev,x.da.data(),x.dz.data());
+        auto route=detail::pheevd_select<GPU,Z>(x.h,'V',x.uplo,x.n,x.nev,x.da.data(),x.dz.data());
         if(route==detail::PheevdRoute::TwoStage)topology=sp::phb2st_topology_prepare(x.h);
         eig=sp::pheevd_driver_check<GPU,Z>(x.h,route,'V',x.uplo,x.n,x.nev,x.a.ptr,x.da.data(),x.w.data(),x.z.ptr,x.dz.data(),topology.get());
         if(eig.two&&two_method!='A')eig.two=sp::pheevd_check<Z>(x.h,GPU,'V',x.uplo,x.n,x.a.ptr,x.da.data(),x.w.data(),x.z.ptr,x.dz.data(),*topology,two_method,nullptr,reduction,x.nev);

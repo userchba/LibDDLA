@@ -187,21 +187,33 @@ These one-stage ranges require one shared-memory domain, eight CUDA SM70 GPUs
 with NCCL (without host staging), a row-major 2×4 grid, square blocks of64,
 source coordinates zero, matching output blocks, and one configured host and
 recognized BLAS worker per rank. Other GPU cases retain two-stage, including
-HIP, host-staged transport, and orders above16384. CPU thresholds are not
-inferred from GPU timings: on one shared-memory node, CPU handles use one-stage
+HIP, host-staged transport, and orders above16384.
+
+On one shared-memory node, CPU handles use one-stage
 for full eigenvectors of order below 2048 (any block size, row-major grid,
 recognized BLAS threads equal to the host budget on every rank; at n=2000 on
 40–96 cores it measured 0.3–0.5 s against 0.8–1.0 s real and 0.4–0.9 s against
-1.4–1.8 s complex) and two-stage otherwise. Manual method choices remain
-available everywhere.
+1.4–1.8 s complex).
+
+On a single Hygon family 18h node, full-vector solves of order 5000–10000
+with 64×64 source-zero blocks can also use the one-stage stored-triangle
+reduction. For real and complex double precision the measured layout is a
+3×5 grid with two workers per rank. Complex double also uses this reduction
+on 5×6 and 3×10 grids with one worker per rank. These grids are row-major
+and use 30 CPU cores in total. The 3×5 real-double profile also covers 32×32
+blocks with upper-triangle input. At orders 5000–6000 with 64×64 blocks
+and upper-triangle input, two CPU workers per rank can compute both contributions of an off-diagonal block
+in one AVX2 pass. Other multi-rank CPU layouts use the existing
+size-based selection. Manual method choices remain available everywhere.
 
 For example, `export DDLA_EIGEN_METHOD=one_stage` selects the one-stage solver
 on CPU or GPU. All MPI ranks must select the same method; invalid values and
 inconsistent selections are rejected collectively. `pheevd_one_stage` and
 `pheevd_two_stage` select their algorithm explicitly and ignore this variable.
 Both read only the selected input triangle and destroy A. The one-stage solver
-completes the other triangle, then uses both halves as workspace for full-matrix
-GEMV/GEMM; `uplo` selects the input triangle, not a separate reduction method.
+usually completes the other triangle and uses both halves as workspace for
+full-matrix GEMV/GEMM. The Hygon layouts described above operate directly on
+the stored triangle. Use `pheevd_uplo` when the opposite triangle must be preserved.
 
 For partial eigenvectors, `DDLA_EIG_TRIDIAGONAL=selected` explicitly selects
 bisection and distributed inverse iteration during the tridiagonal stage of

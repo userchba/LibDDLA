@@ -56,9 +56,14 @@ template<DdlaBackend B,class T>void test(DdlaHandle_t h,bool device) {
     };
     for(char job:{'N','V'})for(char uplo:{'U','L'})for(int n:{0,1,511,512,2048,4096,8192,16384,32768}) {
         unsetenv("DDLA_EIG_NBW");unsetenv("DDLA_EIG_CPU_ACCUM");unsetenv("DDLA_EIG_CHASE_TEAM_THREADS");unsetenv("DDLA_EIG_PROFILE");
-        const bool shape=detail::pheevd_one_stage_shape<B,T>(job,n,64,h->nprows_,h->npcols_,h->major);
-        const bool local=shape&&h->node_ranks==h->nprocs&&(B==DdlaBackend::CPU||device)&&workers>0&&
-            detail::ScopedBlasThreads::current()==workers;
+        const bool triangle = B == DdlaBackend::CPU &&
+            detail::pheevd_cpu_triangle_shape<T>(job,uplo,n,n,64,h->nprows_,h->npcols_,h->major);
+        const bool shape = triangle ||
+            detail::pheevd_one_stage_shape<B,T>(job,n,64,h->nprows_,h->npcols_,h->major);
+        const int blas_threads = detail::ScopedBlasThreads::current();
+        const bool local = triangle
+            ? detail::pheevd_hygon_triangle_workers(h->nprocs,h->node_ranks,workers,blas_threads)
+            : shape && h->node_ranks==h->nprocs && (B==DdlaBackend::CPU || device) && blas_threads==workers;
         int prefer=local?1:0;MPI_Allreduce(MPI_IN_PLACE,&prefer,1,MPI_INT,MPI_MIN,h->comm);
         for(const char* mode:{static_cast<const char*>(nullptr),"","auto"}) {
             if(mode)setenv("DDLA_EIGEN_METHOD",mode,1);else unsetenv("DDLA_EIGEN_METHOD");

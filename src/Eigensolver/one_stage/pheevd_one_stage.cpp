@@ -6,12 +6,15 @@
 #include "one_stage_workspace.h"
 #include "PBLAS/pblas_workspace.h"
 #include "phetrd_impl.h"
+#include "phetrd_cpu_avx2.h"
 #include "punmtr_trd_impl.h"
 #include "check_agree.h"
 #include "plan_util.h"
 #include "ddla_stream.h"
 #include "ddla_desc.h"
 #include "Eigensolver/pheevd_alias.h"
+#include "Eigensolver/eig_params.h"
+#include "host_threads.h"
 #include "Eigensolver/pheevd_uplo.h"
 #include "matrix_transfer.h"
 #include "Eigensolver/pherm_complete_workspace.h"
@@ -145,14 +148,25 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
     p.selected_plan=selected_rows_policy<R>(h,job,n,nev,std::max(1,row_share.count(h->myid)));
     if (!n)
         return p;
-    if (!stored_only)
+    if (job == 'V' && !stored_only) {
+        const bool use_triangle = backend == DdlaBackend::CPU &&
+            dz[DDLA_NB_] == da[DDLA_NB_] && dz[DDLA_CSRC_] == 0 &&
+            detail::pheevd_cpu_triangle_shape<T>(job,uplo,n,nev,da[DDLA_MB_],p.pr,p.pc,h->major) &&
+            detail::pheevd_hygon_triangle_workers(h->nprocs,h->node_ranks,h->host_threads,
+                                                  detail::ScopedBlasThreads::current());
+        // Preserve the ordinary entry's overlapping A/Z contract for either
+        // reduction. All ranks must agree before entering different collectives.
+        int flags[] = {p.backup ? 1 : 0, use_triangle ? 0 : 1};
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, flags, 2, MPI_INT, MPI_MAX, h->comm));
+        p.backup = flags[0] != 0;
+        p.stored_only = flags[1] == 0;
+        if constexpr (std::is_same_v<T,double>)
+            p.fused_upper_av = p.stored_only && uplo=='U' && n<=6000 && da[DDLA_MB_]==64 &&
+                               detail::upper_triangle_avx2_available();
+    }
+    if (!p.stored_only)
         p.complete = pherm_complete_check(h, backend, uplo, n, a, da);
     if (job == 'V') {
-        if (!stored_only) {
-            int overlap = p.backup ? 1 : 0;
-            MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, &overlap, 1, MPI_INT, MPI_MAX, h->comm));
-            p.backup = overlap != 0;
-        }
         if (!p.selected_plan.n) p.vectors = pstedc_policy<R>(h, n, da[DDLA_MB_]);
         const detail::RowShare rows(n,h->nprocs);
         p.vectors.ldy = std::max(1,rows.count(h->myid));

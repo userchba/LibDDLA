@@ -239,7 +239,7 @@ void phegvd(const DdlaHandle_t& h,char job,char uplo,int n,int nev,T* a,const in
     grow(bytes,host_bytes,staging);
     hegst_impl::congruence_run<B,T>(h,p.complete,a,p.a.data(),b,p.b.data(),work.data(),work.size(),host.data(),host.size());
     // Selection is intentionally here, matching the original public order.
-    const auto route=detail::pheevd_select<B,T>(h,p.vectors?'V':'N',n,nev,p.a.data(),p.vectors?p.z.data():nullptr);
+    const auto route=detail::pheevd_select<B,T>(h,p.vectors?'V':'N',p.uplo,n,nev,p.a.data(),p.vectors?p.z.data():nullptr);
     std::unique_ptr<Phb2stTopology> topology;
     std::optional<PheevdDriverResources<T>> resources;
     std::optional<detail::EigMemProfile> profile;

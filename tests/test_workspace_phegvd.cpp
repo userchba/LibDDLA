@@ -127,7 +127,7 @@ void exercise_on(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const c
     std::unique_ptr<Phb2stTopology> topology;
     if (n) {
         p.complete=pherm_complete_check(h,B,uplo,n,A.ptr,da);
-        const auto route=detail::pheevd_select<B,T>(h,vectors?'V':'N',n,nev,da,vectors?dz:nullptr);
+        const auto route=detail::pheevd_select<B,T>(h,vectors?'V':'N',uplo,n,nev,da,vectors?dz:nullptr);
         require_close(h,"composite preserves single-rank automatic local route",
             h->nprocs==1 && !std::strcmp(method,"auto") && route!=detail::PheevdRoute::Local?1:0,0);
         if (route==detail::PheevdRoute::TwoStage) topology=phb2st_topology_prepare(h);

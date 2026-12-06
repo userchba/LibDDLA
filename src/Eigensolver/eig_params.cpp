@@ -7,6 +7,9 @@
 #include <string>
 
 #include <mpi.h>
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
+#endif
 
 
 namespace ddla {
@@ -22,6 +25,30 @@ int env_int(const char* name, int fallback)
 }
 
 } // namespace
+
+bool detail::pheevd_hygon_triangle_workers(int ranks, int node_ranks, int host_threads, int blas_threads) noexcept
+{
+    const bool tuned_layout = (ranks == 15 && host_threads == 2) || (ranks == 30 && host_threads == 1);
+    if (node_ranks != ranks || !tuned_layout || blas_threads != host_threads)
+        return false;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    static const bool dhyana = [] {
+        unsigned a, b, c, d;
+        if (!__get_cpuid(0, &a, &b, &c, &d)) return false;
+        char vendor[12];
+        std::memcpy(vendor, &b, 4);
+        std::memcpy(vendor + 4, &d, 4);
+        std::memcpy(vendor + 8, &c, 4);
+        if (std::memcmp(vendor, "HygonGenuine", 12) != 0 || !__get_cpuid(1, &a, &b, &c, &d))
+            return false;
+        const unsigned family = (a >> 8) & 15u;
+        return family == 15 && family + ((a >> 20) & 255u) == 24;
+    }();
+    return dhyana;
+#else
+    return false;
+#endif
+}
 
 EigParams eig_select_params(bool is_complex, int nblk, bool on_gpu)
 {

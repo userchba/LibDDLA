@@ -32,7 +32,7 @@ bool two_stage_options_requested()
 
 namespace detail {
 template <DdlaBackend Backend, typename T>
-PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
+PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
                           const int* descA, const int* descZ)
 {
     if (!handle)
@@ -60,10 +60,16 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
         agreement.mode("pheevd backend", int(Backend));
         agreement.mode("pheevd block", descA ? descA[DDLA_MB_] : -1);
         // Existing automatic thresholds were measured for all vectors.
+        bool cpu_triangle = false;
+        if constexpr (Backend == DdlaBackend::CPU) {
+            if (descA)
+                cpu_triangle = detail::pheevd_cpu_triangle_shape<T>(jobz,uplo,n,nev,descA[DDLA_MB_],
+                    handle->nprows_,handle->npcols_,handle->major);
+        }
         automatic_shape = !selected && (jobz != 'V' || nev == n) && descA && descA[DDLA_MB_] == descA[DDLA_NB_] &&
             descA[DDLA_RSRC_] == 0 && descA[DDLA_CSRC_] == 0 &&
-            detail::pheevd_one_stage_shape<Backend,T>(jobz,n,descA[DDLA_MB_],
-                handle->nprows_,handle->npcols_,handle->major);
+            (cpu_triangle || detail::pheevd_one_stage_shape<Backend,T>(jobz,n,descA[DDLA_MB_],
+                handle->nprows_,handle->npcols_,handle->major));
 #if !defined(DDLA_USE_CUDA) || !defined(DDLA_USE_CCL)
         if constexpr (Backend == DdlaBackend::GPU) automatic_shape = false;
 #else
@@ -80,7 +86,9 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
             !two_stage_options_requested()) {
             const int threads = detail::ScopedBlasThreads::current();
             if constexpr (Backend == DdlaBackend::CPU) {
-                prefer_one = detail::pheevd_one_stage_cpu_workers(handle->host_threads, threads);
+                prefer_one = cpu_triangle
+                    ? detail::pheevd_hygon_triangle_workers(handle->nprocs,handle->node_ranks,handle->host_threads,threads)
+                    : detail::pheevd_one_stage_cpu_workers(handle->host_threads, threads);
             } else {
                 prefer_one = handle->host_threads == 1 && threads == 1;
 #if defined(DDLA_USE_CUDA) && defined(DDLA_USE_CCL)
@@ -103,7 +111,7 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
     const bool one_stage = mode == 1 || (!mode && prefer_one);
     return one_stage ? PheevdRoute::OneStage : PheevdRoute::TwoStage;
 }
-#define SELECT(B,T) template PheevdRoute pheevd_select<B,T>(const DdlaHandle_t&,char,int,int,const int*,const int*)
+#define SELECT(B,T) template PheevdRoute pheevd_select<B,T>(const DdlaHandle_t&,char,char,int,int,const int*,const int*)
 DDLA_FOR_EACH_BACKEND_TYPE(SELECT)
 #undef SELECT
 } // namespace detail
@@ -114,7 +122,7 @@ void pheevd(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
             T* Z, const int* descZ, int& info)
 {
     info = 0;
-    const auto route=detail::pheevd_select<Backend,T>(handle,jobz,n,nev,descA,descZ);
+    const auto route=detail::pheevd_select<Backend,T>(handle,jobz,uplo,n,nev,descA,descZ);
     if (route==detail::PheevdRoute::Local)
         detail::pheevd_local<Backend,T>(handle,jobz,uplo,n,nev,A,descA,w,Z,descZ,info);
     else if (route==detail::PheevdRoute::OneStage)
@@ -129,7 +137,7 @@ void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int ne
                  T* Z, const int* descZ, int& info)
 {
     info = 0;
-    const auto route = detail::pheevd_select<Backend, T>(handle, jobz, n, nev, descA, descZ);
+    const auto route = detail::pheevd_select<Backend, T>(handle, jobz, uplo, n, nev, descA, descZ);
     if (route == detail::PheevdRoute::Local)
         detail::pheevd_local_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
     else if (route == detail::PheevdRoute::OneStage)

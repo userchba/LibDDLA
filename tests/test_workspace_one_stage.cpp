@@ -4,6 +4,7 @@
 #include "workspace_test_common.h"
 #include "matrix_transfer.h"
 #include "Eigensolver/one_stage/one_stage_workspace.h"
+#include "Eigensolver/one_stage/phetrd_cpu_avx2.h"
 #include <array>
 #include <cstring>
 #include <limits>
@@ -53,7 +54,7 @@ template<class T>T entry(int i,int j,int salt,bool diagonal)
     else {const R im=R((lo*5+hi*3+salt)%11-5)/R(90);return i<j?T(re,im):T(re,-im);}
 }
 template<DdlaBackend B,class T>
-void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tight=false,int nb=4)
+void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tight=false,int nb=4,bool fused_upper=false)
 {
     using R=typename real_type<T>::type;
     int da[DDLA_DLEN_],dz[DDLA_DLEN_];
@@ -77,8 +78,9 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
     auto before=input(0,false);upload(h,a.ptr,before);
     std::vector<T> output(local_size(h,dz),sentinel);upload(h,z.ptr,output);
     T* target=alias?a.ptr:z.ptr;const int* target_desc=alias?da:dz;
-    const auto p=spectral_impl::one_stage_check<T>(h,B,job,uplo,n,a.ptr,da,eigenvalues.data(),
-        job=='V'?target:nullptr,job=='V'?target_desc:nullptr,n);
+    auto p=spectral_impl::one_stage_check<T>(h,B,job,uplo,n,a.ptr,da,eigenvalues.data(),
+        job=='V'?target:nullptr,job=='V'?target_desc:nullptr,n,fused_upper);
+    if (fused_upper) p.fused_upper_av=true;
     if(n&&job=='V'){
         const detail::RowShare rows(n,h->nprocs);
         require_close(h,"one-stage default uses tightly packed row D&C",
@@ -250,6 +252,11 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,char major)
     selected_alias_alignment<B>(h);
     cases<B,float>(h);cases<B,double>(h);cases<B,std::complex<float>>(h);cases<B,std::complex<double>>(h);
     exercise<B,double>(h,'U','V',37,false,true);
+    if constexpr (B==DdlaBackend::CPU) {
+        // Odd blocks exercise scalar tails with exact guarded workspace.
+        if (pr!=pc && major=='R' && detail::upper_triangle_avx2_available())
+            exercise<B,double>(h,'U','V',67,false,false,7,true);
+    }
     if constexpr (B==DdlaBackend::GPU) {
         if (pr==2 && pc==2 && major=='R' && !std::getenv("DDLA_EIG_DC_STRIP")) {
             setenv("DDLA_EIG_DC_STRIP","16",1);
