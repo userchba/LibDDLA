@@ -2413,10 +2413,7 @@ void phb2st_band_run(const DdlaHandle_t& h,const Phb2stBandPlan& p,const T* A,T*
             DDLA_CHECK(ddlaGetLastError(h));DDLA_CHECK(ddlaSynchronize(h));
 #endif
         }
-        for(std::size_t offset=0;offset<elements;) {
-            const int count=static_cast<int>(std::min(elements-offset,std::size_t(INT_MAX/2)));
-            commAllReduce<Backend>(h,CommScope::Grid,band+offset,band+offset,count,cclSum);offset+=count;
-        }
+        commAllReduceSum<Backend>(h, CommScope::Grid, band, band, elements);
         if constexpr(Backend==DdlaBackend::GPU) {
             DDLA_CHECK(ddlaMemcpy(h,host,band,elements*sizeof(T)));DDLA_CHECK(ddlaSynchronize(h));
         }
