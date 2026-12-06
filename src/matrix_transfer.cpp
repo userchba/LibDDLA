@@ -17,6 +17,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace ddla::matrix_impl {
@@ -337,6 +338,11 @@ int rows_panel(const DdlaHandle_t& h,int k,std::size_t width)
     const detail::RowShare share(k,h->nprocs);
     return std::min({share.count(0),512,int(std::max<std::size_t>(1,panel_bytes/(std::size_t(k)*width)))});
 }
+template <class T>
+bool convert_panel(bool transpose)
+{
+    return transpose || !std::is_same_v<T, typename real_type<T>::type>;
+}
 template<typename T> int rows_panel(const DdlaHandle_t& h,int k)
 {return rows_panel(h,k,sizeof(T));}
 }
@@ -364,12 +370,14 @@ std::array<std::size_t,2> scatter_rows_staging_bytes(const DdlaHandle_t& h,int k
 // the scatter's peer list in host memory.  Every panel window has at most
 // panel_rows x k entries and nprocs - 1 peers (transfer_workspace_size).
 template <typename T>
-void scatter_rows_workspace_size(const DdlaHandle_t& h,int k,std::size_t* backend_bytes,std::size_t* host_bytes,int column_bound)
+void scatter_rows_workspace_size(const DdlaHandle_t& h,int k,bool transpose,std::size_t* backend_bytes,std::size_t* host_bytes,int column_bound)
 {
     *backend_bytes=*host_bytes=0;
     if (h->nprocs<=1 || k==0) return;
     const std::size_t panel=std::size_t(rows_panel<T>(h,k))*(column_bound<0?k:std::min(k,column_bound));
-    *backend_bytes=detail::padded_bytes<T>(panel)+panel*sizeof(T);
+    *backend_bytes = panel * sizeof(T);
+    if (convert_panel<T>(transpose))
+        *backend_bytes += detail::padded_bytes<T>(panel);
     *host_bytes=std::size_t(h->nprocs-1)*sizeof(Block<T>);
 }
 
@@ -409,8 +417,9 @@ void scatter_rows_run(const DdlaHandle_t& h,int k,const typename real_type<T>::t
         assert(column_bound<0 || column_bound>=std::min(k,transpose?m:n));
         const std::size_t panel=std::size_t(panel_rows)*(column_bound<0?k:std::min(k,column_bound));
         char* w=static_cast<char*>(backend_work);
-        T* const converted=detail::take<T>(w,panel);
-        const std::size_t used=w-static_cast<char*>(backend_work);
+        const bool convert = convert_panel<T>(transpose);
+        T* const converted = convert ? detail::take<T>(w,panel) : nullptr;
+        const std::size_t used = convert ? detail::padded_bytes<T>(panel) : 0;
         assert(used<=backend_bytes);
         const int mloc=num_loc(m,desc[DDLA_MB_],h->myprow_,desc[DDLA_RSRC_],h->nprows_);
         const int nloc=num_loc(n,desc[DDLA_NB_],h->mypcol_,desc[DDLA_CSRC_],h->npcols_);
@@ -433,16 +442,25 @@ void scatter_rows_run(const DdlaHandle_t& h,int k,const typename real_type<T>::t
             for(int first=0;first<root_rows;first+=panel_rows) {
                 const int rows=std::min(panel_rows,root_rows-first);
                 const int nr=transpose?kept_rows:rows,nc=transpose?rows:kept_cols;
-                if constexpr(B==DdlaBackend::CPU) {
-                    if(h->myid==root)convert_rows<B,T>(h,src+first,lds,converted,nr,nr,nc,transpose);
-                } else {
-                    ddla::detail::agree_check(h,"scatter_rows conversion",[&](ddla::detail::Agree&) {
-                        if(h->myid==root)convert_rows<B,T>(h,src+first,lds,converted,nr,nr,nc,transpose);
-                    });
+                const T* window = converted;
+                int ldw = nr;
+                if (convert) {
+                    const auto prepare = [&] {
+                        if (h->myid == root)
+                            convert_rows<B,T>(h,src+first,lds,converted,nr,nr,nc,transpose);
+                    };
+                    if constexpr (B == DdlaBackend::CPU)
+                        prepare();
+                    else
+                        ddla::detail::agree_local(h,"scatter_rows conversion",prepare);
+                } else if constexpr (std::is_same_v<T, typename real_type<T>::type>) {
+                    // A forward real panel is already a strided view of the source.
+                    window = h->myid == root ? src + first : nullptr;
+                    ldw = lds;
                 }
                 const int global=share.lo(root)+first+1;
                 scatter_run<B,T>(h,nr,nc,dst,transpose?1:global,transpose?global:1,desc,
-                                root,converted,nr,true,w,backend_bytes-used,host_work,host_bytes);
+                                root,window,ldw,true,w,backend_bytes-used,host_work,host_bytes);
             }
         }
         ddla::detail::agree_check(h,"scatter_rows completion",[&](ddla::detail::Agree&) {
@@ -462,7 +480,7 @@ void scatter_rows(const DdlaHandle_t& h,int k,const typename real_type<T>::type*
 {
     scatter_rows_check<B,T>(h,k,src,lds,transpose,m,n,dst,desc);
     std::size_t backend_bytes=0,host_bytes=0;
-    scatter_rows_workspace_size<T>(h,k,&backend_bytes,&host_bytes);
+    scatter_rows_workspace_size<T>(h,k,transpose,&backend_bytes,&host_bytes);
     vector<char> backend_work(h);
     std::vector<char> host_work;
     // Keep allocation failures coordinated before any output or transfer.
@@ -480,7 +498,7 @@ void scatter_rows(const DdlaHandle_t& h,int k,const typename real_type<T>::type*
 DDLA_FOR_EACH_BACKEND_TYPE(INST_ROWS)
 #undef INST_ROWS
 
-#define INST_ROW_SIZE(T) template void scatter_rows_workspace_size<T>(const DdlaHandle_t&,int,std::size_t*,std::size_t*,int)
+#define INST_ROW_SIZE(T) template void scatter_rows_workspace_size<T>(const DdlaHandle_t&,int,bool,std::size_t*,std::size_t*,int)
 DDLA_FOR_EACH_TYPE(INST_ROW_SIZE)
 #undef INST_ROW_SIZE
 

@@ -202,7 +202,7 @@ void one_stage_workspace_size(const DdlaHandle_t& h, const OneStagePlan& p, std:
         const std::size_t rows=detail::padded_bytes<R>(std::size_t(p.vectors.ldy)*(p.selected_plan.n?p.nev:p.n));
         tridiagonal_rows_workspace_size<R>(h,p.selected_plan,p.vectors,&bytes,&host);
         stage(rows + bytes, host);
-        matrix_impl::scatter_rows_workspace_size<R>(h,p.n,&bytes,&host,p.selected_plan.n?p.nev:-1);
+        matrix_impl::scatter_rows_workspace_size<R>(h,p.n,false,&bytes,&host,p.nev);
         const std::size_t redistribution = rows + y + bytes;
         const auto apply=punmtr_trd_geometry(h,p.backend,'L',p.reflector_uplo(),'N',p.n,p.nev,p.a.data(),p.z.data());
         punmtr_trd_workspace_size<T>(h,apply,&bytes);
@@ -345,7 +345,7 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         matrix_impl::scatter_rows_run<B,R>(h,n,rows,p.vectors.ldy,false,n,p.nev,y,
             p.tridiagonal_vectors.data(),solve,
             shared_bytes-std::size_t(solve-static_cast<char*>(phase)),phase_host,phase_host_bytes,
-            p.selected_plan.n?p.nev:-1);
+            p.nev);
         if constexpr (!std::is_same<T, R>::value) {
             matrix_impl::convert_rows<B,T>(h, y, ldq, output, output_desc[DDLA_LLD_], zr, zc, false);
             // The next stage reuses the real input storage.

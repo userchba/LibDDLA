@@ -265,7 +265,7 @@ void spectral_scatter_rows(int pr, int pc, const Trace &trace, bool transpose, i
         DeviceBuffer<Z> y(h, initial.size());
         upload(h, y.ptr, initial);
         std::size_t bb = 0, hb = 0;
-        matrix_impl::scatter_rows_workspace_size<Z>(h, k, &bb, &hb);
+        matrix_impl::scatter_rows_workspace_size<Z>(h, k, transpose, &bb, &hb);
         ddla::vector<char> work(h, bb);
         std::vector<char> host(hb);
         const auto bytes = spectral_query(h, trace, "scatter_rows",

@@ -475,7 +475,7 @@ void pgesvd_workspace_size(const DdlaHandle_t& h,const PgesvdPlan& p,std::size_t
     if(vectors) {
         std::size_t dc=0,dc_host=0,scatter=0,scatter_host=0;
         pbdsdc_workspace_size<R>(h,p.dc,&dc,&dc_host);
-        matrix_impl::scatter_rows_workspace_size<T>(h,p.k,&scatter,&scatter_host);
+        matrix_impl::scatter_rows_workspace_size<T>(h,p.k,wantvt,&scatter,&scatter_host);
         backend=std::max(backend,2*padded_bytes<R>(std::size_t(p.row_ld)*k)+std::max(dc,scatter));
         stage=std::max({stage,dc_host,scatter_host});
     } else {

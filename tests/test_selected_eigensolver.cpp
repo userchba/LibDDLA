@@ -393,8 +393,8 @@ template<DdlaBackend B,class T> void compact_scatter(DdlaHandle_t h,bool transpo
     DeviceBuffer<R> Y(h,rows.size()); upload(h,Y.ptr,rows);
     DeviceBuffer<T> Z(h,local_size(h,desc)); std::vector<T> before(Z.count,T(-717)); upload(h,Z.ptr,before);
     std::size_t bb=0,hb=0,oldb=0,oldh=0;
-    matrix_impl::scatter_rows_workspace_size<T>(h,n,&bb,&hb,k);
-    matrix_impl::scatter_rows_workspace_size<T>(h,n,&oldb,&oldh);
+    matrix_impl::scatter_rows_workspace_size<T>(h,n,transpose,&bb,&hb,k);
+    matrix_impl::scatter_rows_workspace_size<T>(h,n,transpose,&oldb,&oldh);
     require_close(h,"compact transfer query removes unrequested columns",h->nprocs>1?(bb<oldb?0:1):(bb==oldb?0:1),0);
     Arena arena(h,bb,hb);
     workspace_test::Scope trace;

@@ -222,13 +222,13 @@ void rows_case(DdlaHandle_t h,int k,bool transpose,int rows=-1,int cols=-1)
     if(h->myid==0) {
         workspace_test::Scope scope(true);
         std::size_t backend_bytes=0,host_bytes=0;
-        matrix_impl::scatter_rows_workspace_size<T>(h,k,&backend_bytes,&host_bytes);
+        matrix_impl::scatter_rows_workspace_size<T>(h,k,transpose,&backend_bytes,&host_bytes);
         pure=pure_query(scope.finish());
     }
     MPI_Barrier(h->comm);
     require_close(h,"one-rank row-scatter query is pure",pure?0:1,0);
     std::size_t backend_bytes=0,host_bytes=0;
-    matrix_impl::scatter_rows_workspace_size<T>(h,k,&backend_bytes,&host_bytes);
+    matrix_impl::scatter_rows_workspace_size<T>(h,k,transpose,&backend_bytes,&host_bytes);
     GuardedScratch scratch(h,backend_bytes,host_bytes);
     for(int pass=0;pass<2;++pass) {
         upload(h,output.ptr,original);
@@ -286,7 +286,7 @@ template <DdlaBackend B> void shared_scratch_case(DdlaHandle_t h)
     matrix_impl::gather_check<B,float>(h,M,N,floats.ptr,1,1,float_desc,0,gathered.ptr,M);
     // One scratch, the largest of the three, serves them all.
     std::size_t row_backend=0,row_host=0,panel_backend=0,panel_host=0,gather_backend=0,gather_host=0;
-    matrix_impl::scatter_rows_workspace_size<T>(h,k,&row_backend,&row_host);
+    matrix_impl::scatter_rows_workspace_size<T>(h,k,false,&row_backend,&row_host);
     pblas::panel_workspace_size<float>(h,false,'T',M,2,float_desc,float_desc,&panel_backend,&panel_host);
     matrix_impl::transfer_workspace_size<float>(h,M,N,1,1,float_desc,0,&gather_backend,&gather_host);
     GuardedScratch scratch(h,std::max({row_backend,panel_backend,gather_backend}),

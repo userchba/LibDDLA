@@ -170,7 +170,7 @@ template<DdlaBackend B> void selected_alias_alignment(DdlaHandle_t h) {
     else unsetenv("DDLA_EIG_TRIDIAGONAL");
     std::size_t backend=0,host=0,scatter=0,peer_metadata=0;
     spectral_impl::one_stage_workspace_size<double>(h,p,&backend,&host);
-    matrix_impl::scatter_rows_workspace_size<double>(h,n,&scatter,&peer_metadata,nev);
+    matrix_impl::scatter_rows_workspace_size<double>(h,n,false,&scatter,&peer_metadata,nev);
     const auto rows=detail::padded_bytes<double>(std::size_t(p.vectors.ldy)*nev);
     const auto late=p.saved_elements?detail::padded_bytes<char>(rows+scatter)+
         detail::padded_bytes<double>(p.saved_elements):rows+scatter;
