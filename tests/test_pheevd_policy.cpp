@@ -25,7 +25,15 @@ void local_policy() {
             else if constexpr(std::is_same_v<T,std::complex<float>>)
                 expected=n>=(job=='N'?1536:1024)&&n<=16384;
             else expected=n>=1024&&n<=16384;
+#if defined(DDLA_USE_HIP)
+            expected = job=='V' && n<=10000 &&
+                ((std::is_same_v<T,std::complex<double>> && n>=2048) ||
+                 (std::is_same_v<T,double> && n>=5000));
+            check((detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,2,'R')==expected));
+            check((!detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,4,'R')));
+#else
             check((detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,4,'R')==expected));
+#endif
             for(int block:{1,32,64,128})for(auto grid:{std::pair<int,int>{1,1},{2,2},{1,8},{6,8}})
                 check((detail::pheevd_one_stage_shape<DdlaBackend::CPU,T>(job,n,block,grid.first,grid.second,'R')==
                        (job=='V'&&n>=1&&n<(grid.first*grid.second==1?4096:2048))));

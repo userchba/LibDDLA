@@ -219,6 +219,17 @@ inline bool pheevd_one_stage_shape(char job, int n, int block, int pr, int pc,
         const int limit = pr == 1 && pc == 1 ? 4096 : 2048;
         return job == 'V' && major == 'R' && block >= 1 && pr >= 1 && pc >= 1 && n >= 1 && n < limit;
     } else {
+#if defined(DDLA_USE_HIP)
+        // Four gfx906s on one node, ordinary full-vector solves with one host worker.
+        // The dispatcher checks the device and communicator on every rank.
+        if (job != 'V' || block != 64 || pr != 2 || pc != 2 || major != 'R' || n > 10000)
+            return false;
+        if constexpr (std::is_same_v<T,std::complex<double>>)
+            return n >= 2048;
+        if constexpr (std::is_same_v<T,double>)
+            return n >= 5000;
+        return false;
+#else
         // Matched eight-V100 measurements, NB64, one host/BLAS worker per rank.
         // Retain two-stage outside the measured range and for close real-values cases.
         if (block != 64 || major != 'R' || n > 16384) return false;
@@ -233,6 +244,7 @@ inline bool pheevd_one_stage_shape(char job, int n, int block, int pr, int pc,
             return (job == 'N' || job == 'V') && n >= 1024;
         else
             return false;
+#endif
     }
 }
 } // namespace detail

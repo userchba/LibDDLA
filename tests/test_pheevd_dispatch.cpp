@@ -107,6 +107,18 @@ template<DdlaBackend B>void backend(std::pair<int,int> grid) {
         GPU_CHECK(gpuDeviceGetAttribute(&minor,gpuDevAttrComputeCapabilityMinor,h->local_device));device=ddlaGetCommunication(h)==DdlaCommunication::CCL && major==7&&minor==0;
     }
 #endif
+#if defined(DDLA_USE_HIP) && defined(DDLA_USE_CCL)
+    if constexpr (B==DdlaBackend::GPU) {
+        hipDeviceProp_t p{};
+        GPU_CHECK(hipGetDeviceProperties(&p,h->local_device));
+        const std::string arch(p.gcnArchName);
+        device=ddlaGetCommunication(h)==DdlaCommunication::CCL &&
+            arch.substr(0,arch.find(':'))=="gfx906";
+        int d[DDLA_DLEN_];DDLA_CHECK(ddlaDescInit(d,h,5000,5000,64,64,0,0));
+        const auto route=detail::pheevd_select<B,std::complex<double>>(h,'V','U',5000,5000,d,d,true);
+        if (h->nprocs>1) require_close(h,"preserving route",route==detail::PheevdRoute::TwoStage?0:1,0);
+    }
+#endif
     test<B,float>(h,device);test<B,double>(h,device);test<B,std::complex<float>>(h,device);test<B,std::complex<double>>(h,device);
     DDLA_CHECK(ddlaDestroy(h));
 }

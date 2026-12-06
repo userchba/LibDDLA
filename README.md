@@ -186,8 +186,14 @@ limits; these are heuristics, not a promise that one method always wins.
 These one-stage ranges require one shared-memory domain, eight CUDA SM70 GPUs
 with NCCL (without host staging), a row-major 2×4 grid, square blocks of64,
 source coordinates zero, matching output blocks, and one configured host and
-recognized BLAS worker per rank. Other GPU cases retain two-stage, including
-HIP, host-staged transport, and orders above16384.
+recognized BLAS worker per rank.
+
+On a single node with four gfx906 DCUs and RCCL, the ordinary `pheevd` entry
+selects one-stage for all eigenvectors at orders 2048–10000 in complex double
+and 5000–10000 in real double. This profile uses a row-major 2×2 grid,
+64×64 blocks, matching source-zero input and output descriptors, and one
+host and BLAS worker per rank. The triangle-preserving `pheevd_uplo` entry
+keeps two-stage on this configuration. Explicit method selection takes precedence.
 
 On one shared-memory node, CPU handles use one-stage
 for full eigenvectors of order below 2048 (any block size, row-major grid,

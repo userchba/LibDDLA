@@ -33,7 +33,7 @@ bool two_stage_options_requested()
 namespace detail {
 template <DdlaBackend Backend, typename T>
 PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
-                          const int* descA, const int* descZ)
+                          const int* descA, const int* descZ, bool preserve_triangle)
 {
     if (!handle)
         throw std::invalid_argument("pheevd: null handle");
@@ -70,11 +70,15 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, char uplo, int 
             descA[DDLA_RSRC_] == 0 && descA[DDLA_CSRC_] == 0 &&
             (cpu_triangle || detail::pheevd_one_stage_shape<Backend,T>(jobz,n,descA[DDLA_MB_],
                 handle->nprows_,handle->npcols_,handle->major));
-#if !defined(DDLA_USE_CUDA) || !defined(DDLA_USE_CCL)
+#if !defined(DDLA_USE_CCL)
         if constexpr (Backend == DdlaBackend::GPU) automatic_shape = false;
 #else
         if constexpr (Backend == DdlaBackend::GPU)
             automatic_shape = automatic_shape && ddlaGetCommunication(handle) == DdlaCommunication::CCL;
+#endif
+#if defined(DDLA_USE_HIP)
+        if constexpr (Backend == DdlaBackend::GPU)
+            automatic_shape = automatic_shape && !preserve_triangle;
 #endif
         // Shape metadata is global; worker budgets, tuning options and devices
         // may differ locally. An ineligible rank requests the conservative route.
@@ -98,6 +102,13 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, char uplo, int 
                     GPU_CHECK(gpuDeviceGetAttribute(&minor, gpuDevAttrComputeCapabilityMinor, handle->local_device));
                     prefer_one = major == 7 && minor == 0;
                 }
+#elif defined(DDLA_USE_HIP) && defined(DDLA_USE_CCL)
+                if (prefer_one) {
+                    hipDeviceProp_t properties{};
+                    GPU_CHECK(hipGetDeviceProperties(&properties,handle->local_device));
+                    const char* arch = properties.gcnArchName;
+                    prefer_one = std::strncmp(arch,"gfx906",6)==0 && (arch[6]=='\0' || arch[6]==':');
+                }
 #endif
             }
         }
@@ -111,7 +122,7 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, char uplo, int 
     const bool one_stage = mode == 1 || (!mode && prefer_one);
     return one_stage ? PheevdRoute::OneStage : PheevdRoute::TwoStage;
 }
-#define SELECT(B,T) template PheevdRoute pheevd_select<B,T>(const DdlaHandle_t&,char,char,int,int,const int*,const int*)
+#define SELECT(B,T) template PheevdRoute pheevd_select<B,T>(const DdlaHandle_t&,char,char,int,int,const int*,const int*,bool)
 DDLA_FOR_EACH_BACKEND_TYPE(SELECT)
 #undef SELECT
 } // namespace detail
@@ -137,7 +148,7 @@ void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int ne
                  T* Z, const int* descZ, int& info)
 {
     info = 0;
-    const auto route = detail::pheevd_select<Backend, T>(handle, jobz, uplo, n, nev, descA, descZ);
+    const auto route = detail::pheevd_select<Backend, T>(handle, jobz, uplo, n, nev, descA, descZ, true);
     if (route == detail::PheevdRoute::Local)
         detail::pheevd_local_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
     else if (route == detail::PheevdRoute::OneStage)

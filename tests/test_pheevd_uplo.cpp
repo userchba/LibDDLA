@@ -137,7 +137,10 @@ void run_case(const DdlaHandle_t& h, Solve solve, char uplo, char job, int nev, 
 template<class T>
 void check_type(const DdlaHandle_t& h)
 {
-    for (auto solve : {&ddla::pheevd_uplo<T>, &ddla::pheevd_one_stage_uplo<T>, &ddla::pheevd_two_stage_uplo<T>}) {
+    using R = typename ddla::real_type<T>::type;
+    using Solve = void (*)(const DdlaHandle_t&, char, char, int, int, T*, const int*, R*, T*, const int*, int&);
+    const Solve methods[] = {ddla::pheevd_uplo<T>, ddla::pheevd_one_stage_uplo<T>, ddla::pheevd_two_stage_uplo<T>};
+    for (auto solve : methods) {
         for (char uplo : {'L','U'}) {
             run_case<T>(h, solve, uplo, 'N', n, uplo == 'L');
             run_case<T>(h, solve, uplo, 'V', 3, false);
