@@ -24,6 +24,8 @@ struct Hb2stHouseholderCpuOptions {
     bool reject_memory_model = false;
 };
 
+Hb2stHouseholderCpuOptions::Stage4 hh_cpu_default_stage4(bool real) noexcept;
+
 struct Hb2stHouseholderCpuPlan {
     int n=0,band=1,rank=0,ranks=1,threads=1,chase_threads=1;bool keep_history=false;
     Hb2stHouseholderCpuOptions options{};

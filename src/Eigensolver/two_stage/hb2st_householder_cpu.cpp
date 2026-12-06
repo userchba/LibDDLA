@@ -186,6 +186,13 @@ Hb2stHouseholderCpuPlan hh_cpu_check(const DdlaHandle_t& h,int n,int band,bool k
     detail::agree_local(world,"CPU Householder preparation",[&]{for(int i=0;i<5;++i)if(lower[i]!=upper[i])throw std::invalid_argument("CPU Householder dimensions differ across ranks");});
     return hh_cpu_geometry(h,n,band,keep,options,h->host_threads);
 }
+Hb2stHouseholderCpuOptions::Stage4 hh_cpu_default_stage4(bool real) noexcept
+{
+    using Method=Hb2stHouseholderCpuOptions::Stage4;
+    if(real) return Method::GroupedReal4;
+    return !hhpair_fma::supported() && hh_avx2_supported() ? Method::FmaChain : Method::FmaIndependent;
+}
+
 template<class T> void hh_cpu_reduce_workspace_size(const DdlaHandle_t&,int band,int chase_threads,std::size_t* backend_bytes)
 {*backend_bytes=3*padded_bytes<T>(std::size_t(std::max(band,1))*std::max(chase_threads,1));}
 template<class T> void hh_cpu_apply_columns_workspace_size(const DdlaHandle_t&,int columns,std::size_t* backend_bytes)

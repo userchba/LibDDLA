@@ -38,9 +38,16 @@ if(DDLA_USE_CUDA OR DDLA_USE_HIP)
     endif()
 endif()
 
-target_sources(ddla_lib PRIVATE hb2st_householder_cpu.cpp hb2st_householder_cpu_rows.cpp)
-set_source_files_properties(hb2st_householder_cpu.cpp hb2st_householder_cpu_rows.cpp
+target_sources(ddla_lib PRIVATE hb2st_householder_cpu.cpp hb2st_householder_cpu_rows.cpp hb2st_householder_avx2.cpp)
+set_source_files_properties(hb2st_householder_cpu.cpp hb2st_householder_cpu_rows.cpp hb2st_householder_avx2.cpp
     TARGET_DIRECTORY ddla_lib
     PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
-set_property(SOURCE hb2st_householder_cpu.cpp hb2st_householder_cpu_rows.cpp
+set_property(SOURCE hb2st_householder_cpu.cpp hb2st_householder_cpu_rows.cpp hb2st_householder_avx2.cpp
     TARGET_DIRECTORY ddla_lib APPEND PROPERTY COMPILE_DEFINITIONS DDLA_HH_PAIR_ENABLE_CLONES=1)
+
+# Keep full 256-bit loads/stores in the AVX2 kernels. Other host kernels
+# are compiled for the portable target and dispatch after checking the ISA.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    set_property(SOURCE hb2st_householder_avx2.cpp TARGET_DIRECTORY ddla_lib APPEND PROPERTY
+        COMPILE_OPTIONS -mno-avx256-split-unaligned-load -mno-avx256-split-unaligned-store)
+endif()

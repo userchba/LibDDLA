@@ -7,11 +7,11 @@
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
 #define DDLA_HHG_X86 1
-#define DDLA_HHG_INLINE __attribute__((target("avx512f,fma"),always_inline)) inline
+#define DDLA_HHG_INLINE __attribute__((target(DDLA_HH_NATIVE_TARGET),always_inline)) inline
 #if defined(__GNUC__) && !defined(__clang__)
-#define DDLA_HHG_ENTRY __attribute__((target("avx512f,fma"),noinline,noclone,used))
+#define DDLA_HHG_ENTRY __attribute__((target(DDLA_HH_NATIVE_TARGET),noinline,noclone,used))
 #else
-#define DDLA_HHG_ENTRY __attribute__((target("avx512f,fma"),noinline,used))
+#define DDLA_HHG_ENTRY __attribute__((target(DDLA_HH_NATIVE_TARGET),noinline,used))
 #endif
 #else
 #define DDLA_HHG_X86 0
@@ -24,7 +24,7 @@
 #define DDLA_HHG_RESTRICT
 #endif
 
-namespace ddla { namespace detail { namespace hhgroup_real {
+namespace ddla { namespace detail { DDLA_HH_NATIVE_BEGIN namespace hhgroup_real {
 namespace strict=hhpair;
 namespace fused=hhpair_fma;
 template<class T> using real_t=strict::real_t<T>;
@@ -199,7 +199,7 @@ bool apply_panel(real_t<T>* tile,const PanelView<T,K>& p,int active=W) noexcept 
 #if DDLA_HHG_X86
     if constexpr(is_real<T>) {
         if(p.count<=maximum_records&&supported())
-            return apply_impl<T,W,K,fused::Avx512Ops<T>>(tile,p,active);
+            return apply_impl<T,W,K,fused::NativeOps<T>>(tile,p,active);
     }
 #endif
     return strict::apply_panel<T,W>(tile,p,active);
@@ -216,7 +216,7 @@ bool apply_model(real_t<T>* tile,const PanelView<T,K>& p,int active=W) noexcept 
     }
     return strict::apply_panel<T,W>(tile,p,active);
 }
-}}}
+} DDLA_HH_NATIVE_END }}
 #undef DDLA_HHG_X86
 #undef DDLA_HHG_INLINE
 #undef DDLA_HHG_ENTRY

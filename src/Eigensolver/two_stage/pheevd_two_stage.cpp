@@ -240,9 +240,7 @@ static PheevdPlan check_two_stage(const DdlaHandle_t &h, DdlaBackend backend, ch
         if (reduction_backend == DdlaBackend::GPU)
             options.stage2 = detail::Hb2stHouseholderCpuOptions::Stage2::Gpu;
         if (p.automatic_householder && backend == DdlaBackend::CPU)
-            options.stage4 = std::is_same<T, R>::value
-                                 ? detail::Hb2stHouseholderCpuOptions::Stage4::GroupedReal4
-                                 : detail::Hb2stHouseholderCpuOptions::Stage4::FmaIndependent;
+            options.stage4 = detail::hh_cpu_default_stage4(std::is_same<T, R>::value);
         if (stage4)
             options.stage4 = static_cast<detail::Hb2stHouseholderCpuOptions::Stage4>(*stage4);
         p.householder = backend==DdlaBackend::CPU

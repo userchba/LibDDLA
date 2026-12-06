@@ -4,11 +4,11 @@
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
 #define DDLA_HHGF_X86 1
-#define DDLA_HHGF_INLINE __attribute__((target("avx512f,fma"),always_inline)) inline
+#define DDLA_HHGF_INLINE __attribute__((target(DDLA_HH_NATIVE_TARGET),always_inline)) inline
 #if defined(__GNUC__) && !defined(__clang__)
-#define DDLA_HHGF_ENTRY __attribute__((target("avx512f,fma"),noinline,noclone,used))
+#define DDLA_HHGF_ENTRY __attribute__((target(DDLA_HH_NATIVE_TARGET),noinline,noclone,used))
 #else
-#define DDLA_HHGF_ENTRY __attribute__((target("avx512f,fma"),noinline,used))
+#define DDLA_HHGF_ENTRY __attribute__((target(DDLA_HH_NATIVE_TARGET),noinline,used))
 #endif
 #else
 #define DDLA_HHGF_X86 0
@@ -21,7 +21,7 @@
 #define DDLA_HHGF_RESTRICT
 #endif
 
-namespace ddla { namespace detail { namespace hhgroup_real_fast {
+namespace ddla { namespace detail { DDLA_HH_NATIVE_BEGIN namespace hhgroup_real_fast {
 namespace generic=hhgroup_real;
 namespace strict=hhpair;
 namespace fused=hhpair_fma;
@@ -123,7 +123,7 @@ template<class R,int W,int K,class B,std::size_t...J>
 DDLA_HHGF_INLINE void apply_group_interleaved(R* DDLA_HHGF_RESTRICT tile,int lower,
                                              const generic::Group<R,K>& g,const R* gram,
                                              int active,int lo,int hi,std::index_sequence<J...> indices) noexcept {
-    static_assert(std::is_same<R,double>::value&&K==4&&B::lanes==8,"double group4 interleave only");
+    static_assert(std::is_same<R,double>::value&&K==4,"double group4 interleave only");
     constexpr std::uint32_t mask=(std::uint32_t(1)<<B::lanes)-1;
     int c=0;
     for(;c+2*B::lanes<=active;c+=2*B::lanes) {
@@ -186,7 +186,7 @@ DDLA_HHGF_ENTRY bool apply_impl(R* DDLA_HHGF_RESTRICT tile,const PanelView<R,K>&
         const R* gram=p.gram+static_cast<std::size_t>(group)*stride;
         int lo=0,hi=0;
         if(interior(g,take,lo,hi)) {
-            if constexpr(std::is_same<R,double>::value&&K==4&&B::lanes==8) {
+            if constexpr(std::is_same<R,double>::value&&K==4) {
                 bool uniform=true;
                 for(int j=1;j<K;++j)uniform=uniform&&g.length[j]==g.length[0];
                 if(uniform&&active>=2*B::lanes)
@@ -203,7 +203,11 @@ bool apply_panel(real_t<T>* tile,const PanelView<T,K>& p,int active=W) noexcept 
 #if DDLA_HHGF_X86
     if constexpr(is_real<T>) {
         if(p.count<=maximum_records&&supported())
-            return hhgroup_real_fast::apply_impl<T,W,K,fused::Avx512Ops<T>>(tile,p,active);
+            return hhgroup_real_fast::apply_impl<T,W,K,fused::NativeOps<T>>(tile,p,active);
+#ifndef DDLA_HH_COMPILE_AVX2
+        if(p.count<=maximum_records && hh_avx2_supported())
+            return hh_avx2_group<T,W,K>(tile,p,p.gram,p.gram_elements,active);
+#endif
     }
 #endif
     return strict::apply_panel<T,W>(tile,p,active);
@@ -220,7 +224,7 @@ bool apply_model(real_t<T>* tile,const PanelView<T,K>& p,int active=W) noexcept 
     }
     return strict::apply_panel<T,W>(tile,p,active);
 }
-}}}
+} DDLA_HH_NATIVE_END }}
 #undef DDLA_HHGF_X86
 #undef DDLA_HHGF_INLINE
 #undef DDLA_HHGF_ENTRY
