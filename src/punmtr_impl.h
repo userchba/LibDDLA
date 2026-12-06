@@ -6,7 +6,7 @@ namespace ddla { namespace detail {
 template<class T>void punmtr_check(const DdlaHandle_t&,DdlaBackend,char,char,char,
     int m,int n,int k,const T* V,int ldv,const T* tmat,int ldt,T* C,const int* descC);
 template<class T>void punmtr_workspace_size(const DdlaHandle_t&,char side,int rows,int cols,int k,int ldw,
-    bool reduce,std::size_t* bytes);
+    std::size_t* bytes);
 // Local views are already validated. No allocation, queries or setup. The
 // explicit reduction flag lets independent CPU column strips skip communication.
 template<DdlaBackend B,class T>void punmtr_run(const DdlaHandle_t&,char side,char uplo,char trans,

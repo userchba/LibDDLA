@@ -3,6 +3,7 @@
 #include "workspace_test_common.h"
 #include "ddla_stream.h"
 #include "punmtr_impl.h"
+#include "comm_traits.h"
 #include "plan_util.h"
 #include <ddla/ddla_vector.h>
 #include <array>
@@ -96,24 +97,24 @@ template<DdlaBackend B,class T>void exercise(DdlaHandle_t h,char side,char uplo,
     std::size_t bytes=0;
     MPI_Barrier(h->comm);bool pure=true;
     if(!h->myid) {
-        workspace_test::Scope scope(true);detail::punmtr_workspace_size<T>(h,side,rows,cols,active_k,ldw,reduce,&bytes);const auto s=scope.finish();
+        workspace_test::Scope scope(true);detail::punmtr_workspace_size<T>(h,side,rows,cols,active_k,ldw,&bytes);const auto s=scope.finish();
         pure=no_allocation(s)&&!s.copies&&!s.launches&&!s.syncs&&!s.collectives;
     }
     MPI_Barrier(h->comm);require_close(h,"punmtr one-rank query purity",pure?0:1,0);
-    detail::punmtr_workspace_size<T>(h,side,rows,cols,active_k,ldw,reduce,&bytes);
+    detail::punmtr_workspace_size<T>(h,side,rows,cols,active_k,ldw,&bytes);
     constexpr std::size_t canary=256;
     ddla::vector<unsigned char> scratch(h,bytes+2*canary);
     DDLA_CHECK(ddlaMemset(h,scratch.data(),0x6b,scratch.size()));
     char* next=reinterpret_cast<char*>(scratch.data()+canary);
-    T* work=nullptr;T* reduced=nullptr;
-    if(!empty){work=detail::take<T>(next,elements);if(reduce)reduced=detail::take<T>(next,elements);}
+    T* work=nullptr;
+    if(!empty)work=detail::take<T>(next,elements);
     require_close(h,"punmtr workspace carving matches size",std::size_t(next-reinterpret_cast<char*>(scratch.data()+canary))==bytes?0:1,0);
     // Warm vendor and host-staged transport paths before measuring reusable run.
-    detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,active_k,ldv,ldt,dc[DDLA_LLD_],ldw,reduce,V.ptr,Tmat.ptr,C.ptr,work,reduced);check_ddla_sync(h);
+    detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,active_k,ldv,ldt,dc[DDLA_LLD_],ldw,reduce,V.ptr,Tmat.ptr,C.ptr,work,work);check_ddla_sync(h);
     for(int pass=0;pass<2;++pass) {
         upload(h,C.ptr,original);check_ddla_sync(h);
         workspace_test::Scope scope;
-        detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,active_k,ldv,ldt,dc[DDLA_LLD_],ldw,reduce,V.ptr,Tmat.ptr,C.ptr,work,reduced);
+        detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,active_k,ldv,ldt,dc[DDLA_LLD_],ldw,reduce,V.ptr,Tmat.ptr,C.ptr,work,work);
         const auto s=scope.finish();
         require_close(h,"punmtr no-check run has no scratch/query/setup",no_allocation(s)?0:1,0);
         if(workspace_test::available())require_close(h,"punmtr run only needs its data reduction",
@@ -127,6 +128,19 @@ template<DdlaBackend B,class T>void exercise(DdlaHandle_t h,char side,char uplo,
 }
 
 template<DdlaBackend B>void rejections(DdlaHandle_t h) {
+    // Exercise the production element-count schedule without allocating its payload.
+    const std::size_t limit = INT_MAX / 2;
+    for (std::size_t total : {std::size_t(0), limit - 1, limit, limit + 1, 2 * limit + 3}) {
+        std::size_t seen = 0, chunks = 0;
+        bool valid = true;
+        detail::for_each_reduction_chunk(total, [&](std::size_t offset, int length) {
+            valid = valid && offset == seen && length > 0 && std::size_t(length) <= limit;
+            seen += length;
+            ++chunks;
+        });
+        require_close(h, "reduction element-count boundaries",
+                      valid && seen == total && chunks == (total + limit - 1) / limit ? 0 : 1, 0);
+    }
     int d[DDLA_DLEN_];DDLA_CHECK(ddlaDescInit(d,h,9,9,3,3,0,0));
     DeviceBuffer<double> buffer(h,512);int pr=h->nprows_,pc=h->npcols_;
     const int nr=num_loc(7,3,h->myprow_,0,pr),nc=num_loc(5,3,h->mypcol_,0,pc);
