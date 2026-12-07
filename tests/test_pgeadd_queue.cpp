@@ -1,3 +1,4 @@
+#include <optional>
 #include "api_grid_test_common.h"
 #include "PBLAS/pgeadd_impl.h"
 #include "ddla_stream.h"
@@ -65,7 +66,6 @@ void partial_setup(int pr, int pc, const Trace& trace)
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     DdlaHandle_t h = nullptr;
     DDLA_CHECK(ddlaInit(h, DdlaBackend::GPU));
-    DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::HostStagedMPI));
     trace.fail_create(rank == 0 ? 5 : 0);
     bool threw = false;
     try { DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, pr, pc)); }
@@ -317,7 +317,6 @@ void cases(const DdlaHandle_t& h, const Trace& trace)
 int baseline_control(const DdlaHandle_t& h, const Trace& trace)
 {
     if (h->backend != DdlaBackend::GPU) throw std::runtime_error("baseline control requires a native GPU");
-    DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::HostStagedMPI));
     int da[DDLA_DLEN_], dc[DDLA_DLEN_];
     desc(h, da, 25, 27, 2, 3); desc(h, dc, 29, 31, 4, 5);
     const auto input = make_local<double>(h, da, [](int i, int j) { return value<double>(i, j); });
@@ -358,7 +357,7 @@ int main(int argc, char** argv)
         MPI_Comm_size(MPI_COMM_WORLD, &ranks);
         int pr = 1, pc = ranks;
         DdlaBackend backend = DdlaBackend::CPU;
-        DdlaCommunication transport = DdlaCommunication::HostStagedMPI;
+        std::optional<DdlaCommunication> transport;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--gpu") backend = DdlaBackend::GPU;
@@ -369,7 +368,6 @@ int main(int argc, char** argv)
             } else if (arg == "--transport" && i + 1 < argc) {
                 const std::string mode = argv[++i];
                 if (mode == "mpi") transport = DdlaCommunication::MPI;
-                else if (mode == "staged") transport = DdlaCommunication::HostStagedMPI;
                 else if (mode == "ccl") transport = DdlaCommunication::CCL;
                 else throw std::invalid_argument("invalid transport");
             } else throw std::invalid_argument("test_pgeadd_queue: invalid argument");
@@ -383,7 +381,7 @@ int main(int argc, char** argv)
 #endif
         DdlaHandle_t h = nullptr;
         DDLA_CHECK(ddlaInit(h, backend));
-        if (backend == DdlaBackend::GPU) DDLA_CHECK(ddlaSetCommunication(h, transport));
+        if (backend == DdlaBackend::GPU && transport) DDLA_CHECK(ddlaSetCommunication(h, *transport));
         DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, pr, pc));
         int status = 0;
 #ifdef DDLA_PGEADD_QUEUE_BASELINE_CONTROL

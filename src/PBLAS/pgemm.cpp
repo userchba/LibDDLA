@@ -49,14 +49,6 @@ void run(
                                         descA, descB, descC, &backend_bytes, &host_bytes);
         backend_work.resize(backend_bytes);
         host_work.resize(host_bytes);
-        if constexpr(Backend==DdlaBackend::GPU) {
-            if(handle->communication()==DdlaCommunication::HostStagedMPI) {
-                const auto staged=pgemm_staging_bytes(handle,algorithm,!scale_only,transa,transb,
-                    m,n,k,beta!=T(0),descA,descB,descC,
-                    sizeof(TA),sizeof(TB),sizeof(T));
-                (void)handle->host_buffers<std::byte>(staged[0],staged[1]);
-            }
-        }
     };
     if (handle->nprocs > 1)
         detail::agree_local(handle, "pgemm workspace preparation", prepare);

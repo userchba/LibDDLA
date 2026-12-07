@@ -27,12 +27,6 @@ extern "C" {
 void staging_allocation_probe_begin(std::size_t target_bytes);
 void staging_allocation_probe_end(AllocationProbeSnapshot* result);
 void staging_allocation_probe_dump(int rank,const char* operation);
-// Fixed-buffer wildcard capture of DDLA-owned allocations during a raw trace.
-void staging_preparation_allocation_dump(int rank,const char* operation);
-// Diagnostic getter must return current slot addresses without allocation or
-// MPI (the fixture calls host_buffers<byte>(0,0)). Cleared at trace end.
-void staging_preparation_trace_set_slot_getter(void* context,
-    void (*getter)(void* context,void** slot0,void** slot1));
 // The vendor diagnostic DSO forwards the REAL cuBLAS operation after this
 // controlled allocation; it neither replaces numerical output nor mocks BLAS.
 int staging_vendor_probe_prepare();

@@ -115,10 +115,12 @@ int main(int argc,char**argv) {
     try {
         const bool gpu=argc>1&&std::string(argv[1])=="gpu";
         const std::string transport=argc>2?argv[2]:"default";
+        if(transport!="default" && transport!="mpi" && transport!="ccl")
+            throw std::invalid_argument("transport must be default, mpi or ccl");
         int size;MPI_Comm_size(MPI_COMM_WORLD,&size);
         for(int pr=1;pr<=size;++pr)if(size%pr==0)for(char major:{'R','C'}) {
             DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,gpu?DdlaBackend::GPU:DdlaBackend::CPU));
-            if(transport=="staged")DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::HostStagedMPI));
+            if(transport=="mpi")DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::MPI));
             if(transport=="ccl")DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::CCL));
             DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,pr,size/pr,major));
             typed<float>(h);typed<double>(h);typed<std::complex<float>>(h);typed<std::complex<double>>(h);

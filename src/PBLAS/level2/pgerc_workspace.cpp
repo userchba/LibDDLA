@@ -18,7 +18,7 @@ void pgerc(const DdlaHandle_t& handle, int m, int n, const T& alpha,
     pgerc_check<B>(handle, call);
     vector<T> work(handle);
     if (call.m && call.n && call.alpha != T(0) && handle->nprocs > 1) {
-        allocate_workspace(handle, work, std::size_t(call.m) + call.n, std::max(call.m, call.n));
+        allocate_workspace(handle, work, std::size_t(call.m) + call.n);
     }
     pgerc_run<B>(handle, call, work.data());
 }

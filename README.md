@@ -184,7 +184,7 @@ limits; these are heuristics, not a promise that one method always wins.
 | complex double | one-stage for 1024–16384 | one-stage for 1024–16384 |
 
 These one-stage ranges require one shared-memory domain, eight CUDA SM70 GPUs
-with NCCL (without host staging), a row-major 2×4 grid, square blocks of64,
+with NCCL, a row-major 2×4 grid, square blocks of64,
 source coordinates zero, matching output blocks, and one configured host and
 recognized BLAS worker per rank.
 
@@ -397,36 +397,30 @@ and rebuild native bindings together with their Fortran/Python consumers.
 | `DDLA_ENABLE_FORTRAN`    | OFF     | Build `ddla_c`, the `ddla_fortran` library and Fortran module `ddla`; requires a Fortran compiler |
 | `DDLA_ENABLE_PYTHON`     | OFF     | Build `ddla_c` and stage the Python package; requires a Python 3 interpreter |
 
-Host-staged MPI is available in every GPU build; it needs no build option.
-
 ## Communication modes
 
-Each handle stores a `DdlaCommunication` policy independently of its CPU/GPU
-backend. CPU handles use `MPI`. GPU handles support `MPI` and `HostStagedMPI`,
-plus `CCL` when built with NCCL/RCCL. GPU handles initially use `CCL` when
-compiled in, otherwise `MPI`, preserving the previous default when no staging
-option was specified. Select `HostStagedMPI` with the handle setter when MPI
-does not support device buffers.
+Each handle stores a `DdlaCommunication` policy independently of its compute
+backend. CPU handles use `MPI`. GPU handles default to `CCL` when built with
+NCCL/RCCL and to `MPI` otherwise.
 
 | Policy | GPU behaviour |
 |---|---|
 | `DdlaCommunication::MPI` | Synchronize the handle stream, then pass device buffers to MPI |
-| `DdlaCommunication::HostStagedMPI` | Copy device data to host staging buffers, communicate with MPI, then copy results back |
 | `DdlaCommunication::CCL` | NCCL/RCCL device communication, using communicators for the handle's grid |
 
 GPU `MPI` requires a compatible GPU-aware MPI installation and environment.
 For unexpectedly slow direct MPI on Hygon DCUs, see the
 [UCX memory-type cache workaround](docs/hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
-`ddlaCommunicationAvailable` reports library/handle capability; it does not
-probe device-pointer support, connectivity or performance. Select host-staged
-MPI if that support has not been established. CPU handles reject the two GPU
-policies. No rebuild or new handle is needed to switch supported GPU modes:
+`ddlaCommunicationAvailable` reports library and handle capability. Verify
+device-pointer support and performance with the MPI installation you intend
+to use. Choose `CCL` for GPU communication on a stack that accepts only host
+pointers through MPI, or select a CPU handle for host computation.
 
 ```cpp
 // After ddlaInit and ddlaSet, every rank in this handle's communicator calls:
-if (ddla::ddlaCommunicationAvailable(handle, ddla::DdlaCommunication::HostStagedMPI)) {
+if (ddla::ddlaCommunicationAvailable(handle, ddla::DdlaCommunication::CCL)) {
     ddla::DDLA_CHECK(ddla::ddlaSetCommunication(
-        handle, ddla::DdlaCommunication::HostStagedMPI));
+        handle, ddla::DdlaCommunication::CCL));
 }
 auto current = ddla::ddlaGetCommunication(handle);
 ```
@@ -442,9 +436,8 @@ policy. Choose the transport before querying/preparing transport-dependent
 private workspaces and resources; repeat that preparation after a change.
 The selected policy persists across repeated `ddlaSet` grid reconfiguration.
 Changing away from CCL drains the handle queues and destroys its CCL
-communicators; switching back recreates them. Host-staging buffers retain
-their high-water allocation for reuse. Repeating the same mode still validates
-collectively but does not recreate resources. Different handles can retain
+communicators. Switching back recreates them. Repeating the same mode validates
+collectively and reuses the resources. Different handles can retain
 different policies in the same library.
 
 The existing `src/comm_traits.h` primitives dispatch from the handle policy.
@@ -1438,57 +1431,13 @@ requirements, with no packed-diagonal prefix or repeated shrinking-factor solve.
 Coarse descriptor blocks and empty local partitions retain their normal ownership
 imbalance.
 When the active matrix fits in one descriptor block, its sole owner uses local
-completion and two TRSM calls; all ranks require zero reduction workspace and
-communication-cache bytes, including ranks with no active entries.
-For `HostStagedMPI`, owning preparation reserves both communication-cache slot
-high waters before matrix updates. Private workspace queries report required
-host-cache bytes separately from numerical backend/host arenas; this
-does not cover vendor first-use allocations or whole-call peak memory.
+completion and two TRSM calls. This case requires zero reduction workspace on
+every rank, including ranks with no active entries.
 
-The opt-in `pheevd_chebyshev` owner and the distributed/shape `pgesvd` owner
-also reserve their two `HostStagedMPI` cache slots during agreed preparation,
-before raw matrix work. The private staging queries compose actual panel
-origins and frozen routes, including QR, reflector application, projected
-one-stage solves and real-row redistribution. Slot requirements are reported
-separately from backend and host numerical arenas; raw workspace callers must
-reserve them before entering the communication schedule.
-
-The generalized `phegvd` owner reserves the factorization transport before B
-is modified. After B succeeds it separately prepares completion/congruence,
-then the selected eigen route and vector backsolve. A non-positive B still
-returns before future eigensolver method options/resources are read. Private
-fully prepared callers query `phegvd_staging_bytes` after creating all route
-resources and call `phegvd_prepare_staging` before the first raw run. This
-covers cold transport caches; no numerical warmup is needed. The staging
-query is pure metadata and reports two slot requirements independently of
-the numerical arena maxima. Early numerical returns can use smaller payloads.
-
-`test_staging_preparation --gpu --composite-only --transport staged` checks
-these phases and the complete prepared composition with the native observers,
-including U/L, selected Local/One/Two routes and allocation-failure/retry
-boundaries. `test_workspace_phegvd --transport staged --major R` also checks
-cold first execution and repeats with all four scalar types; its root-only
-staging queries make no allocation or communication. `--grid RxC` and
-`--major C` support alternate allocated-rank layouts. The direct-MPI and
-CCL staging query results are zero. Queried payload sizes and actual retained
-vector capacities are different memory quantities, particularly when public
-phase preparation grows an existing cache.
-
-PBDSDC coefficient broadcasts depend on numerical deflation. Its staging query
-therefore supplies a reachable geometric supremum, using each problem's bounded
-coefficient panel and largest rank share; initial splits and deflation can make
-observed messages smaller. It does not use the entire backend workspace as a
-host-cache bound. Retained cache capacity and vendor first-use allocations
-still belong in whole-call peak-memory measurements. These reservations do
-not imply a global cold-allocation or performance guarantee.
-
-The diagnostic `test_staging_preparation --gpu --spectral-only --transport staged`
-checks cold reserved raw execution with actual native MPI payload observers.
-`--grid RxC` must match the allocated ranks, and `--major R|C` selects the grid
-ordering. Run with both diagnostic preloads, `libpblas_alloc_failure.so` and
-`libworkspace_trace.so`, on MPI ranks. The suite distinguishes exact fixed
-geometry from PBDSDC's data-dependent bound, and includes actual one-rank
-cache-allocation failures with collective rejection and same-handle retries.
+The generalized `phegvd` owner prepares factorization before modifying B. After
+successful factorization it prepares completion/congruence, then the selected
+eigen route and vector backsolve. A non-positive B returns before future
+eigensolver method options and resources are read.
 
 ## Version
 

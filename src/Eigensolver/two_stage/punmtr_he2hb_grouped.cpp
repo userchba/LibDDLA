@@ -41,7 +41,7 @@ struct GramBlock
     std::size_t offset;
 };
 
-// Per-group geometry shared by execution and the host-staging query.
+// Geometry for each grouped reflector update.
 struct PanelGroup {
     Panel panels[3]{};
     GramBlock pairs[3]{};
@@ -242,31 +242,6 @@ void grouped_stage5_workspace_size(
         if (count[i])
             *backend_bytes += padded_bytes<T>(count[i]);
 }
-
-template<class T>
-std::array<std::size_t,2> grouped_stage5_staging_bytes(const DdlaHandle_t& h, const GroupedStage5Plan& p)
-{
-    std::array<std::size_t,2> high{};
-    if (h->backend != DdlaBackend::GPU || h->communication() != DdlaCommunication::HostStagedMPI)
-        return high;
-    const bool forward = p.trans != 'N';
-    int cursor = forward ? 0 : p.steps;
-    while (forward ? cursor < p.steps : cursor > 0) {
-        const PanelGroup group = next_group(p, cursor);
-        const auto ldv = std::size_t(group.panels[group.count - 1].compact_ld);
-        for (int j = 0; j < group.count; ++j)
-            high[0] = std::max(high[0], pblas::communication_bytes(ldv * group.panels[j].width, sizeof(T)));
-        const auto projection = p.pr > 1 ? std::size_t(group.width) * p.zcols : 0;
-        const int chunk = reduction_chunk_size(std::max(group.gram_count, projection));
-        const auto bytes = pblas::communication_bytes(chunk, sizeof(T));
-        high[0] = std::max(high[0], bytes);
-        high[1] = std::max(high[1], bytes);
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> grouped_stage5_staging_bytes<T>(const DdlaHandle_t&,const GroupedStage5Plan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
 
 namespace {
 // One sweep body, specialized once for a single-panel plan. Multi-panel plans

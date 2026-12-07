@@ -281,17 +281,6 @@ void ptrtri_workspace_size(const DdlaHandle_t &h, char u, char d, int n, T *a, c
     *host += detail::padded_bytes<T>(n);
 }
 
-std::array<std::size_t, 2> ptrtri_staging_bytes(const DdlaHandle_t &h, char, char, int n,
-                                                const int *desc, std::size_t size)
-{
-    if (h->backend != DdlaBackend::GPU || h->communication() != DdlaCommunication::HostStagedMPI ||
-        !n || h->nprocs == 1)
-        return {};
-    const int ib = std::min(n, inverse_impl::block_width);
-    const int rows = num_loc(n, desc[DDLA_MB_], h->myprow_, desc[DDLA_RSRC_], h->nprows_);
-    return {std::max(std::size_t(rows) * ib, std::size_t(ib) * ib) * size, 0};
-}
-
 template <DdlaBackend B, class T>
 void ptrtri_run(const DdlaHandle_t &h, char u, char d, int n, T *a, const int *desc, int &info,
                 void *work, std::size_t bytes, void *host, std::size_t host_bytes,
@@ -439,9 +428,6 @@ void ptrtri(const DdlaHandle_t &h, char u, char d, int n, T *a, const int *desc,
         ptrtri_impl::ptrtri_workspace_size<T>(h, u, d, n, a, desc, &bytes, &host_bytes);
         work.resize(bytes);
         host.resize(host_bytes);
-        const auto staging = ptrtri_impl::ptrtri_staging_bytes(h, u, d, n, desc, sizeof(T));
-        if constexpr (B == DdlaBackend::GPU)
-            h->host_buffers<std::byte>(staging[0], staging[1]);
     });
     ptrtri_impl::ptrtri_run<B, T>(h, u, d, n, a, desc, info, work.data(), bytes, host.data(),
                                   host_bytes);

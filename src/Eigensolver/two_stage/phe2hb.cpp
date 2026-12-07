@@ -101,27 +101,6 @@ template<class T>void phe2hb_workspace_size(const DdlaHandle_t& h,const Phe2hbPl
         +3*detail::padded_bytes<T>(nbw*nbw)+std::max(panel,transpose);
 }
 
-template<class T>std::array<std::size_t,2> phe2hb_staging_bytes(const DdlaHandle_t& h,const Phe2hbPlan& p)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI)return high;
-    const auto both=[&](std::size_t count){const auto bytes=pblas::communication_bytes(detail::reduction_chunk_size(count),sizeof(T));
-        high[0]=std::max(high[0],bytes);high[1]=std::max(high[1],bytes);};
-    for(int step=p.steps;step>=1;--step){
-        const int start=step*p.nbw,nc=std::min(p.n-start,p.nbw),end=start+nc-p.nbw;
-        const auto qr=qr_impl::qr_geometry(h,p.descriptor.data(),'L',end,nc,start);
-        pblas::staging_max(high,qr_impl::qr_block_staging_bytes<T>(h,qr,p.descriptor.data(),true,p.inplace,true));
-        const auto transpose=ptranspose_vectors_geometry(h,p.backend,start,nc,p.nb,p.ldv,p.ldc,false,false);
-        pblas::staging_max(high,ptranspose_vectors_staging_bytes(h,transpose,sizeof(T)));
-        const int active_rows=num_loc(start,p.nb,p.myprow,0,p.nprows);
-        both(std::size_t(active_rows)*nc);both(std::size_t(p.nbw)*p.nbw);
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> phe2hb_staging_bytes<T>(const DdlaHandle_t&,const Phe2hbPlan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
-
 template<DdlaBackend Backend,class T>
 void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat,int& info,
     void* backend_work,std::size_t backend_bytes,void* host_work,std::size_t host_bytes)
@@ -222,7 +201,7 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
                     // as the W = T Z scratch is ordered behind the allreduce that
                     // reads it in every build: CCL collectives are enqueued on
                     // static_cast<gpuStream_t>(handle->stream) (the GEMMs follow on the same stream), and
-                    // the tunnel/direct-MPI paths synchronize inside
+                    // the direct MPI path synchronizes inside
                     // commAllReduce.  Only the leading n_cols x n_cols block of
                     // M is written (beta = 0), and that is the only block step
                     // 6 reads.

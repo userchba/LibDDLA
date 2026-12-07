@@ -23,13 +23,15 @@ contracts. Rebuild downstream applications; see the
   generalized Hermitian-definite solvers. `phegst` can reuse a Cholesky factor.
 - Opt-in Chebyshev-filtered partial Hermitian solver and opt-in selected
   tridiagonal eigenvectors for partial one-stage/two-stage solves.
-- Per-handle runtime communication selection: MPI, host-staged MPI and
-  compiled-in GPU collectives. Explicit-queue transfers support panel pipelining.
-- Reusable internal check/query/run workspaces, transport-cache sizing and
-  allocation diagnostics; generated public dispatch consistency checks and
+- Per-handle runtime communication selection: MPI and compiled-in GPU
+  collectives. Explicit-queue transfers support panel pipelining.
+- Reusable internal check/query/run workspaces and allocation diagnostics; generated public dispatch consistency checks and
   relocated installed-package tests.
 
 ### Changed and incompatible
+
+- GPU communication uses device-aware MPI or compiled-in NCCL/RCCL. The
+  host-staged MPI transport and its public selectors were removed.
 
 Spectral APIs added after the 0.0.6 tag also evolved during development; their
 final contracts below supersede intermediate `develop` interfaces.
@@ -60,7 +62,7 @@ final contracts below supersede intermediate `develop` interfaces.
 - NaN-safe zero-product handling in active GPU variable-batch GEMM paths and
   mixed batched leading-dimension overflow checks.
 - Bounded QR logical panels independently of descriptor blocks; phased solver
-  workspace reuse and host-staging reservation before numerical updates.
+  workspace reuse before numerical updates.
 - CPU packing/thread policies, mixed GEMM layout reuse, SUMMA panel pipelining,
   and hardware-scoped eigensolver routing. These are workload-dependent changes,
   not a release-wide speedup guarantee. A small large-case CPU PSTEDC regression

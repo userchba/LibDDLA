@@ -63,7 +63,7 @@ int main(int argc, char** argv)
         const auto snapshot = symbol<decltype(&stream_ownership_trace_snapshot)>("stream_ownership_trace_snapshot");
         const auto arm = symbol<decltype(&stream_ownership_trace_fail_once)>("stream_ownership_trace_fail_once");
         int cases = 0;
-        for (DdlaCommunication mode : {DdlaCommunication::CCL, DdlaCommunication::HostStagedMPI})
+        for (DdlaCommunication mode : {DdlaCommunication::CCL, DdlaCommunication::MPI})
             for (int fault : {StreamSolverFault, StreamBlasFault})
                 for (int target : {0, ranks - 1}) {
                     DdlaHandle_t h = nullptr;

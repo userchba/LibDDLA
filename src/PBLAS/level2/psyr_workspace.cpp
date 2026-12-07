@@ -17,7 +17,7 @@ void psyr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha,
     psyr_check<B>(handle, call);
     vector<T> work(handle);
     if (call.m && call.n && call.alpha != T(0) && handle->nprocs > 1) {
-        allocate_workspace(handle, work, std::size_t(call.m), std::max(call.m, call.n));
+        allocate_workspace(handle, work, std::size_t(call.m));
     }
     psyr_run<B>(handle, call, work.data());
 }

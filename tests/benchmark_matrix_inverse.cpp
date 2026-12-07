@@ -615,13 +615,11 @@ void run_case(DdlaHandle_t h, const Options &o, int n, const char *type, const s
     // A separate warm call observes API workspace; the timing observer is disabled above.
     work.copy(factors);
     DDLA_CHECK(ddlaSynchronize(h));
-    auto host_before = h->host_buffer_capacities();
     allocation_probe::begin();
     inverse<T>(family, h, n, work.a.data(), work.d, piv.data(), info, o.potri_uplo);
     DDLA_CHECK(ddlaSynchronize(h));
     auto bytes = allocation_probe::end();
     require_all(h, info == 0, "memory inverse INFO");
-    auto host_after = h->host_buffer_capacities();
     for (int rank = 0; rank < h->nprocs; ++rank)
     {
         MPI_Barrier(h->comm);
@@ -631,10 +629,7 @@ void run_case(DdlaHandle_t h, const Options &o, int n, const char *type, const s
                       << " family=" << family << " n=" << n << " ranks=" << h->nprocs
                       << " rank=" << rank << " factor_bytes=" << work.count * sizeof(T)
                       << " managed_peak=" << bytes[0] << " largest=" << bytes[1]
-                      << " retained=" << bytes[2] << " staging_a=" << host_after[0]
-                      << " staging_b=" << host_after[1] << " cache_growth="
-                      << host_after[0] + host_after[1] - host_before[0] - host_before[1]
-                      << std::endl;
+                      << " retained=" << bytes[2] << std::endl;
     }
     double completion = 0;
     if (family == "potri")

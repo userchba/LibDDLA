@@ -340,10 +340,6 @@ void pgemr2d(const DdlaHandle_t& h, int m, int n,
         // ownership intersections), never a replicated global matrix/list.
         send.resize(send_total);
         receive.resize(receive_total);
-        if constexpr (Backend == DdlaBackend::GPU) {
-            if (h->communication() == DdlaCommunication::HostStagedMPI)
-                h->host_buffers<T>(send.size(), receive.size());
-        }
     });
 
     try {

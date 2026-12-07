@@ -20,7 +20,7 @@ void phemv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha,
     vector<T> work(handle);
     if (call.m && call.n && call.alpha != T(0) && handle->nprocs > 1) {
         const int nx = call.input_size(), ny = call.output_size();
-        allocate_workspace(handle, work, std::size_t(nx) + ny, std::max(nx, ny));
+        allocate_workspace(handle, work, std::size_t(nx) + ny);
     }
     phemv_run<B>(handle, call, work.data());
 }

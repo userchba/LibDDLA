@@ -155,7 +155,7 @@ template<DdlaBackend B>void switch_to(DdlaHandle_t h,Mode next) {
 template<DdlaBackend B>void stale_reduction_plan(DdlaHandle_t h) {
 #if DDLA_HAS_GPU && defined(DDLA_USE_CCL)
     if constexpr(B==DdlaBackend::GPU) {
-        DDLA_CHECK(ddlaSetCommunication(h,Mode::HostStagedMPI));
+        DDLA_CHECK(ddlaSetCommunication(h,Mode::MPI));
         constexpr int n=17,guard=256;int d[DDLA_DLEN_];
         DDLA_CHECK(ddlaDescInit(d,h,n,n,4,4,0,0));
         const auto input=api_grid_test::make_local<Complex>(h,d,[](int i,int j){return api_grid_test::hpd_value(i,j,n);});
@@ -197,7 +197,7 @@ template<DdlaBackend B>void stale_reduction_plan(DdlaHandle_t h) {
             fresh_host[i]==0x79&&fresh_host[guard+ch+i]==0x79;
         require(h,info==0&&intact&&std::all_of(de.begin(),de.end(),[](double x){return std::isfinite(x);}),
             "fresh CCL reduction succeeds with exact guarded workspace");
-        DDLA_CHECK(ddlaSetCommunication(h,Mode::HostStagedMPI));
+        DDLA_CHECK(ddlaSetCommunication(h,Mode::MPI));
         if(!h->myid)std::puts("RUNTIME_PHETRD_STALE_PLAN_PASS");
     }
 #else
@@ -219,17 +219,19 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,bool device_mpi) {
 #endif
     }
     require(h,!h->nccl_comm&&!h->nccl_row_comm&&!h->nccl_col_comm,"pregrid choice creates no CCL resources");
-    expect_status(h,ddlaSetCommunication(h,static_cast<Mode>(-9)),Status::DDLA_STATUS_INVALID_VALUE,"pregrid invalid mode");
+    const auto retired = static_cast<Mode>(1);
+    require(h,!ddlaCommunicationAvailable(h,retired),"retired mode is unavailable");
+    expect_status(h,ddlaSetCommunication(h,retired),Status::DDLA_STATUS_INVALID_VALUE,"pregrid retired mode");
     require(h,ddlaGetCommunication(h)==initial,"pregrid rejection preserves mode");
-    if constexpr(B==DdlaBackend::GPU) {
+    if (ddlaCommunicationAvailable(h,Mode::CCL)) {
         int local_rank=0,P=0;MPI_Comm_rank(comm,&local_rank);MPI_Comm_size(comm,&P);
         if(P>1) {
-            DDLA_CHECK(ddlaSetCommunication(h,local_rank?Mode::MPI:Mode::HostStagedMPI));
+            DDLA_CHECK(ddlaSetCommunication(h,local_rank?Mode::MPI:Mode::CCL));
             bool caught=false;try{DDLA_CHECK(ddlaSet(h,comm,pr,pc));}catch(const std::exception&){caught=true;}
             require(h,caught&&!h->initialized,"ddlaSet rejects mismatched pregrid modes collectively");
         }
     }
-    const Mode pregrid=B==DdlaBackend::CPU?Mode::MPI:Mode::HostStagedMPI;
+    const Mode pregrid=Mode::MPI;
     DDLA_CHECK(ddlaSetCommunication(h,pregrid));
     require(h,ddlaGetCommunication(h)==pregrid,"pregrid mode selection");
     DDLA_CHECK(ddlaSet(h,comm,pr,pc));
@@ -239,15 +241,20 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,bool device_mpi) {
     expect_status(h,ddlaSetCommunication(h,static_cast<Mode>(-9)),Status::DDLA_STATUS_INVALID_VALUE,"invalid mode status");
     require(h,ddlaGetCommunication(h)==old,"invalid mode preserves state");
     require(h,!ddlaCommunicationAvailable(h,static_cast<Mode>(-9)),"invalid mode unavailable");
+    expect_status(h,ddlaSetCommunication(h,retired),Status::DDLA_STATUS_INVALID_VALUE,"collective retired mode");
+    require(h,ddlaGetCommunication(h)==old,"retired mode preserves state");
     if(h->nprocs>1) {
-        const Mode mismatch=h->myid?Mode::MPI:Mode::HostStagedMPI;
+        expect_status(h,ddlaSetCommunication(h,h->myid?old:retired),Status::DDLA_STATUS_INVALID_VALUE,
+            "rank-local retired mode is rejected collectively");
+        require(h,ddlaGetCommunication(h)==old,"rank-local retired mode preserves state");
+        const Mode mismatch=h->myid?Mode::MPI:Mode::CCL;
         expect_status(h,ddlaSetCommunication(h,mismatch),Status::DDLA_STATUS_INVALID_VALUE,"rank-mismatched transport rejected collectively");
         require(h,ddlaGetCommunication(h)==old,"rank mismatch preserves state");
         expect_status(h,ddlaSetCommunication(h,h->myid?old:static_cast<Mode>(std::numeric_limits<int>::min())),
             Status::DDLA_STATUS_INVALID_VALUE,"rank-local INT_MIN choice rejected collectively");
         require(h,ddlaGetCommunication(h)==old,"rank-local invalid choice preserves state");
     }
-    for(Mode mode:{Mode::MPI,Mode::HostStagedMPI,Mode::CCL})if(!ddlaCommunicationAvailable(h,mode)) {
+    for(Mode mode:{Mode::MPI,Mode::CCL})if(!ddlaCommunicationAvailable(h,mode)) {
         expect_status(h,ddlaSetCommunication(h,mode),Status::DDLA_STATUS_BACKEND_UNAVAILABLE,"unsupported mode status");
         require(h,ddlaGetCommunication(h)==old,"unsupported mode preserves state");
     }
@@ -258,18 +265,17 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,bool device_mpi) {
     require(h,ddlaGetCommunication(h)==old,"active group rejection preserves state");
     {
     Math math(h);
-    comm_test::lazy_growth<B>(h); // fresh staged handle, before message cache exists
     stale_reduction_plan<B>(h);
     std::vector<Mode> modes;
     if constexpr(B==DdlaBackend::CPU)modes.push_back(Mode::MPI);
     else {
-        modes.push_back(Mode::HostStagedMPI);
         if(ddlaCommunicationAvailable(h,Mode::CCL))modes.push_back(Mode::CCL);
         if(device_mpi)modes.push_back(Mode::MPI);
-        else {
+        else if(ddlaCommunicationAvailable(h,Mode::CCL)) {
             // Selection is testable even when this MPI cannot exchange device pointers.
+            if(ddlaGetCommunication(h)!=Mode::CCL)switch_to<B>(h,Mode::CCL);
             switch_to<B>(h,Mode::MPI);
-            switch_to<B>(h,Mode::HostStagedMPI);
+            switch_to<B>(h,Mode::CCL);
             if(!h->myid)std::cout<<"GPU_DIRECT_MPI_TRAFFIC_SKIPPED explicit_flag_required=1\n";
         }
     }
@@ -309,7 +315,8 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,bool device_mpi) {
     const Mode final_mode=ddlaGetCommunication(h);
     DDLA_CHECK(ddlaSet(h,comm,pr,pc));
     require(h,ddlaGetCommunication(h)==final_mode,"repeated ddlaSet preserves communication selection");resources(h);
-    comm_test::messages<B,double>(h,CommScope::Grid,37);
+    if(B==DdlaBackend::CPU || final_mode==Mode::CCL || device_mpi)
+        comm_test::messages<B,double>(h,CommScope::Grid,37);
     // Also destroy after a nondefault selection, and in opposite handle order.
     DDLA_CHECK(ddlaDestroy(other));DDLA_CHECK(ddlaDestroy(h));
 }

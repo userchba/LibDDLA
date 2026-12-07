@@ -37,23 +37,8 @@ void phegvd_back_run(const DdlaHandle_t&,const PhegvdPlan&,T*,T*,void*,std::size
 template<class T>
 PhegvdWorkspace phegvd_workspace_size(const DdlaHandle_t&,const PhegvdPlan&,const PheevdDriverPlan&,
     const PheevdDriverResources<T>&,T*,T*,typename real_type<T>::type*);
-// Pure transport-only queries, separate from native workspace sizing and
-// retained resources. A successful execution attains these geometry maxima;
-// an early non-positive-B/numerical return can communicate less. The complete
-// query requires all checked/prepared future plans, but reads no matrix data.
-template<class T>std::array<std::size_t,2> phegvd_factor_staging_bytes(const DdlaHandle_t&,const PhegvdPlan&);
-template<class T>std::array<std::size_t,2> phegvd_back_staging_bytes(const DdlaHandle_t&,const PhegvdPlan&);
-template<class T>std::array<std::size_t,2> phegvd_staging_bytes(const DdlaHandle_t&,const PhegvdPlan&,
-    const PheevdDriverPlan&,const PheevdDriverResources<T>&);
-// Explicit preparation outside pure queries and raw runs; failures are agreed
-// before any destructive phase. Cache ownership stays on the handle and its
-// two retained capacities are NOT part of backend_bytes/host_bytes.
-void phegvd_prepare_staging(const DdlaHandle_t&,const std::array<std::size_t,2>&);
-// Fully prepared execution. Unlike public phased preparation, future method
-// checks/resources already exist on entry. Before the first run, explicitly
-// reserve phegvd_staging_bytes with phegvd_prepare_staging (cold handles too).
-// No allocation/query; borrowed work
-// and input/output spans must be disjoint. Bound to the prepared handle state.
+// Fully prepared execution borrows disjoint work and matrix spans.
+// The plans, resources and workspace must match the prepared handle state.
 template<DdlaBackend B,class T>
 void phegvd_run(const DdlaHandle_t&,const PhegvdPlan&,const PheevdDriverPlan&,PheevdDriverResources<T>&,
     const PhegvdWorkspace&,T*,T*,typename real_type<T>::type*,T*,int&,

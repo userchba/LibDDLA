@@ -81,38 +81,6 @@ template<class T>void punmtr_trd_workspace_size(const DdlaHandle_t& h,const Unmt
     *bytes=detail::padded_bytes<T>(lr*cap)+2*detail::padded_bytes<T>(std::size_t(cap)*cap)+
         detail::padded_bytes<T>(cap*axis)+(transpose?detail::padded_bytes<T>(lv*cap):0)+transfer;
 }
-template<class T>std::array<std::size_t,2> punmtr_trd_staging_bytes(const DdlaHandle_t& h,const UnmtrTrdPlan& p)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.m||!p.n||p.nq<2)return high;
-    const bool left=p.side=='L',lower=p.uplo=='L',transpose=left==lower,forward=left==(p.trans=='N');
-    const int nb=p.a[DDLA_NB_],logical_pr=lower?p.pc:p.pr,logical_pc=lower?p.pr:p.pc;
-    const int logical_mr=lower?p.mc:p.mr,logical_mc=lower?p.mr:p.mc;
-    const int cr=num_loc(p.m,p.c[DDLA_MB_],p.mr,p.c[DDLA_RSRC_],p.pr),cc=num_loc(p.n,p.c[DDLA_NB_],p.mc,p.c[DDLA_CSRC_],p.pc);
-    auto both=[&](std::size_t count) {const auto b=pblas::communication_bytes(count,sizeof(T));high[0]=std::max(high[0],b);high[1]=std::max(high[1],b);};
-    for(int first=forward?1:std::max(1,(p.nq-1)/nb*nb);first<p.nq;) {
-        const int width=std::min(nb-first%nb,p.nq-first),owner=first/nb%logical_pc;
-        const int extent=first+width-1;
-        const int stored_rows=num_loc(extent,nb,logical_mr,0,logical_pr);
-        if(logical_mc==owner && logical_pr>1)both(std::size_t(width)*width);
-        if(logical_pc>1)
-            high[0]=std::max(high[0],pblas::communication_bytes(std::size_t(std::max(stored_rows,width))*width,sizeof(T)));
-        if(transpose) {
-            const int active=num_loc(extent,nb,left?p.mr:p.mc,0,left?p.pr:p.pc);
-            const auto g=ptranspose_vectors_geometry(h,p.backend,extent,width,nb,std::max(1,stored_rows),std::max(1,active),false,left);
-            pblas::staging_max(high,ptranspose_vectors_staging_bytes(h,g,sizeof(T)));
-        }
-        if((left?p.pr:p.pc)>1 && (left?cc:cr)>0)
-            both(left?std::size_t(width)*cc:std::size_t(std::max(1,cr))*width);
-        if(forward)first+=width;
-        else {if(first==1)break;first=std::max(1,first-nb);}
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> punmtr_trd_staging_bytes<T>(const DdlaHandle_t&,const UnmtrTrdPlan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
-
 namespace {
 #if DDLA_HAS_GPU
 // The columns of a panel belong to one process column (one process row for

@@ -79,7 +79,6 @@ void grouped_stage5_workspace_size(const DdlaHandle_t&,
                                    const GroupedStage5Plan&,
                                    std::size_t* backend_bytes);
 
-template<class T>std::array<std::size_t,2> grouped_stage5_staging_bytes(const DdlaHandle_t&,const GroupedStage5Plan&);
 
 template <DdlaBackend Backend, class T>
 void grouped_stage5_run(const DdlaHandle_t&,

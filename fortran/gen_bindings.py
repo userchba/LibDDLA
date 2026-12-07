@@ -985,7 +985,7 @@ module ddla
                 "ddla_error_string", "ddla_error_text", "ddla_check",
                 "ddla_complex_float", "ddla_complex_double",
                 "DDLA_BACKEND_CPU", "DDLA_BACKEND_GPU",
-                "DDLA_COMMUNICATION_MPI", "DDLA_COMMUNICATION_HOST_STAGED_MPI", "DDLA_COMMUNICATION_CCL",
+                "DDLA_COMMUNICATION_MPI", "DDLA_COMMUNICATION_CCL",
                 "DDLA_STATUS_SUCCESS", "DDLA_STATUS_INVALID_HANDLE",
                 "DDLA_STATUS_INVALID_VALUE", "DDLA_STATUS_ALLOC_FAILED",
                 "DDLA_STATUS_BACKEND_UNAVAILABLE", "DDLA_STATUS_INTERNAL_ERROR",
@@ -1003,7 +1003,6 @@ module ddla
 
   ! Per-handle communication ids. MPI on GPU requires a compatible GPU-aware MPI.
   integer(c_int), parameter :: DDLA_COMMUNICATION_MPI = 0_c_int
-  integer(c_int), parameter :: DDLA_COMMUNICATION_HOST_STAGED_MPI = 1_c_int
   integer(c_int), parameter :: DDLA_COMMUNICATION_CCL = 2_c_int
 
   ! Status codes returned by every binding (mirror ddlaStatus_t plus one).
@@ -1331,7 +1330,6 @@ BACKEND_GPU = 1
 
 # Per-handle communication ids
 COMMUNICATION_MPI = 0
-COMMUNICATION_HOST_STAGED_MPI = 1
 COMMUNICATION_CCL = 2
 
 # ScaLAPACK descriptor constants

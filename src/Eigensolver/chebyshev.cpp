@@ -950,39 +950,6 @@ template <DdlaBackend B, class T> void prepare(const DdlaHandle_t &h, Plan &p, R
     p.ready = true;
 }
 
-template<class T>std::array<std::size_t,2> staging_bytes(const DdlaHandle_t& h,const Plan& p)
-{
-    stale(h,p);
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.nev)return high;
-    auto copy=[&](char op,int m,int n,const int* a,int ia,int ja,const int* c,int ic,int jc) {
-        pblas::staging_max(high,pgeadd_impl::pgeadd_staging_bytes(h,op,'N',true,false,m,n,
-            a,ia,ja,c,1,1,c,ic,jc,sizeof(T)));
-    };
-    if(p.warm)copy('N',p.n,p.nev,p.z.data(),1,1,p.basis.data(),1,1);
-    copy('N',p.n,p.nev,p.basis.data(),1,1,p.z.data(),1,1);
-    for(int k=0;k<p.n;) {
-        const int width=std::min({p.q,p.bA-k%p.bA,p.n-k}),rest=p.n-k-width;
-        if(rest)copy('C',p.uplo=='U'?rest:width,p.uplo=='U'?width:rest,p.a.data(),
-            p.uplo=='U'?k+1:k+width+1,p.uplo=='U'?k+width+1:k+1,p.a.data(),
-            p.uplo=='U'?k+width+1:k+1,p.uplo=='U'?k+1:k+width+1);
-        k+=width;
-    }
-    pblas::staging_max(high,pgemm_impl::pgemm_staging_bytes(h,p.action,true,'N','N',p.n,p.q,p.n,false,
-        p.a.data(),p.basis.data(),p.basis.data(),sizeof(T),sizeof(T),sizeof(T)));
-    pblas::staging_max(high,pgemm_impl::pgemm_staging_bytes(h,p.project,true,'C','N',p.q,p.q,p.n,false,
-        p.basis.data(),p.basis.data(),p.projected.data(),sizeof(T),sizeof(T),sizeof(T)));
-    pblas::staging_max(high,pgemm_impl::pgemm_staging_bytes(h,p.rotate,true,'N','N',p.n,p.q,p.q,false,
-        p.basis.data(),p.projected.data(),p.basis.data(),sizeof(T),sizeof(T),sizeof(T)));
-    pblas::staging_max(high,qr_impl::pgeqrf_staging_bytes<T>(h,'U',p.qr_inplace,p.n,p.q,p.basis.data()));
-    pblas::staging_max(high,punmbr_staging_bytes<T>(h,p.apply));
-    if(p.eigen.one)pblas::staging_max(high,one_stage_staging_bytes<T>(h,*p.eigen.one));
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> staging_bytes<T>(const DdlaHandle_t&,const Plan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
-
 template <DdlaBackend B, class T>
 void run(const DdlaHandle_t &h, const Plan &p, Resources<T> &r, T *a,
          typename real_type<T>::type *w, T *z, int &iterations, int &converged, int &info,
@@ -1321,8 +1288,6 @@ void pheevd_chebyshev(const DdlaHandle_t &h, char uplo, int n, int nev, int nex,
                         {
                             backend.resize(backend_bytes);
                             host.resize(host_bytes);
-                            const auto slots=staging_bytes<T>(h,p);
-                            if(slots[0]||slots[1])h->host_buffers<std::byte>(slots[0],slots[1]);
                         });
     try
     {

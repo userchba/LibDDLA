@@ -47,7 +47,6 @@ template<class T> void one_stage_workspace_size(const DdlaHandle_t&,const OneSta
 
 // Pure staged-device payload maxima of completion, reduction, real row
 // redistribution and stored-reflector back-transform. DC uses host MPI arrays.
-template<class T>std::array<std::size_t,2> one_stage_staging_bytes(const DdlaHandle_t&,const OneStagePlan&);
 
 // Prepare the reduction cache and, only for DC, the row solver upload fence.
 // Inherited reduction controls remain available to direct workspace callers.

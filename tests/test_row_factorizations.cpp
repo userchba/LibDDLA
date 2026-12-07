@@ -232,8 +232,6 @@ int main(int argc,char** argv)
     try {
         for(int rows=1;rows<=size;++rows)if(size%rows==0)for(char major:{'R','C'}) {
             DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,ddla_test::execution_backend));
-            if(std::getenv("DDLA_ROW_HOST_STAGED") && h->backend==DdlaBackend::GPU)
-                DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::HostStagedMPI));
             DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,rows,size/rows,major));
             if(fault) {
                 setenv("DDLA_QR_PANEL","inplace",1);
