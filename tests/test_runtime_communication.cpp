@@ -4,6 +4,7 @@
 #include "api_grid_test_common.h"
 #include "eig_test_common.h"
 #include "Eigensolver/one_stage/phetrd_impl.h"
+#include "plan_util.h"
 #include <string>
 
 using namespace ddla;
@@ -177,7 +178,7 @@ template<DdlaBackend B>void stale_reduction_plan(DdlaHandle_t h) {
         try {spectral_impl::phetrd_run<B,Complex>(h,plan,old_resources,a.data(),tau.data(),de.data(),info,
             work.data()+guard,bb,host.data()+guard,hb);}
         catch(const std::invalid_argument&){run_rejected=true;}
-        require(h,run_rejected,"stale phetrd run collectively rejects short transport workspace");
+        require(h,run_rejected,"stale phetrd run collectively rejects the previous transport");
         const auto untouched=comm_test::download(h,work);
         require(h,std::all_of(untouched.begin(),untouched.end(),[](unsigned char x){return x==0x79;})&&
             std::all_of(host.begin(),host.end(),[](unsigned char x){return x==0x79;}),
@@ -186,7 +187,8 @@ template<DdlaBackend B>void stale_reduction_plan(DdlaHandle_t h) {
             std::all_of(de.begin(),de.end(),[](double x){return x==-971;}),"stale phetrd rejection preserves inputs and outputs");
         const auto fresh=spectral_impl::phetrd_check<Complex>(h,B,'U',n,a.data(),d,de.data(),de.data()+n,tau.data());
         std::size_t cb=0,ch=0;spectral_impl::phetrd_workspace_size<Complex>(h,fresh,&cb,&ch);
-        require(h,cb==bb+guard&&ch==hb,"fresh CCL reduction query includes exact extra flag slot");
+        require(h,cb==bb+detail::padded_bytes<int>(1)&&ch==0,
+            "fresh CCL reduction adds the device flag and needs no host norm packets");
         vector<unsigned char> fresh_work(h,cb+2*guard);std::vector<unsigned char> fresh_host(ch+2*guard,0x79);
         DDLA_CHECK(ddlaMemset(h,fresh_work.data(),0x79,fresh_work.size()));
         spectral_impl::HetrdResources fresh_resources(h,fresh);
