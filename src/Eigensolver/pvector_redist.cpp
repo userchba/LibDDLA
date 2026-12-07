@@ -163,19 +163,6 @@ void preduce_add_vectors_workspace_size(const DdlaHandle_t& handle,int n,int nvc
         detail::padded_bytes<T>(std::max(packed_storage,ptranspose_vectors_work_elems(handle,n,nvc,nb)));
 }
 
-std::array<std::size_t,2> ptranspose_vectors_staging_bytes(const DdlaHandle_t& h,
-    const VectorRedistPlan& p,std::size_t width)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.n||!p.nvc)return high;
-    for(int round=0;round<p.lcm;++round) {
-        if(p.mypcol!=round%p.npcols)continue;
-        const int count=round_block_count(round,p.nblks,p.lcm);
-        high[0]=std::max(high[0],pblas::communication_bytes(std::size_t(p.nb)*count*p.nvc,width));
-    }
-    return high;
-}
-
 template <DdlaBackend Backend, typename T>
 void ptranspose_vectors_run(const DdlaHandle_t& handle,const VectorRedistPlan& p,const T* src,T* dst,
     void* backend_work,std::size_t backend_bytes)
@@ -306,17 +293,11 @@ void preduce_add_vectors_run(const DdlaHandle_t& handle,const VectorRedistPlan& 
                 src,std::size_t(p.ld_src)*sizeof(T),std::size_t(sum_rows)*sizeof(T),p.nvc));
         send=packed;
     }
-    // Complex reductions expand each element to two reals in CCL. Keep
-    // every individual count representable in both that path and MPI.
-    constexpr auto max_count=std::size_t(std::numeric_limits<int>::max()/2);
-    if(sum_elements==0)
-        commAllReduce<Backend>(handle,CommScope::Row,send,summed,0,cclSum);
-    for(std::size_t offset=0;offset<sum_elements;) {
-        const auto count=std::min(max_count,sum_elements-offset);
-        commAllReduce<Backend>(handle,CommScope::Row,send+offset,summed+offset,
-            static_cast<int>(count),cclSum);
-        offset+=count;
-    }
+    // Retain the scheduled empty-row collective for this redistribution.
+    if (sum_elements)
+        commAllReduceSum<Backend>(handle, CommScope::Row, send, summed, sum_elements);
+    else
+        commAllReduce<Backend>(handle, CommScope::Row, send, summed, 0, cclSum);
     auto compact=p;compact.ld_src=sum_ld;
     ptranspose_vectors_run<Backend,T>(handle,compact,summed,dst,w,backend_bytes-static_cast<std::size_t>(w-base));
 }

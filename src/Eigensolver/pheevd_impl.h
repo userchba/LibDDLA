@@ -8,7 +8,7 @@ enum class PheevdRoute { Local, OneStage, TwoStage };
 // The public selector, including automatic single-rank/vendor and tuned routes.
 // Selection is collective and belongs outside sizing and execution.
 template <DdlaBackend B, class T>
-PheevdRoute pheevd_select(const DdlaHandle_t&, char, int, int, const int*, const int*);
+PheevdRoute pheevd_select(const DdlaHandle_t&, char job, char uplo, int n, int nev, const int*, const int*, bool preserve_triangle = false);
 
 struct LocalPheevdPlan {
     DdlaBackend backend{};
@@ -37,6 +37,9 @@ void pheevd_local_run(const DdlaHandle_t&, const LocalPheevdPlan&, const LocalPh
 // Owning convenience adapter, preserving descriptor padding and host values.
 template <DdlaBackend B, class T>
 void pheevd_local(const DdlaHandle_t&, char, char, int, int, T*, const int*,
+    typename real_type<T>::type*, T*, const int*, int&);
+template <DdlaBackend B, class T>
+void pheevd_local_uplo(const DdlaHandle_t&, char, char, int, int, T*, const int*,
     typename real_type<T>::type*, T*, const int*, int&);
 } }
 #endif

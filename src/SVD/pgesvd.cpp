@@ -22,6 +22,7 @@
 #include "ddla_stream.h"
 #include "ddla_desc.h"
 #include "mpi_datatype.h"
+#include "QR/qr_tau.h"
 #include "pgesvd_workspace.h"
 #include "gesvd_local.h"
 #include "check_agree.h"
@@ -265,15 +266,8 @@ void shape_run(const DdlaHandle_t& h,const PgesvdPlan& p,detail::DcHostTeam* tea
     if(wide)adjoint_panels<B,T>(h,p.n,p.k,a,p.descA.data(),factor,qd,base+fbytes,bytes-fbytes,hw,rest_h);
     qr_impl::pgeqrf_run<B,T>(h,'U',p.qr_inplace,long_dimension,p.k,factor,qd,tau,
         base+fbytes,bytes-fbytes,hw,rest_h);
-    if(apply) {
-        std::fill_n(complete_tau,p.k,T(0));
-        for(int j=0;j<int(local_tau);++j) {
-            const int global=indxl2g(j,qd[DDLA_NB_],h->mypcol_,qd[DDLA_CSRC_],h->npcols_);
-            if(global<p.k)complete_tau[global]=tau[j];
-        }
-        // tau lives in HOST memory even for GPU handles; do not pass it to CCL.
-        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,complete_tau,p.k,detail::mpi_datatype<T>(),MPI_SUM,h->row_comm));
-    }
+    if (apply)
+        qr_impl::replicate_tau(h, p.k, qd[DDLA_NB_], qd[DDLA_CSRC_], tau, complete_tau);
     T* r=reinterpret_cast<T*>(base+fbytes);
     extract_upper_r(h,p.k,factor,qd,r,p.descR.data());
     const std::size_t rbytes=shape_bytes<T>(matrix_elements(h,p.descR.data()));
@@ -409,52 +403,6 @@ template<class T>PgesvdPlan pgesvd_check(const DdlaHandle_t& h,DdlaBackend backe
 }
 
 // Component 2 (pgesvd_workspace.h).
-template<class T>std::array<std::size_t,2> pgesvd_staging_bytes(const DdlaHandle_t& h,const PgesvdPlan& p)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.k)return high;
-    using R=typename real_type<T>::type;
-    if(p.route!=PgesvdRoute::Direct) {
-        const bool wide=p.route==PgesvdRoute::WideQr,apply=wide?p.jobvt=='V':p.jobu=='V';
-        const int* qd=wide?p.descF.data():p.descA.data();
-        pblas::staging_max(high,qr_impl::pgeqrf_staging_bytes<T>(h,'U',p.qr_inplace,wide?p.n:p.m,p.k,qd));
-        auto adjoint=[&](int m,int n,const int* source,const int* target) {
-            const bool rows=m>=n;const int long_dim=rows?m:n;
-            for(int first=0;first<long_dim;) {
-                const int width=std::min(kShapePanelWidth,long_dim-first);
-                pblas::staging_max(high,pgeadd_impl::pgeadd_staging_bytes(h,'C','N',true,false,
-                    rows?width:m,rows?n:width,source,rows?1:first+1,rows?first+1:1,
-                    target,1,1,target,rows?first+1:1,rows?1:first+1,sizeof(T)));
-                first+=width;
-            }
-        };
-        if(wide) {
-            adjoint(p.n,p.k,p.descA.data(),qd);
-            if(p.jobvt=='V')adjoint(p.k,p.n,qd,p.descA.data());
-            if(p.jobu=='V')adjoint(p.k,p.k,p.descR.data(),p.descU.data());
-            if(p.jobvt=='V')adjoint(p.k,p.k,p.descR.data(),p.descVT.data());
-        }
-        const auto child=square_child(h,p);
-        pblas::staging_max(high,pgesvd_staging_bytes<T>(h,child));
-        if(apply)pblas::staging_max(high,punmbr_staging_bytes<T>(h,wide?p.unm_v:p.unm_u));
-        return high;
-    }
-    pblas::staging_max(high,pgebrd_staging_bytes<T>(h,p.brd));
-    if(p.jobu=='V'||p.jobvt=='V')pblas::staging_max(high,pbdsdc_staging_bound<R>(h,p.dc));
-    if(p.jobu=='V') {
-        pblas::staging_max(high,matrix_impl::scatter_rows_staging_bytes(h,p.k,false,p.m,p.k,p.descU.data(),sizeof(T)));
-        pblas::staging_max(high,punmbr_staging_bytes<T>(h,p.unm_u));
-    }
-    if(p.jobvt=='V') {
-        pblas::staging_max(high,matrix_impl::scatter_rows_staging_bytes(h,p.k,true,p.k,p.n,p.descVT.data(),sizeof(T)));
-        pblas::staging_max(high,punmbr_staging_bytes<T>(h,p.unm_v));
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> pgesvd_staging_bytes<T>(const DdlaHandle_t&,const PgesvdPlan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
-
 template<class T>
 void pgesvd_workspace_size(const DdlaHandle_t& h,const PgesvdPlan& p,std::size_t* backend_bytes,std::size_t* host_bytes)
 {
@@ -481,7 +429,7 @@ void pgesvd_workspace_size(const DdlaHandle_t& h,const PgesvdPlan& p,std::size_t
     if(vectors) {
         std::size_t dc=0,dc_host=0,scatter=0,scatter_host=0;
         pbdsdc_workspace_size<R>(h,p.dc,&dc,&dc_host);
-        matrix_impl::scatter_rows_workspace_size<T>(h,p.k,&scatter,&scatter_host);
+        matrix_impl::scatter_rows_workspace_size<T>(h,p.k,wantvt,&scatter,&scatter_host);
         backend=std::max(backend,2*padded_bytes<R>(std::size_t(p.row_ld)*k)+std::max(dc,scatter));
         stage=std::max({stage,dc_host,scatter_host});
     } else {
@@ -608,8 +556,6 @@ void pgesvd(
     std::exception_ptr failure;
     try{spectral_impl::pgesvd_workspace_size<T>(handle,p,&backend_bytes,&host_bytes);
         backend_work.resize(backend_bytes);host_work.resize(host_bytes);
-        const auto slots=spectral_impl::pgesvd_staging_bytes<T>(handle,p);
-        if(slots[0]||slots[1])handle->host_buffers<std::byte>(slots[0],slots[1]);
         if(handle->nprocs!=1 || Backend==DdlaBackend::GPU)
             if(const int threads=spectral_impl::pgesvd_team_threads(p))team.emplace(threads);}
     catch(...){failure=std::current_exception();}

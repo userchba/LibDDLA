@@ -53,10 +53,12 @@ template<class T>void rows_case(DdlaHandle_t h,int n,int kd,int panel,bool phase
     if(require_multichunk){
         require_close(h,"large CPU replay crosses a history chunk",history.chunks()>=2?0:1,0);
         require_close(h,"large CPU replay has records beyond the actual chunk",records.size()>std::size_t(history.chunk_size)?0:1,0);
-        // n=800,kd=8 emits 279300 records. The second chunk starts five
-        // records into a 22-record chase step, testing offset reconstruction.
-        bool split=true;if(history.rank==1%history.ranks){const auto local=std::size_t(1/history.ranks);split=local<history.headers.size();if(split){const auto& header=history.headers[local];split=header.offset>0&&header.cursor.base+header.offset==history.chunk_size&&header.count==std::min(history.chunk_size,history.total-history.chunk_size);}}
-        require_close(h,"large CPU replay chunk checkpoint splits a chase step",split?0:1,0);
+        // The second chunk may start inside a step. Its actual boundary
+        // depends on the grid size (five records into the step on one rank).
+        ChaseCursor cursor(n,kd);
+        while(cursor.base+cursor.count()<=history.chunk_size)cursor.next();
+        bool split=true;if(history.rank==1%history.ranks){const auto local=std::size_t(1/history.ranks);split=local<history.headers.size();if(split){const auto& header=history.headers[local];split=header.cursor.base==cursor.base&&header.offset==history.chunk_size-cursor.base&&header.count==std::min(history.chunk_size,history.total-history.chunk_size);}}
+        require_close(h,"large CPU replay chunk checkpoint matches chase step",split?0:1,0);
     }
     if(!records.empty())history.capture(0,history.total,records.data(),history.total);
     int desc[DDLA_DLEN_];DDLA_CHECK(ddlaDescInit(desc,h,n+5,n+7,3,4,h->nprows_-1,h->npcols_-1));desc[DDLA_LLD_]+=5;const RowShare share(n,h->nprocs);const int ld=std::max(share.count(h->myid),1)+3;

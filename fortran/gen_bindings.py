@@ -22,6 +22,21 @@ TYPES = [
     ("z", "std::complex<double>", "c_double", True, "c_double"),
 ]
 
+INT_TYPE = ("i", "int", "c_int", False, "c_int")
+
+
+def scalar_types(spec):
+    if spec == "all4":
+        return TYPES
+    if spec == "all4i":
+        return TYPES + [INT_TYPE]
+    if spec == "sd":
+        return TYPES[:2]
+    if spec == "cz":
+        return TYPES[2:]
+    raise ValueError("unknown scalar policy: " + spec)
+
+
 # arg kinds:
 #   h      handle (c_ptr value / void*)
 #   c      character flag by value
@@ -29,6 +44,9 @@ TYPES = [
 #   i64    int64 by value
 #   s      scalar of the matrix type (real: by ref; complex: bind(C) struct by ref)
 #   sr     scalar of the REAL type of the matrix type (herk/her2k)
+#   s_io / s_out   HOST scalar of matrix type, inout / output reference
+#   sr_out         HOST real scalar, output reference
+#   pt_i           HOST array of matrix type, read-only
 #   pm_io  backend pointer, written
 #   pm_i   backend pointer, read-only
 #   ph_in  host int array, read-only
@@ -41,6 +59,58 @@ TYPES = [
 #   pwork  generic backend pointer (iwork; pass c_null_ptr)
 
 FUNCS = [
+    # ---------------- matrix inverses ----------------
+    ("trtri", "all4", [("h","handle"),("c","uplo"),("c","diag"),("i","n"),
+                       ("pm_io","A"),("i","lda"),("pi_io","info")], {}),
+    ("potri", "all4", [("h","handle"),("c","uplo"),("i","n"),
+                       ("pm_io","A"),("i","lda"),("pi_io","info")], {}),
+    ("ptrtri", "all4", [("h","handle"),("c","uplo"),("c","diag"),("i","n"),
+                        ("pm_io","A"),("d","descA"),("ip","info")], {"collective_host_refs": True}),
+    ("ppotri", "all4", [("h","handle"),("c","uplo"),("i","n"),
+                        ("pm_io","A"),("d","descA"),("ip","info")], {"collective_host_refs": True}),
+    ("pgetri", "all4", [("h","handle"),("i","n"),("pm_io","A"),("d","descA"),
+                        ("pi_i","ipiv"),("ip","info")], {"collective_host_refs": True}),
+    ("pgetri_nopiv", "all4", [("h","handle"),("i","n"),("pm_io","A"),("d","descA"),
+                              ("ip","info")], {"collective_host_refs": True}),
+    ("pgetri_bpiv", "all4", [("h","handle"),("i","n"),("pm_io","A"),("d","descA"),
+                             ("pi_i","ipiv"),("ip","info")], {"collective_host_refs": True}),
+    # ---------------- distributed Level-1 vectors ----------------
+    ("pamax", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("s_out","value"),("ip","index")], {"collective_host_refs": True}),
+    ("pamin", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("s_out","value"),("ip","index")], {"collective_host_refs": True}),
+    ("pasum", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("sr_out","result")], {"collective_host_refs": True}),
+    ("pnrm2", "all4", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("sr_out","result")], {"collective_host_refs": True}),
+    ("pdot", "sd", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                     ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),
+    ("pdotu", "cz", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                      ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
+                      ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),
+    ("pdotc", "cz", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                      ("d","descX"),("i","incx"),("pm_i","Y"),("i","iy"),("i","jy"),
+                      ("d","descY"),("i","incy"),("s_out","result")], {"collective_host_refs": True}),
+    ("pcopy", "all4i", [("h","handle"),("i","n"),("pm_i","X"),("i","ix"),("i","jx"),
+                         ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                         ("d","descY"),("i","incy")], {}),
+    ("paxpy", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_i","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                        ("d","descY"),("i","incy")], {"collective_host_refs": True}),
+    ("pscal_vector", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_io","X"),("i","ix"),("i","jx"),
+                        ("d","descX"),("i","incx")], {"cpp_name": "pscal", "collective_host_refs": True}),
+    ("pscal_vector_real", "cz", [("h","handle"),("i","n"),("sr","alpha"),("pm_io","X"),("i","ix"),("i","jx"),
+                           ("d","descX"),("i","incx")], {"cpp_name": "pscal", "collective_host_refs": True}),
+    ("prot", "all4", [("h","handle"),("i","n"),("pm_io","X"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                       ("d","descY"),("i","incy"),("sr","c"),("s","s")], {"collective_host_refs": True}),
+    ("protm", "sd", [("h","handle"),("i","n"),("pm_io","X"),("i","ix"),("i","jx"),
+                      ("d","descX"),("i","incx"),("pm_io","Y"),("i","iy"),("i","jy"),
+                      ("d","descY"),("i","incy"),("pt_i","param")], {}),
+    ("protg", "all4", [("h","handle"),("s_io","a"),("s_io","b"),("sr_out","c"),("s_out","s")], {"collective_host_refs": True}),
+    ("protmg", "sd", [("h","handle"),("s_io","d1"),("s_io","d2"),("s_io","x1"),
+                       ("s","y1"),("pt","param")], {"collective_host_refs": True}),
     # ---------------- distributed: triangular solves ----------------
     ("ptrtrs", "all4", [("h","handle"),("c","side"),("c","uplo"),("c","trans"),("c","diag"),
                         ("i","m"),("i","n"),("pm_io","A"),("d","descA"),
@@ -58,6 +128,11 @@ FUNCS = [
                         ("i","ja"),("d","descA"),("i","root"),("pm_io","dst"),("i","lddst")], {}),
     ("scatter", "all4", [("h","handle"),("i","m"),("i","n"),("pm_io","A"),("i","ia"),
                          ("i","ja"),("d","descA"),("i","root"),("pm_i","src"),("i","ldsrc")], {}),
+    # The general redistribution form uses the execution handle plus two grids.
+    ("pgemr2d", "all4", [("h","handle"),("i","m"),("i","n"),("pm_i","A"),
+                         ("i","ia"),("i","ja"),("d","descA"),("pm_io","B"),
+                         ("i","ib"),("i","jb"),("d","descB"),
+                         ("h","source_handle"),("h","destination_handle")], {}),
     # ---------------- distributed: LU family ----------------
     ("pgetrf", "all4", [("h","handle"),("i","m"),("i","n"),("pm_io","A"),("i","ia"),
                         ("i","ja"),("d","descA"),("pi_io","ipiv"),("ip","info")], {}),
@@ -147,7 +222,104 @@ FUNCS = [
                       ("s","beta"),("pm_io","C"),("i","ldc")], {}),
     ("her2", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),
                       ("i","incx"),("pm_i","y"),("i","incy"),("pm_io","A"),("i","lda")], {}),
+    # ---------------- local and distributed Level 2 BLAS ----------------
+    ("gbmv", "all4", [("h","handle"),("c","trans"),("i","m"),("i","n"),("i","kl"),("i","ku"),
+                      ("s","alpha"),("pm_i","A"),("i","lda"),("pm_i","x"),("i","incx"),("s","beta"),
+                      ("pm_io","y"),("i","incy")], {}),
+    ("ger", "sd", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_i","y"),("i","incy"),("pm_io","A"),("i","lda")], {}),
+    ("sbmv", "sd", [("h","handle"),("c","uplo"),("i","n"),("i","k"),("s","alpha"),("pm_i","A"),
+                    ("i","lda"),("pm_i","x"),("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("spmv", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("pm_i","x"),
+                    ("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("spr", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_io","A")], {}),
+    ("spr2", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                    ("pm_i","y"),("i","incy"),("pm_io","A")], {}),
+    ("symv", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("i","lda"),
+                      ("pm_i","x"),("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("syr", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                     ("pm_io","A"),("i","lda")], {}),
+    ("syr2", "all4", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                      ("pm_i","y"),("i","incy"),("pm_io","A"),("i","lda")], {}),
+    ("tbmv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("i","k"),
+                      ("pm_i","A"),("i","lda"),("pm_io","x"),("i","incx")], {}),
+    ("tbsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("i","k"),
+                      ("pm_i","A"),("i","lda"),("pm_io","x"),("i","incx")], {}),
+    ("tpmv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","AP"),
+                      ("pm_io","x"),("i","incx")], {}),
+    ("tpsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","AP"),
+                      ("pm_io","x"),("i","incx")], {}),
+    ("trsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","A"),
+                      ("i","lda"),("pm_io","x"),("i","incx")], {}),
+    ("hbmv", "cz", [("h","handle"),("c","uplo"),("i","n"),("i","k"),("s","alpha"),("pm_i","A"),
+                    ("i","lda"),("pm_i","x"),("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("hpmv", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("pm_i","x"),
+                    ("i","incx"),("s","beta"),("pm_io","y"),("i","incy")], {}),
+    ("her", "cz", [("h","handle"),("c","uplo"),("i","n"),("sr","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_io","A"),("i","lda")], {}),
+    ("hpr", "cz", [("h","handle"),("c","uplo"),("i","n"),("sr","alpha"),("pm_i","x"),("i","incx"),
+                   ("pm_io","A")], {}),
+    ("hpr2", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
+                    ("pm_i","y"),("i","incy"),("pm_io","A")], {}),
+    ("gemvStridedBatched", "all4", [("h","handle"),("c","trans"),("i","m"),("i","n"),("s","alpha"),
+                                    ("pm_i","A"),("i","lda"),("i64","strideA"),("pm_i","x"),
+                                    ("i","incx"),("i64","stridex"),("s","beta"),("pm_io","y"),
+                                    ("i","incy"),("i64","stridey"),("i","batchCount")], {}),
+    ("pgemv", "all4", [("h","handle"),("c","trans"),("i","m"),("i","n"),("s","alpha"),("pm_i","A"),
+                       ("i","ia"),("i","ja"),("d","descA"),("pm_i","x"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx"),("s","beta"),("pm_io","y"),("i","iy"),("i","jy"),
+                       ("d","descY"),("i","incy")], {}),
+    ("psymv", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("i","ia"),
+                     ("i","ja"),("d","descA"),("pm_i","x"),("i","ix"),("i","jx"),("d","descX"),
+                     ("i","incx"),("s","beta"),("pm_io","y"),("i","iy"),("i","jy"),("d","descY"),
+                     ("i","incy")], {}),
+    ("phemv", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","A"),("i","ia"),
+                     ("i","ja"),("d","descA"),("pm_i","x"),("i","ix"),("i","jx"),("d","descX"),
+                     ("i","incx"),("s","beta"),("pm_io","y"),("i","iy"),("i","jy"),("d","descY"),
+                     ("i","incy")], {}),
+    ("ptrmv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","A"),
+                       ("i","ia"),("i","ja"),("d","descA"),("pm_io","x"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx")], {}),
+    ("ptrsv", "all4", [("h","handle"),("c","uplo"),("c","trans"),("c","diag"),("i","n"),("pm_i","A"),
+                       ("i","ia"),("i","ja"),("d","descA"),("pm_io","x"),("i","ix"),("i","jx"),
+                       ("d","descX"),("i","incx")], {}),
+    ("pger", "sd", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                    ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                    ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("pgeru", "cz", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("pgerc", "cz", [("h","handle"),("i","m"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("psyr", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                    ("i","jx"),("d","descX"),("i","incx"),("pm_io","A"),("i","ia"),("i","ja"),
+                    ("d","descA")], {}),
+    ("pher", "cz", [("h","handle"),("c","uplo"),("i","n"),("sr","alpha"),("pm_i","x"),("i","ix"),
+                    ("i","jx"),("d","descX"),("i","incx"),("pm_io","A"),("i","ia"),("i","ja"),
+                    ("d","descA")], {}),
+    ("psyr2", "sd", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
+    ("pher2", "cz", [("h","handle"),("c","uplo"),("i","n"),("s","alpha"),("pm_i","x"),("i","ix"),
+                     ("i","jx"),("d","descX"),("i","incx"),("pm_i","y"),("i","iy"),("i","jy"),
+                     ("d","descY"),("i","incy"),("pm_io","A"),("i","ia"),("i","ja"),("d","descA")], {}),
     # ---------------- local BLAS-1 ----------------
+    ("copy", "all4i", [("h","handle"),("i","n"),("pm_i","x"),("i","incx"),
+                        ("pm_io","y"),("i","incy")], {}),
+    ("asum", "all4", [("h","handle"),("i","n"),("pm_i","x"),("i","incx"),("pr_io","result")], {}),
+    ("iamin", "all4", [("h","handle"),("i","n"),("pm_i","x"),("i","incx"),("ip","result")], {"host_refs": True}),
+    ("dotu", "all4", [("h","handle"),("i","n"),("pm_i","x"),("i","incx"),("pm_i","y"),
+                       ("i","incy"),("pm_io","result")], {}),
+    ("rot", "all4", [("h","handle"),("i","n"),("pm_io","x"),("i","incx"),("pm_io","y"),
+                      ("i","incy"),("sr","c"),("s","s")], {"host_refs": True}),
+    ("rotm", "sd", [("h","handle"),("i","n"),("pm_io","x"),("i","incx"),("pm_io","y"),
+                     ("i","incy"),("pt_i","param")], {}),
+    ("rotg", "all4", [("h","handle"),("pm_io","a"),("pm_io","b"),("pr_io","c"),("pm_io","s")], {}),
+    ("rotmg", "sd", [("h","handle"),("pm_io","d1"),("pm_io","d2"),("pm_io","x1"),
+                      ("pm_i","y1"),("pm_io","param")], {}),
+    ("scal_real", "cz", [("h","handle"),("i","n"),("sr","alpha"),("pm_io","x"),("i","incx")], {"cpp_name": "scal", "host_refs": True}),
     ("scal", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_io","x"),("i","incx")], {}),
     ("axpy", "all4", [("h","handle"),("i","n"),("s","alpha"),("pm_i","x"),("i","incx"),
                       ("pm_io","y"),("i","incy")], {}),
@@ -265,6 +437,23 @@ int ddla_c_run(void* handle, F&& body)
         ddla_c_record_error("unknown C++ exception in a LibDDLA C API call");
         return DDLA_C_STATUS_EXCEPTION;
     }
+}
+
+// Check HOST references before dereferencing them in generated wrappers.
+// Distributed wrappers agree first so a missing result on one rank cannot
+// strand its peers in the computational routine's collectives.
+void ddla_c_require_host_references(const ddla::DdlaHandle_t& handle,
+                                    bool valid, bool collective)
+{
+    int all_valid = valid ? 1 : 0;
+    const MPI_Comm comm = ddla::ddlaGetCommunicator(handle);
+    if (collective && comm != MPI_COMM_NULL) {
+        const int local_valid = all_valid;
+        if (MPI_Allreduce(&local_valid, &all_valid, 1, MPI_INT, MPI_MIN, comm) != MPI_SUCCESS)
+            throw std::runtime_error("LibDDLA C API: HOST reference agreement failed");
+    }
+    if (!all_valid)
+        throw std::invalid_argument("LibDDLA C API: null HOST scalar reference");
 }
 
 } // namespace
@@ -519,11 +708,21 @@ void ddla_c_finalize()
     }
 }
 
+// Agree on Python-side buffer checks before entering a collective numerical routine.
+int ddla_c_union_flags(int f_comm, int flags, int* result)
+{
+    if (result == nullptr) return DDLA_C_STATUS_INVALID_VALUE;
+    MPI_Comm comm = MPI_Comm_f2c(static_cast<MPI_Fint>(f_comm));
+    return MPI_Allreduce(&flags, result, 1, MPI_INT, MPI_BOR, comm) == MPI_SUCCESS
+        ? DDLA_C_STATUS_SUCCESS : DDLA_C_STATUS_INTERNAL_ERROR;
+}
+
 int ddla_c_bcast_dims(int f_comm, int* m, int* n, int* type_char, int root)
 {
     MPI_Comm comm = MPI_Comm_f2c(static_cast<MPI_Fint>(f_comm));
     int buf[3] = {*m, *n, *type_char};
-    MPI_Bcast(buf, 3, MPI_INT, root, comm);
+    if (MPI_Bcast(buf, 3, MPI_INT, root, comm) != MPI_SUCCESS)
+        return DDLA_C_STATUS_INTERNAL_ERROR;
     *m = buf[0];
     *n = buf[1];
     *type_char = buf[2];
@@ -560,18 +759,24 @@ def f_dummy(kind, name, t):
         return "integer(c_int64_t), value :: %s" % name
     if kind == "s":
         return f_scalar_decl(kind, name, t)
+    if kind in ("s_io", "s_out"):
+        intent = "inout" if kind == "s_io" else "out"
+        return f_scalar_decl(kind, name, t).replace("intent(in)", "intent(%s)" % intent)
     if kind == "sr":
         return "real(%s), intent(in) :: %s" % (t[4], name)
+    if kind == "sr_out":
+        return "real(%s), intent(out) :: %s" % (t[4], name)
     if kind in ("pm_io", "pm_i", "pi_io", "pi_i", "pwork", "pr_io"):
         return "type(c_ptr), value :: %s" % name
     if kind == "ph_in":
         return "integer(c_int), intent(in) :: %s(*)" % name
     if kind == "ph_io":
         return "integer(c_int), intent(inout) :: %s(*)" % name
-    if kind == "pt":
+    if kind in ("pt", "pt_i"):
+        intent = "out" if kind == "pt" else "in"
         if t[3]:
-            return "complex(%s), intent(out) :: %s(*)" % (fk, name)
-        return "real(%s), intent(out) :: %s(*)" % (fk, name)
+            return "complex(%s), intent(%s) :: %s(*)" % (fk, intent, name)
+        return "real(%s), intent(%s) :: %s(*)" % (fk, intent, name)
     if kind == "d":
         return "integer(c_int), intent(in) :: %s(9)" % name
     if kind == "ip":
@@ -594,8 +799,16 @@ def cpp_param(kind, name, t):
         if t[3]:
             return "const ddla_c_%s_complex* %s" % ("float" if t[0] == "c" else "double", name)
         return "const %s* %s" % (t[1], name)
+    if kind in ("s_io", "s_out"):
+        if t[3]:
+            return "ddla_c_%s_complex* %s" % ("float" if t[0] == "c" else "double", name)
+        return "%s* %s" % (t[1], name)
     if kind == "sr":
         return "const %s* %s" % ("float" if t[0] in ("s", "c") else "double", name)
+    if kind == "sr_out":
+        return "%s* %s" % (cpp_real_type(t), name)
+    if kind == "pt_i":
+        return "const void* %s" % name
     if kind in ("pm_io", "pwork", "pt", "pi_io", "pi_i", "pr_io"):
         return "void* %s" % name
     if kind == "pm_i":
@@ -616,13 +829,17 @@ def cpp_param(kind, name, t):
 def cpp_expr(kind, name, t):
     ST = t[1]
     if kind == "h":
-        return "hh"
+        return "hh" if name == "handle" else name + "_h"
     if kind in ("c", "i", "i64", "b"):
         return name
     if kind == "s":
         return "*%s" % name if not t[3] else "%s_v" % name
-    if kind == "sr":
+    if kind in ("s_io", "s_out"):
+        return "%s_v" % name if t[3] else "*%s" % name
+    if kind in ("sr", "sr_out"):
         return "*%s" % name
+    if kind == "pt_i":
+        return "static_cast<const %s*>(%s)" % (ST, name)
     if kind == "pm_io":
         return "static_cast<%s*>(%s)" % (ST, name)
     if kind == "pm_i":
@@ -642,21 +859,39 @@ def cpp_expr(kind, name, t):
     raise ValueError(kind)
 
 
+def validate_binding_names():
+    names = set()
+    for name, spec, args, opts in FUNCS:
+        for scalar in scalar_types(spec):
+            key = (scalar[0], name)
+            if key in names:
+                raise ValueError("duplicate typed binding: ddla_%s_%s" % key)
+            names.add(key)
+
+
 def gen_cpp():
     out = [PROLOGUE]
     for name, tspec, args, opts in FUNCS:
-        types = TYPES if tspec == "all4" else TYPES[:2]
+        types = scalar_types(tspec)
         for t in types:
             sfx, ST = t[0], t[1]
             cname = "ddla_%s_%s" % (sfx, name)
             sig_args = args
             params = ", ".join(cpp_param(k, n, t) for k, n in sig_args)
             decls = []
-            if any(k == "s" and t[3] for k, n in sig_args):
+            stores = []
+            if t[3]:
                 RT = cpp_real_type(t)
                 for k, n in sig_args:
-                    if k == "s" and t[3]:
+                    if k == "s":
                         decls.append("        const std::complex<%s> %s_v(%s->re, %s->im);" % (RT, n, n, n))
+                    elif k == "s_io":
+                        decls.append("        std::complex<%s> %s_v(%s->re, %s->im);" % (RT, n, n, n))
+                    elif k == "s_out":
+                        decls.append("        std::complex<%s> %s_v{};" % (RT, n))
+                    if k in ("s_io", "s_out"):
+                        stores.append("        %s->re = %s_v.real();" % (n, n))
+                        stores.append("        %s->im = %s_v.imag();" % (n, n))
             call_args_spec = sig_args
             if "cpp_order" in opts:
                 call_args_spec = [sig_args[i] for i in opts["cpp_order"]]
@@ -667,8 +902,17 @@ def gen_cpp():
             lines.append("{")
             lines.append("    return ddla_c_run(handle, [&]() -> int {")
             lines.append("        const ddla::DdlaHandle_t hh = static_cast<ddla::DdlaHandle_t>(handle);")
+            for kind, arg_name in sig_args:
+                if kind == "h" and arg_name != "handle":
+                    lines.append("        const ddla::DdlaHandle_t %s_h = static_cast<ddla::DdlaHandle_t>(%s);" % (arg_name, arg_name))
+            if opts.get("host_refs") or opts.get("collective_host_refs"):
+                required = [n for k, n in sig_args if k in ("s", "sr", "s_io", "s_out", "sr_out", "ip")]
+                valid = " && ".join("%s != nullptr" % n for n in required) or "true"
+                collective = "true" if opts.get("collective_host_refs") else "false"
+                lines.append("        ddla_c_require_host_references(hh, %s, %s);" % (valid, collective))
             lines.extend(decls)
-            lines.append("        ddla::%s<%s>(%s);" % (name, ST, call_args))
+            lines.append("        ddla::%s<%s>(%s);" % (opts.get("cpp_name", name), ST, call_args))
+            lines.extend(stores)
             lines.append("        return DDLA_C_STATUS_SUCCESS;")
             lines.append("    });")
             lines.append("}")
@@ -741,14 +985,14 @@ module ddla
                 "ddla_error_string", "ddla_error_text", "ddla_check",
                 "ddla_complex_float", "ddla_complex_double",
                 "DDLA_BACKEND_CPU", "DDLA_BACKEND_GPU",
-                "DDLA_COMMUNICATION_MPI", "DDLA_COMMUNICATION_HOST_STAGED_MPI", "DDLA_COMMUNICATION_CCL",
+                "DDLA_COMMUNICATION_MPI", "DDLA_COMMUNICATION_CCL",
                 "DDLA_STATUS_SUCCESS", "DDLA_STATUS_INVALID_HANDLE",
                 "DDLA_STATUS_INVALID_VALUE", "DDLA_STATUS_ALLOC_FAILED",
                 "DDLA_STATUS_BACKEND_UNAVAILABLE", "DDLA_STATUS_INTERNAL_ERROR",
                 "DDLA_STATUS_EXCEPTION"]
     bound = []
     for name, tspec, args, opts in FUNCS:
-        types = ["s", "d", "c", "z"] if tspec == "all4" else ["s", "d"]
+        types = [t[0] for t in scalar_types(tspec)]
         bound.extend("ddla_%s_%s" % (s, name) for s in types)
     out.extend(wrap_fortran_lines("  public :: ", typeless))
     out.extend(wrap_fortran_lines("  public :: ", bound))
@@ -759,7 +1003,6 @@ module ddla
 
   ! Per-handle communication ids. MPI on GPU requires a compatible GPU-aware MPI.
   integer(c_int), parameter :: DDLA_COMMUNICATION_MPI = 0_c_int
-  integer(c_int), parameter :: DDLA_COMMUNICATION_HOST_STAGED_MPI = 1_c_int
   integer(c_int), parameter :: DDLA_COMMUNICATION_CCL = 2_c_int
 
   ! Status codes returned by every binding (mirror ddlaStatus_t plus one).
@@ -786,7 +1029,7 @@ module ddla
 """)
     # interface bodies
     for name, tspec, args, opts in FUNCS:
-        types = TYPES if tspec == "all4" else TYPES[:2]
+        types = scalar_types(tspec)
         for t in types:
             sfx = t[0]
             cname = "ddla_%s_%s" % (sfx, name)
@@ -794,7 +1037,12 @@ module ddla
             dummies = [n.lower() for k, n in sig_args]
             arglist = ", ".join(dummies)
             lines = []
-            lines.append("    function %s(%s) &" % (cname, arglist))
+            declaration = "    function %s(%s) &" % (cname, arglist)
+            if len(declaration) <= 132:
+                lines.append(declaration)
+            else:
+                lines.extend(wrap_fortran_lines("    function %s(" % cname,
+                                                dummies[:-1] + [dummies[-1] + ") &"]))
             lines.append('        result(status) bind(C, name="%s")' % cname)
             lines.append("      import :: c_int, c_char, c_ptr, c_float, c_double, c_int64_t, ddla_complex_float, ddla_complex_double")
             lines.append("      implicit none")
@@ -1082,7 +1330,6 @@ BACKEND_GPU = 1
 
 # Per-handle communication ids
 COMMUNICATION_MPI = 0
-COMMUNICATION_HOST_STAGED_MPI = 1
 COMMUNICATION_CCL = 2
 
 # ScaLAPACK descriptor constants
@@ -1135,6 +1382,8 @@ def to_scalar(val, sfx: str):
     elif sfx == 'z':
         c = complex(val)
         return ddla_c_double_complex(float(c.real), float(c.imag))
+    elif sfx == 'i':
+        return ctypes.c_int(int(val))
     else:
         raise ValueError(f"Unknown type suffix: {sfx}")
 
@@ -1316,6 +1565,10 @@ ddla_c_comm_size = lib.ddla_c_comm_size
 ddla_c_comm_size.restype = ctypes.c_int
 ddla_c_comm_size.argtypes = [ctypes.c_int]
 
+ddla_c_union_flags = lib.ddla_c_union_flags
+ddla_c_union_flags.restype = ctypes.c_int
+ddla_c_union_flags.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+
 ddla_c_bcast_dims = lib.ddla_c_bcast_dims
 ddla_c_bcast_dims.restype = ctypes.c_int
 ddla_c_bcast_dims.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.c_int]
@@ -1324,7 +1577,7 @@ _TYPED_ROUTINES = {}
 _ROUTINE_ARGS = {}
 """)
     for name, tspec, args, opts in FUNCS:
-        types = TYPES if tspec == "all4" else TYPES[:2]
+        types = scalar_types(tspec)
         for t in types:
             sfx = t[0]
             cname = "ddla_%s_%s" % (sfx, name)
@@ -1370,6 +1623,7 @@ def get_routine_args(name: str, sfx: str) -> List[Tuple[str, str]]:
 
 def main():
     import os
+    validate_binding_names()
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "ddla_c_api.cpp"), "w") as f:
         f.write(gen_cpp())
@@ -1379,7 +1633,7 @@ def main():
     os.makedirs(py_dir, exist_ok=True)
     with open(os.path.join(py_dir, "_c_api.py"), "w") as f:
         f.write(gen_py())
-    n_c = sum(len(TYPES if t == "all4" else TYPES[:2]) for _, t, _, _ in FUNCS)
+    n_c = sum(len(scalar_types(t)) for _, t, _, _ in FUNCS)
     print("generated %d typed compute bindings + communication/lifecycle C functions" % n_c)
 
 

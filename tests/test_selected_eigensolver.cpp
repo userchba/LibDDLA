@@ -17,16 +17,16 @@ template<DdlaBackend B> void select_transport(DdlaHandle_t h) {
     if constexpr (B == DdlaBackend::GPU) {
         if (transport != "default") {
             const auto mode = transport == "ccl" ? DdlaCommunication::CCL :
-                transport == "staged" ? DdlaCommunication::HostStagedMPI : DdlaCommunication::MPI;
+                DdlaCommunication::MPI;
             DDLA_CHECK(ddlaSetCommunication(h, mode));
             if (ddlaGetCommunication(h) != mode)
                 throw std::runtime_error("requested GPU transport was not selected");
         }
     }
 }
-template<class S> bool no_alloc(const S& s,bool warm=false) {
+template<class S> bool no_alloc(const S& s) {
     return !s.ddla_alloc && !s.ddla_free && !s.pinned_alloc && !s.raw_gpu_alloc &&
-        (warm || !s.host_new) && !s.resource_setup;
+        !s.host_new && !s.resource_setup;
 }
 class Arena {
     static constexpr std::size_t fence=256;
@@ -83,6 +83,24 @@ void scaling_require(MPI_Comm comm,const char* label,bool okay) {
         if (!rank) std::cerr<<"SELECTED_SCALING_FAIL "<<label<<std::endl;
         MPI_Abort(comm,1);
     }
+}
+// Distinct singleton blocks need no reorthogonalization. Each additional
+// vector therefore contributes exactly one certificate dot reduction.
+template<class R> void certificate_reductions(MPI_Comm comm) {
+    namespace core=ddla::spectral_impl::selected;
+    constexpr int n=32;
+    int rank=0,ranks=1;
+    MPI_Comm_rank(comm,&rank);
+    MPI_Comm_size(comm,&ranks);
+    int ldy=std::max(1,detail::RowShare(n,ranks).count(rank));
+    std::vector<R> d(n),e(n-1,R(0)),w(n),Y(std::size_t(ldy)*n);
+    for (int i=0;i<n;++i) d[i]=R(i+1);
+    const auto plan=core::check<R>(comm,n,n,d.data(),e.data(),w.data(),Y.data(),ldy);
+    std::vector<unsigned char> work(plan.bytes);
+    auto status=core::run<R>(plan,d.data(),e.data(),w.data(),Y.data(),work.data());
+    scaling_require(comm,"one batched certificate reduction for each later vector",
+        status.code==core::Code::success && status.dot_reductions==n-1);
+    if (!rank) std::cout<<"SELECTED_CERTIFICATE_REDUCTIONS nev="<<n<<" count="<<status.dot_reductions<<std::endl;
 }
 template<class R>
 void scaling_case(MPI_Comm comm,bool offdiagonal,int sign,int alias,bool exact,bool baseline_negative) {
@@ -278,8 +296,7 @@ void solve_case(DdlaHandle_t h,spectral_impl::Phb2stTopology& topology,int n,int
         else spectral_impl::pheevd_run<B,T>(h,p,resources,A.ptr,w.data()+4,nev?Z:nullptr,info,
             arena.backend(),backend_bytes,arena.host(),host_bytes);
         const auto t=trace.finish();
-        const bool warm=B==DdlaBackend::GPU && ddlaGetCommunication(h)==DdlaCommunication::HostStagedMPI && repeat==0;
-        require_close(h,"selected raw run has no algorithm allocation/query",no_alloc(t,warm) && !t.vendor_query?0:1,0);
+        require_close(h,"selected raw run has no algorithm allocation/query",no_alloc(t) && !t.vendor_query?0:1,0);
         require_close(h,"selected raw info",info,0);
         const double eps=std::numeric_limits<R>::epsilon();
         double values=0;
@@ -375,16 +392,15 @@ template<DdlaBackend B,class T> void compact_scatter(DdlaHandle_t h,bool transpo
     DeviceBuffer<R> Y(h,rows.size()); upload(h,Y.ptr,rows);
     DeviceBuffer<T> Z(h,local_size(h,desc)); std::vector<T> before(Z.count,T(-717)); upload(h,Z.ptr,before);
     std::size_t bb=0,hb=0,oldb=0,oldh=0;
-    matrix_impl::scatter_rows_workspace_size<T>(h,n,&bb,&hb,k);
-    matrix_impl::scatter_rows_workspace_size<T>(h,n,&oldb,&oldh);
+    matrix_impl::scatter_rows_workspace_size<T>(h,n,transpose,&bb,&hb,k);
+    matrix_impl::scatter_rows_workspace_size<T>(h,n,transpose,&oldb,&oldh);
     require_close(h,"compact transfer query removes unrequested columns",h->nprocs>1?(bb<oldb?0:1):(bb==oldb?0:1),0);
     Arena arena(h,bb,hb);
     workspace_test::Scope trace;
     matrix_impl::scatter_rows_run<B,T>(h,n,Y.ptr,ld,transpose,m,cols,Z.ptr,desc,
         arena.backend(),bb,arena.host(),hb,k);
     const auto t=trace.finish();
-    const bool warm=B==DdlaBackend::GPU && ddlaGetCommunication(h)==DdlaCommunication::HostStagedMPI;
-    require_close(h,"compact transfer uses borrowed arena",no_alloc(t,warm) && !t.vendor_query?0:1,0);
+    require_close(h,"compact transfer uses borrowed arena",no_alloc(t) && !t.vendor_query?0:1,0);
     const auto after=download(h,Z.ptr,Z.count); bool okay=true;
     for (int j=0;j<ddla_test::n_loc(h,desc);++j) for (int i=0;i<desc[DDLA_LLD_];++i) {
         const int gi=indx_l2g_r(desc,h,i),gj=indx_l2g_c(desc,h,j); const auto at=std::size_t(j)*desc[DDLA_LLD_]+i;
@@ -431,7 +447,7 @@ template<DdlaBackend B> void query_contracts(DdlaHandle_t h,spectral_impl::Phb2s
     DeviceBuffer<double> Y(h,std::size_t(ldy)); std::vector<double> untouched(Y.count,-717); upload(h,Y.ptr,untouched);
     spectral_impl::tridiagonal_rows_workspace_size<double>(h,loss,dc,&b,&s); Arena arena(h,b,s);
     bool caught=false;
-    try { spectral_impl::tridiagonal_rows_run<B,double>(h,loss,dc,nullptr,d,e,out,Y.ptr,arena.backend(),b,arena.host(),s); }
+    try { spectral_impl::tridiagonal_rows_run<B,double>(h,loss,dc,nullptr,d,e,out,Y.ptr,nullptr,arena.backend(),b,arena.host(),s); }
     catch (const std::runtime_error&) { caught=true; }
     require_close(h,"selected numerical failure is collective before backtransform",caught?0:1,0);
     require_close(h,"selected failed upload/output stays untouched",
@@ -535,16 +551,18 @@ int main(int argc,char** argv) {
     int provided=0; MPI_Init_thread(&argc,&argv,MPI_THREAD_FUNNELED,&provided);
     if (provided<MPI_THREAD_FUNNELED) MPI_Abort(MPI_COMM_WORLD,2);
     int ranks=1; MPI_Comm_size(MPI_COMM_WORLD,&ranks);
+    certificate_reductions<float>(MPI_COMM_WORLD);
+    certificate_reductions<double>(MPI_COMM_WORLD);
     bool large=false,scaling_only=false,scaling_baseline_negative=false; int kept=1;
     for (int i=1;i<argc;++i) {
         if (!std::strcmp(argv[i],"--scaling-only")) scaling_only=true;
         else if (!std::strcmp(argv[i],"--scaling-baseline-negative")) scaling_baseline_negative=true;
         else if (!std::strcmp(argv[i],"--large")) large=true;
         else if (!std::strcmp(argv[i],"--transport")) {
-            if (i+1>=argc) { std::cerr << "--transport requires ccl|staged|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2); }
+            if (i+1>=argc) { std::cerr << "--transport requires ccl|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2); }
             transport=argv[++i];
-            if (transport!="ccl" && transport!="staged" && transport!="mpi") {
-                std::cerr << "--transport requires ccl|staged|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2);
+            if (transport!="ccl" && transport!="mpi") {
+                std::cerr << "--transport requires ccl|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2);
             }
         } else argv[kept++]=argv[i];
     }

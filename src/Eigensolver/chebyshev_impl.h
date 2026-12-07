@@ -90,13 +90,7 @@ inline void workspace_size(const Plan &p, std::size_t *backend, std::size_t *hos
     *backend = p.backend_bytes;
     *host = p.host_bytes;
 }
-// Pure, exact two-slot HostStagedMPI high waters of this prepared composite.
-// The owner must reserve these slots under allocation agreement BEFORE run;
-// the numerical run neither reserves nor agrees per-message cache growth.
-template<class T>std::array<std::size_t,2> staging_bytes(const DdlaHandle_t&,const Plan&);
-// No owners/queries/setup in raw execution. Existing vendor/HostStaged caches
-// may initialize on first use: distinguish vendor warm-up from a cold reserved
-// transport cache. HostStagedMPI raw borrowing requires staging_bytes reserved.
+// Raw execution borrows prepared resources and both scratch arenas.
 // Adequate randomized starting-space overlap is assumed. Residual convergence
 // alone is not a deterministic lowest-index certificate.
 template <DdlaBackend B, class T>

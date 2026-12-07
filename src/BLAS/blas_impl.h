@@ -2,6 +2,7 @@
 #define DDLA_BLAS_IMPL_H
 #include <ddla/ddla.h>
 #include "ddla_connector.h"
+#include "host_parallel.h"
 #include "plan_util.h"
 #include <algorithm>
 #include <type_traits>
@@ -11,6 +12,18 @@
 namespace ddla { namespace blas_impl {
 // Shared with rectangle batches: below this size CPU GEAM stays serial.
 constexpr long long kGeamParallelMinElems = 1LL << 16;
+
+// A column range belongs to one worker, including all block-cyclic diagonal
+// segments within it. The grain keeps each worker's nested DGMM calls serial.
+template <class Function>
+void dgmm_columns(int rows, int columns, int threads, const Function& scale)
+{
+    constexpr long long grain = 1LL << 16;
+    if (threads > 1 && columns > 1 && std::size_t(rows) * columns >= 4 * grain)
+        detail::host_parallel_for(columns, std::max(1LL, grain / rows), threads, scale);
+    else
+        scale(0, columns);
+}
 // Scratch-free operations expose check/run only. Mixed GEMM, GEMMT and TRTRM
 // need scratch: a size function (backend bytes) and a run that takes them.
 // These conversions assume the caller has already checked the flags.
@@ -110,6 +123,52 @@ template <DdlaBackend Backend, typename T, typename Alpha = T>
 void scalBatched_run(const DdlaHandle_t& h, int m, int n, const Alpha& alpha,
                      T* const* arrays, int lda, int count);
 
+// Additional native Level-1 operations; vector strides must be positive.
+template <DdlaBackend Backend, typename T>
+void copy_check(const DdlaHandle_t& h, int n, const T* x, int incx, T* y, int incy);
+template <DdlaBackend Backend, typename T>
+void copy_run(const DdlaHandle_t& h, int n, const T* x, int incx, T* y, int incy);
+
+template <DdlaBackend Backend, typename T>
+void asum_check(const DdlaHandle_t& h, int n, const T* x, int incx, typename real_type<T>::type* result);
+template <DdlaBackend Backend, typename T>
+void asum_run(const DdlaHandle_t& h, int n, const T* x, int incx, typename real_type<T>::type* result);
+
+template <DdlaBackend Backend, typename T>
+void iamin_check(const DdlaHandle_t& h, int n, const T* x, int incx, int& result);
+template <DdlaBackend Backend, typename T>
+void iamin_run(const DdlaHandle_t& h, int n, const T* x, int incx, int& result);
+
+template <DdlaBackend Backend, typename T>
+void dotu_check(const DdlaHandle_t& h, int n, const T* x, int incx, const T* y, int incy, T* result);
+template <DdlaBackend Backend, typename T>
+void dotu_run(const DdlaHandle_t& h, int n, const T* x, int incx, const T* y, int incy, T* result);
+
+template <DdlaBackend Backend, typename T>
+void rot_check(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy,
+    const typename real_type<T>::type& c, const T& s);
+template <DdlaBackend Backend, typename T>
+void rot_run(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy,
+    const typename real_type<T>::type& c, const T& s);
+
+template <DdlaBackend Backend, typename T>
+void rotm_check(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy, const T* param);
+template <DdlaBackend Backend, typename T>
+void rotm_run(const DdlaHandle_t& h, int n, T* x, int incx, T* y, int incy, const T* param);
+
+template <DdlaBackend Backend, typename T>
+void rotg_check(const DdlaHandle_t& h, T* a, T* b, typename real_type<T>::type* c, T* s);
+template <DdlaBackend Backend, typename T>
+void rotg_run(const DdlaHandle_t& h, T* a, T* b, typename real_type<T>::type* c, T* s);
+
+template <DdlaBackend Backend, typename T>
+void rotmg_check(const DdlaHandle_t& h, T* d1, T* d2, T* x1, const T* y1, T* param);
+template <DdlaBackend Backend, typename T>
+void rotmg_run(const DdlaHandle_t& h, T* d1, T* d2, T* x1, const T* y1, T* param);
+
+template <DdlaBackend Backend, typename T, typename Alpha>
+void vector_scal_mixed_run(const DdlaHandle_t& h, int n, const Alpha& alpha, T* x, int incx);
+
 template <DdlaBackend Backend, typename T>
 void axpy_check(const DdlaHandle_t& handle, int n, const T& alpha,
           const T* x, int incx, T* y, int incy);
@@ -136,6 +195,12 @@ template <DdlaBackend Backend, typename T>
 void scal_check(const DdlaHandle_t& handle, int n, const T& alpha, T* x, int incx);
 template <DdlaBackend Backend, typename T>
 void scal_run(const DdlaHandle_t& handle, int n, const T& alpha, T* x, int incx);
+
+template <DdlaBackend Backend, typename T, typename Alpha>
+void rscl_run(const DdlaHandle_t& h, int n, const Alpha& divisor, T* x, int incx);
+// Prechecked componentwise division by a packed, backend-resident local diagonal.
+template <DdlaBackend Backend, typename T, typename Alpha>
+void rscl_rows_run(const DdlaHandle_t& h, int m, int n, const Alpha* diagonal, T* x, int lda);
 
 template <DdlaBackend Backend, typename T>
 void swap_check(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy);

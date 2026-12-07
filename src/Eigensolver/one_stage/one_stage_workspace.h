@@ -16,24 +16,29 @@ namespace ddla { namespace spectral_impl {
 // All geometry, collective policy and alias decisions are frozen by check.
 // Descriptors retain their rank-local LLD; only shared fields are agreed.
 struct OneStagePlan : HetrdPlan {
-    char job='N';bool backup=false;int nev=0;
+    char job='N';int nev=0;
+    // The full-storage reduction always produces upper reflectors.
+    char reflector_uplo() const { return stored_only ? uplo : 'U'; }
+    bool backup=false,redirect_output=false; // collective overlap, rank-local choice
     std::array<int,DDLA_DLEN_> z{},saved{},tridiagonal_vectors{};
-    std::size_t output_scratch=0;
+    std::size_t output_scratch=0,saved_elements=0;
     HermitianPlan complete{};
     PstedcVectorPlan vectors{};PstedcPlan values{};
     selected::Plan selected_plan{};
 };
 template<class T> OneStagePlan one_stage_check(const DdlaHandle_t&,DdlaBackend,char,char,int,
     const T*,const int*,const typename real_type<T>::type*,const T*,const int*,int nev);
+template<class T> OneStagePlan one_stage_check(const DdlaHandle_t&,DdlaBackend,char,char,int,
+    const T*,const int*,const typename real_type<T>::type*,const T*,const int*,int nev,bool stored_only);
 
 
 // The scratch of one_stage_run on this rank (none for n == 0).  Backend, in carving
-// order: the reflector scalars tau (n - 1), the copy of the reflectors when Z overlaps A,
-// then one region that the phases take in turn: the Hermitian completion (full storage),
+// order: the reflector scalars tau (n - 1), then a region shared by Hermitian completion,
 // the reduction, then eigenvalue-only D&C, or the prepared row solver followed by
 // redistribution (plus a compact real 2D tile for complex output), then the
-// back-transform. The row slab stays live through redistribution; their scratch
-// regions are reused. Host: the tridiagonal
+// back-transform. The row slab stays live through redistribution. Overlapping ranks
+// keep the smaller of their active input and output tiles from redistribution through
+// back-transform. Earlier phases can use that space. Host: the tridiagonal
 // (d | e, 2n), then the phases' host scratch, the largest of them. Selected
 // vectors keep nev columns; DC keeps n. GPU selected host scratch additionally
 // holds a compact upload slab until its source reads have been retired.
@@ -42,7 +47,6 @@ template<class T> void one_stage_workspace_size(const DdlaHandle_t&,const OneSta
 
 // Pure staged-device payload maxima of completion, reduction, real row
 // redistribution and stored-reflector back-transform. DC uses host MPI arrays.
-template<class T>std::array<std::size_t,2> one_stage_staging_bytes(const DdlaHandle_t&,const OneStagePlan&);
 
 // Prepare the reduction cache and, only for DC, the row solver upload fence.
 // Inherited reduction controls remain available to direct workspace callers.

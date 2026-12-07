@@ -84,12 +84,12 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 - **MPI** (Open MPI or MPICH)
 - **Every build:** a BLAS library (e.g. OpenBLAS) providing the standard
   Fortran `?gemm`/`?scal`/`?axpy`/`i?amax`/`?ger`/`?geru`/`?swap` symbols,
-  the CBLAS `cblas_cdotc_sub` / `cblas_zdotc_sub` complex-dot interfaces, and
+  the CBLAS `cblas_cdotc_sub` / `cblas_zdotc_sub` and corresponding `dotu_sub` complex-dot interfaces, and
   the LAPACK `?getrf`/`?potrf`/`?laswp`/`?geqrf`/`?geqlf`/`?larft` ones. OpenBLAS
   and MKL carry LAPACK in the same library. Point CMake at it with
   `-DDDLA_CPU_BLAS_LIBRARY=/path/to/libopenblas.so`, or leave it unset to fall
   back to `find_package(BLAS REQUIRED)`.
-  All builds require both CBLAS DOT interfaces at configuration time;
+  All builds require the CBLAS conjugated and unconjugated complex DOT interfaces at configuration time;
   complex dot products always call the library, with no scalar fallback.
 - **CUDA backend:** CUDA Toolkit with cuBLAS, cuSOLVER, cuRAND
 - **HIP backend:** ROCm / DTK with hipBLAS, hipSOLVER, hipRAND, and a CMake
@@ -184,24 +184,42 @@ limits; these are heuristics, not a promise that one method always wins.
 | complex double | one-stage for 1024–16384 | one-stage for 1024–16384 |
 
 These one-stage ranges require one shared-memory domain, eight CUDA SM70 GPUs
-with NCCL (without host staging), a row-major 2×4 grid, square blocks of64,
+with NCCL, a row-major 2×4 grid, square blocks of64,
 source coordinates zero, matching output blocks, and one configured host and
-recognized BLAS worker per rank. Other GPU cases retain two-stage, including
-HIP, host-staged transport, and orders above16384. CPU thresholds are not
-inferred from GPU timings: on one shared-memory node, CPU handles use one-stage
+recognized BLAS worker per rank.
+
+On a single node with four gfx906 DCUs and RCCL, the ordinary `pheevd` entry
+selects one-stage for all eigenvectors at orders 2048–10000 in complex double
+and 5000–10000 in real double. This profile uses a row-major 2×2 grid,
+64×64 blocks, matching source-zero input and output descriptors, and one
+host and BLAS worker per rank. The triangle-preserving `pheevd_uplo` entry
+keeps two-stage on this configuration. Explicit method selection takes precedence.
+
+On one shared-memory node, CPU handles use one-stage
 for full eigenvectors of order below 2048 (any block size, row-major grid,
 recognized BLAS threads equal to the host budget on every rank; at n=2000 on
 40–96 cores it measured 0.3–0.5 s against 0.8–1.0 s real and 0.4–0.9 s against
-1.4–1.8 s complex) and two-stage otherwise. Manual method choices remain
-available everywhere.
+1.4–1.8 s complex).
+
+On a single Hygon family 18h node, full-vector solves of order 5000–10000
+with 64×64 source-zero blocks can also use the one-stage stored-triangle
+reduction. For real and complex double precision the measured layout is a
+3×5 grid with two workers per rank. Complex double also uses this reduction
+on 5×6 and 3×10 grids with one worker per rank. These grids are row-major
+and use 30 CPU cores in total. The 3×5 real-double profile also covers 32×32
+blocks with upper-triangle input. At orders 5000–6000 with 64×64 blocks
+and upper-triangle input, two CPU workers per rank can compute both contributions of an off-diagonal block
+in one AVX2 pass. Other multi-rank CPU layouts use the existing
+size-based selection. Manual method choices remain available everywhere.
 
 For example, `export DDLA_EIGEN_METHOD=one_stage` selects the one-stage solver
 on CPU or GPU. All MPI ranks must select the same method; invalid values and
 inconsistent selections are rejected collectively. `pheevd_one_stage` and
 `pheevd_two_stage` select their algorithm explicitly and ignore this variable.
 Both read only the selected input triangle and destroy A. The one-stage solver
-completes the other triangle, then uses both halves as workspace for full-matrix
-GEMV/GEMM; `uplo` selects the input triangle, not a separate reduction method.
+usually completes the other triangle and uses both halves as workspace for
+full-matrix GEMV/GEMM. The Hygon layouts described above operate directly on
+the stored triangle. Use `pheevd_uplo` when the opposite triangle must be preserved.
 
 For partial eigenvectors, `DDLA_EIG_TRIDIAGONAL=selected` explicitly selects
 bisection and distributed inverse iteration during the tridiagonal stage of
@@ -247,10 +265,11 @@ identical results).  Rules for a threaded run:
   forty allowed CPUs also receive ten. Partially overlapping masks share only
   their common CPUs. The budget is fixed when `ddlaSet` sets up the handle;
   later environment or affinity changes take effect after another `ddlaSet`.
-- Each CPU vector `pstedc` rank calls native LAPACK STEDC once, temporarily using
-  the handle's host-thread budget for BLAS. The previous count is restored on
-  return or exception. GPU local STEDC keeps CPU leaf BLAS serial while its
-  independent small leaves run on host workers; vector updates run on the GPU.
+- Each nonempty CPU rank normally makes one native LAPACK STEDC call for its
+  local eigenvectors. Independent blocks with different scales can require
+  separate calls. The native solves use the handle's host-thread budget for
+  BLAS and restore the previous count on return or exception. GPU local STEDC
+  keeps BLAS serial within each host leaf and runs vector updates on the GPU.
 - The vendor thread setting is process-global. Run one solver call per process, with no overlapping
   solves or unrelated concurrent BLAS calls while the guard is active. The guard recognizes
   OpenBLAS/MKL get/set control pairs; unsupported libraries retain their configuration. The validation
@@ -378,34 +397,30 @@ and rebuild native bindings together with their Fortran/Python consumers.
 | `DDLA_ENABLE_FORTRAN`    | OFF     | Build `ddla_c`, the `ddla_fortran` library and Fortran module `ddla`; requires a Fortran compiler |
 | `DDLA_ENABLE_PYTHON`     | OFF     | Build `ddla_c` and stage the Python package; requires a Python 3 interpreter |
 
-Host-staged MPI is available in every GPU build; it needs no build option.
-
 ## Communication modes
 
-Each handle stores a `DdlaCommunication` policy independently of its CPU/GPU
-backend. CPU handles use `MPI`. GPU handles support `MPI` and `HostStagedMPI`,
-plus `CCL` when built with NCCL/RCCL. GPU handles initially use `CCL` when
-compiled in, otherwise `MPI`, preserving the previous default when no staging
-option was specified. Select `HostStagedMPI` with the handle setter when MPI
-does not support device buffers.
+Each handle stores a `DdlaCommunication` policy independently of its compute
+backend. CPU handles use `MPI`. GPU handles default to `CCL` when built with
+NCCL/RCCL and to `MPI` otherwise.
 
 | Policy | GPU behaviour |
 |---|---|
 | `DdlaCommunication::MPI` | Synchronize the handle stream, then pass device buffers to MPI |
-| `DdlaCommunication::HostStagedMPI` | Copy device data to host staging buffers, communicate with MPI, then copy results back |
 | `DdlaCommunication::CCL` | NCCL/RCCL device communication, using communicators for the handle's grid |
 
 GPU `MPI` requires a compatible GPU-aware MPI installation and environment.
-`ddlaCommunicationAvailable` reports library/handle capability; it does not
-probe device-pointer support, connectivity or performance. Select host-staged
-MPI if that support has not been established. CPU handles reject the two GPU
-policies. No rebuild or new handle is needed to switch supported GPU modes:
+For unexpectedly slow direct MPI on Hygon DCUs, see the
+[UCX memory-type cache workaround](docs/hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
+`ddlaCommunicationAvailable` reports library and handle capability. Verify
+device-pointer support and performance with the MPI installation you intend
+to use. Choose `CCL` for GPU communication on a stack that accepts only host
+pointers through MPI, or select a CPU handle for host computation.
 
 ```cpp
 // After ddlaInit and ddlaSet, every rank in this handle's communicator calls:
-if (ddla::ddlaCommunicationAvailable(handle, ddla::DdlaCommunication::HostStagedMPI)) {
+if (ddla::ddlaCommunicationAvailable(handle, ddla::DdlaCommunication::CCL)) {
     ddla::DDLA_CHECK(ddla::ddlaSetCommunication(
-        handle, ddla::DdlaCommunication::HostStagedMPI));
+        handle, ddla::DdlaCommunication::CCL));
 }
 auto current = ddla::ddlaGetCommunication(handle);
 ```
@@ -421,9 +436,8 @@ policy. Choose the transport before querying/preparing transport-dependent
 private workspaces and resources; repeat that preparation after a change.
 The selected policy persists across repeated `ddlaSet` grid reconfiguration.
 Changing away from CCL drains the handle queues and destroys its CCL
-communicators; switching back recreates them. Host-staging buffers retain
-their high-water allocation for reuse. Repeating the same mode still validates
-collectively but does not recreate resources. Different handles can retain
+communicators. Switching back recreates them. Repeating the same mode validates
+collectively and reuses the resources. Different handles can retain
 different policies in the same library.
 
 The existing `src/comm_traits.h` primitives dispatch from the handle policy.
@@ -750,6 +764,39 @@ the host. Pitches and copy sizes are in bytes.
 | `ptrmm` | In-place triangular multiply: `B = α·op(A)·B` or `B = α·B·op(A)` |
 | `gather` / `scatter` | Move a submatrix between distributed storage and a column-major buffer on one root rank; explicit one-based origins, host buffers on CPU and device buffers on GPU |
 
+### Distributed Level-1 vectors
+
+`pamax`, `pamin`, `pasum`, `pnrm2`, `pdot` (real), `pdotu`/`pdotc`
+(complex), `pcopy`, `paxpy`, vector `pscal`, and `pswap` operate on matrix
+row or column segments. Pass a one-based `(ix,jx)` and `incx=descX[M_]`
+for a row, or `incx=1` for a column; the row interpretation takes priority
+when the global row count is one. Binary routines allow independent block
+sizes, source coordinates, origins and orientations. Data remains distributed
+and temporary payload scales with the local vectors rather than the parent
+matrices. The existing matrix `pscal` overloads remain available.
+
+Reduction results are HOST scalars replicated on every rank. `pamax`/`pamin`
+return the original entry and its global row/column coordinate; complex
+comparisons use `abs(real)+abs(imag)`, with the smallest global coordinate
+winning ties. `pnrm2` combines stable local norms without summing raw squares.
+`pcopy` includes integer vectors, and complex vector `pscal` accepts a real
+coefficient of matching precision.
+
+These include all standard [PBLAS Level-1 families](https://www.netlib.org/scalapack/pblas_qref.html).
+`pamin` and `prot`/`protm`/`protg`/`protmg` are LibDDLA extensions.
+`prot` applies `x'=c*x+s*y`, `y'=c*y-conj(s)*x`; `protm` uses the five
+HOST BLAS modified-rotation parameters. Rotation outputs must be disjoint.
+`protg`/`protmg` take HOST scalars from rank zero and broadcast the generated
+outputs. Local `copy`, `asum`, `iamin`, `dotu`, `rot`, `rotm`, `rotg`, and
+`rotmg` use native backend BLAS; local scalar pointer outputs use backend
+memory except the HOST integer index of `iamin`. Local `rot` coefficients
+and `rotm` parameters are HOST inputs; all `rotg`/`rotmg` scalar pointers
+use backend memory. Nonempty new local vector routines require positive
+increments. The C/Fortran bindings expose integer copy with prefix `i` and
+mixed real-coefficient scaling as `scal_real`/`pscal_vector_real`; the
+distributed vector scaling binding is named `pscal_vector` to keep it distinct
+from matrix-region scaling bindings.
+
 ### Local BLAS and triangular products
 
 Local calls perform no inter-rank communication. Their column-major matrices
@@ -787,6 +834,28 @@ layout requirements as `psymm`; C uses square blocks. It shares `phemmt`'s
 triangle-only update schedule. Both routines support CPU and GPU backends and
 all four scalar types. Zero alpha skips A/B; zero beta skips reading the selected
 C entries; n=0 or alpha=0,beta=1 permits null data pointers.
+
+### Matrix inverses
+
+`pgetri`, `pgetri_nopiv` and `pgetri_bpiv` overwrite the leading square block
+of distributed LU factors with its inverse. Use the matching `pgetrf` family:
+standard global row pivots and block-relative BPIV pivots are different formats.
+Pivots remain read-only backend arrays. `ptrtri(handle,uplo,diag,n,A,descA,info)`
+inverts a distributed triangular matrix; `ppotri(handle,uplo,n,A,descA,info)`
+inverts from its Cholesky factor. Square-block descriptors may use rectangular
+grids, nonzero source coordinates and padded parent matrices. Matrix data and
+quadratic scratch remain distributed. Distributed `info` is a HOST scalar on
+every rank: zero on success, or the first one-based zero diagonal index.
+
+Local `trtri(handle,uplo,diag,n,A,lda,info)` and
+`potri(handle,uplo,n,A,lda,info)` take a backend-memory `int* info`, including a
+device pointer on GPU. All routines support the four floating scalar types.
+Triangular routines preserve the opposite triangle; unit-diagonal inversion
+also ignores and preserves stored diagonal entries. Cholesky inversion writes
+only the selected triangle, preserving the opposite triangle relative to the
+factor supplied by the caller. Every routine preserves parent entries outside
+the leading block and leading-dimension padding. Invalid distributed arguments
+are rejected collectively; empty matrices permit null matrix/pivot pointers.
 
 ### LU factorization, solve, and drivers
 
@@ -975,6 +1044,39 @@ when the option is on: handle lifecycle, descriptors, memory round trips, and
 real and complex data on an explicitly selected backend (device buffers +
 `ddla_memcpy` on a GPU handle).
 
+### Level 2 BLAS and PBLAS
+
+Local routines use column-major BLAS storage and nonzero vector increments.
+Triangular products and solves overwrite the vector. Symmetric and Hermitian
+operations access the triangle selected by `uplo`. Band and packed routines
+accept their compact storage directly.
+
+| Local operation | Distributed counterpart |
+| --- | --- |
+| `gemv`, `trmv`, `trsv` | `pgemv`, `ptrmv`, `ptrsv` (real and complex) |
+| `ger`, `symv`, `syr`, `syr2` | `pger`, `psymv`, `psyr`, `psyr2` (real) |
+| `geru`, `gerc`, `hemv`, `her`, `her2` | `pgeru`, `pgerc`, `phemv`, `pher`, `pher2` (complex) |
+| Band: `gbmv`, `sbmv`, `hbmv`, `tbmv`, `tbsv` | Local only |
+| Packed: `spmv`, `spr`, `spr2`, `hpmv`, `hpr`, `hpr2`, `tpmv`, `tpsv` | Local only |
+| `gemvBatched`, `gemvStridedBatched` | Local only |
+
+The distributed routines follow the standard dense Level 2 [ScaLAPACK
+PBLAS families](https://github.com/Reference-ScaLAPACK/scalapack/blob/master/PBLAS/SRC/CMakeLists.txt).
+They take a LibDDLA handle, one-based global indices, and a nine-entry
+block-cyclic descriptor for each operand. Use the usual LibDDLA descriptor
+with a unique source process row and column and the local leading dimension
+returned by `ddlaDescInit` (or larger). For example, to compute `y = A*x` using distributed column vectors:
+
+```cpp
+ddla::pgemv(h, 'N', m, n, 1.0, A, 1, 1, descA,
+            x, 1, 1, descX, 1, 0.0, y, 1, 1, descY, 1);
+```
+
+For local batched GEMV, pass the pointer tables in host memory for CPU and
+in device memory for GPU. The strided variant uses nonzero element counts between
+successive matrices or vectors. The C, Fortran, and low-level Python bindings
+include the routines in this table except the pointer-array `gemvBatched`.
+
 ### In-place triangular multiplication
 
 Both local `trmm` and distributed `ptrmm` overwrite `B`, following BLAS/PBLAS:
@@ -1120,16 +1222,25 @@ eigenvalues on every rank. For 'N', z and ldz are ignored and z may be null.
 The former `descZ` overload and its automatic row-to-2D redistribution have
 been removed. Callers must allocate the row layout described above.
 With one rank, vector `pstedc` uses local `stedc` on the selected backend.
-With multiple ranks, every nonempty rank solves one contiguous local problem
-through the backend-selected `stedc` implementation, then participates in the
-row-distributed divide-and-conquer merges. The required positive `nblk` balances
-contiguous descriptor blocks: n=1000, nblk=128 and two ranks give 512/488.
+In the usual multi-rank eigenvector solve, each nonempty rank solves a
+contiguous local problem on the selected backend. The ranks then merge the
+local results with row-distributed divide and conquer. The required positive
+`nblk` balances contiguous descriptor blocks. For example, `n=1000` and
+`nblk=128` give a 512/488 split on two ranks.
 If blocks are too large to balance local factors within the existing row slabs,
 the solver uses equal contiguous row cuts. Local output and factors reuse the
 outer scratch slabs, and bounded host panels scatter only rows belonging to other ranks.
 No full global eigenvector matrix is gathered or replicated. `DDLA_EIG_DC_LEAF`
 is no longer used. The local GPU engine and eigenvalues-only tree keep internal
 bounded leaf sizes; `nblk` does not set that numerical grain.
+
+An exact zero off-diagonal entry separates independent tridiagonal blocks.
+When the nonzero block norms differ, the distributed solver scales each block
+independently and returns eigenvalues in their original units. In eigenvalues-only
+mode, it assigns whole blocks to ranks and calls host LAPACK STEDC. In
+eigenvector mode, it keeps row-distributed output and sorts the eigenvector
+columns together with the rescaled eigenvalues. A diagonal input can be
+sorted directly, with the corresponding permuted identity in eigenvector mode.
 
 The Hermitian one-stage and two-stage drivers use the same row-distributed
 D&C solver. Each rank owns a contiguous share of rows and all
@@ -1320,57 +1431,13 @@ requirements, with no packed-diagonal prefix or repeated shrinking-factor solve.
 Coarse descriptor blocks and empty local partitions retain their normal ownership
 imbalance.
 When the active matrix fits in one descriptor block, its sole owner uses local
-completion and two TRSM calls; all ranks require zero reduction workspace and
-communication-cache bytes, including ranks with no active entries.
-For `HostStagedMPI`, owning preparation reserves both communication-cache slot
-high waters before matrix updates. Private workspace queries report required
-host-cache bytes separately from numerical backend/host arenas; this
-does not cover vendor first-use allocations or whole-call peak memory.
+completion and two TRSM calls. This case requires zero reduction workspace on
+every rank, including ranks with no active entries.
 
-The opt-in `pheevd_chebyshev` owner and the distributed/shape `pgesvd` owner
-also reserve their two `HostStagedMPI` cache slots during agreed preparation,
-before raw matrix work. The private staging queries compose actual panel
-origins and frozen routes, including QR, reflector application, projected
-one-stage solves and real-row redistribution. Slot requirements are reported
-separately from backend and host numerical arenas; raw workspace callers must
-reserve them before entering the communication schedule.
-
-The generalized `phegvd` owner reserves the factorization transport before B
-is modified. After B succeeds it separately prepares completion/congruence,
-then the selected eigen route and vector backsolve. A non-positive B still
-returns before future eigensolver method options/resources are read. Private
-fully prepared callers query `phegvd_staging_bytes` after creating all route
-resources and call `phegvd_prepare_staging` before the first raw run. This
-covers cold transport caches; no numerical warmup is needed. The staging
-query is pure metadata and reports two slot requirements independently of
-the numerical arena maxima. Early numerical returns can use smaller payloads.
-
-`test_staging_preparation --gpu --composite-only --transport staged` checks
-these phases and the complete prepared composition with the native observers,
-including U/L, selected Local/One/Two routes and allocation-failure/retry
-boundaries. `test_workspace_phegvd --transport staged --major R` also checks
-cold first execution and repeats with all four scalar types; its root-only
-staging queries make no allocation or communication. `--grid RxC` and
-`--major C` support alternate allocated-rank layouts. The direct-MPI and
-CCL staging query results are zero. Queried payload sizes and actual retained
-vector capacities are different memory quantities, particularly when public
-phase preparation grows an existing cache.
-
-PBDSDC coefficient broadcasts depend on numerical deflation. Its staging query
-therefore supplies a reachable geometric supremum, using each problem's bounded
-coefficient panel and largest rank share; initial splits and deflation can make
-observed messages smaller. It does not use the entire backend workspace as a
-host-cache bound. Retained cache capacity and vendor first-use allocations
-still belong in whole-call peak-memory measurements. These reservations do
-not imply a global cold-allocation or performance guarantee.
-
-The diagnostic `test_staging_preparation --gpu --spectral-only --transport staged`
-checks cold reserved raw execution with actual native MPI payload observers.
-`--grid RxC` must match the allocated ranks, and `--major R|C` selects the grid
-ordering. Run with both diagnostic preloads, `libpblas_alloc_failure.so` and
-`libworkspace_trace.so`, on MPI ranks. The suite distinguishes exact fixed
-geometry from PBDSDC's data-dependent bound, and includes actual one-rank
-cache-allocation failures with collective rejection and same-handle retries.
+The generalized `phegvd` owner prepares factorization before modifying B. After
+successful factorization it prepares completion/congruence, then the selected
+eigen route and vector backsolve. A non-positive B returns before future
+eigensolver method options and resources are read.
 
 ## Version
 

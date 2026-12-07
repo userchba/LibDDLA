@@ -10,7 +10,7 @@
 #include "helpers.h"
 #include "host_parallel.h"
 #include "instantiate.h"
-#include "mpi_datatype.h"
+#include "QR/qr_tau.h"
 #include "plan_util.h"
 #include "require_backend.h"
 #include <algorithm>
@@ -642,11 +642,7 @@ bool orthogonalize(const DdlaHandle_t &h, const Plan &p, Resources<T> &r, T *ori
             ++count.qr_retries;
             continue;
         }
-        std::fill(r.tau.begin(), r.tau.end(), T(0));
-        for (int j = 0; j < p.columns; ++j)
-            r.tau[global_index(j, p.bq, p.c, p.pc)] = r.local_tau[j];
-        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, r.tau.data(), p.q, detail::mpi_datatype<T>(), MPI_SUM,
-                                h->row_comm));
+        qr_impl::replicate_tau(h, p.q, p.bq, p.basis[DDLA_CSRC_], r.local_tau.data(), r.tau.data());
         transform<B>(h, p, r, output, static_cast<const T *>(nullptr), 0);
         int info = 0;
         punmbr_run<B, T>(h, p.apply, reflectors, p.basis.data(), r.tau.data(), output,
@@ -953,39 +949,6 @@ template <DdlaBackend B, class T> void prepare(const DdlaHandle_t &h, Plan &p, R
         });
     p.ready = true;
 }
-
-template<class T>std::array<std::size_t,2> staging_bytes(const DdlaHandle_t& h,const Plan& p)
-{
-    stale(h,p);
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.nev)return high;
-    auto copy=[&](char op,int m,int n,const int* a,int ia,int ja,const int* c,int ic,int jc) {
-        pblas::staging_max(high,pgeadd_impl::pgeadd_staging_bytes(h,op,'N',true,false,m,n,
-            a,ia,ja,c,1,1,c,ic,jc,sizeof(T)));
-    };
-    if(p.warm)copy('N',p.n,p.nev,p.z.data(),1,1,p.basis.data(),1,1);
-    copy('N',p.n,p.nev,p.basis.data(),1,1,p.z.data(),1,1);
-    for(int k=0;k<p.n;) {
-        const int width=std::min({p.q,p.bA-k%p.bA,p.n-k}),rest=p.n-k-width;
-        if(rest)copy('C',p.uplo=='U'?rest:width,p.uplo=='U'?width:rest,p.a.data(),
-            p.uplo=='U'?k+1:k+width+1,p.uplo=='U'?k+width+1:k+1,p.a.data(),
-            p.uplo=='U'?k+width+1:k+1,p.uplo=='U'?k+1:k+width+1);
-        k+=width;
-    }
-    pblas::staging_max(high,pgemm_impl::pgemm_staging_bytes(h,p.action,true,'N','N',p.n,p.q,p.n,false,
-        p.a.data(),p.basis.data(),p.basis.data(),sizeof(T),sizeof(T),sizeof(T)));
-    pblas::staging_max(high,pgemm_impl::pgemm_staging_bytes(h,p.project,true,'C','N',p.q,p.q,p.n,false,
-        p.basis.data(),p.basis.data(),p.projected.data(),sizeof(T),sizeof(T),sizeof(T)));
-    pblas::staging_max(high,pgemm_impl::pgemm_staging_bytes(h,p.rotate,true,'N','N',p.n,p.q,p.q,false,
-        p.basis.data(),p.projected.data(),p.basis.data(),sizeof(T),sizeof(T),sizeof(T)));
-    pblas::staging_max(high,qr_impl::pgeqrf_staging_bytes<T>(h,'U',p.qr_inplace,p.n,p.q,p.basis.data()));
-    pblas::staging_max(high,punmbr_staging_bytes<T>(h,p.apply));
-    if(p.eigen.one)pblas::staging_max(high,one_stage_staging_bytes<T>(h,*p.eigen.one));
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> staging_bytes<T>(const DdlaHandle_t&,const Plan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
 
 template <DdlaBackend B, class T>
 void run(const DdlaHandle_t &h, const Plan &p, Resources<T> &r, T *a,
@@ -1325,8 +1288,6 @@ void pheevd_chebyshev(const DdlaHandle_t &h, char uplo, int n, int nev, int nex,
                         {
                             backend.resize(backend_bytes);
                             host.resize(host_bytes);
-                            const auto slots=staging_bytes<T>(h,p);
-                            if(slots[0]||slots[1])h->host_buffers<std::byte>(slots[0],slots[1]);
                         });
     try
     {

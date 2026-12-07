@@ -56,9 +56,14 @@ template<DdlaBackend B,class T>void test(DdlaHandle_t h,bool device) {
     };
     for(char job:{'N','V'})for(char uplo:{'U','L'})for(int n:{0,1,511,512,2048,4096,8192,16384,32768}) {
         unsetenv("DDLA_EIG_NBW");unsetenv("DDLA_EIG_CPU_ACCUM");unsetenv("DDLA_EIG_CHASE_TEAM_THREADS");unsetenv("DDLA_EIG_PROFILE");
-        const bool shape=detail::pheevd_one_stage_shape<B,T>(job,n,64,h->nprows_,h->npcols_,h->major);
-        const bool local=shape&&h->node_ranks==h->nprocs&&(B==DdlaBackend::CPU||device)&&workers>0&&
-            detail::ScopedBlasThreads::current()==workers;
+        const bool triangle = B == DdlaBackend::CPU &&
+            detail::pheevd_cpu_triangle_shape<T>(job,uplo,n,n,64,h->nprows_,h->npcols_,h->major);
+        const bool shape = triangle ||
+            detail::pheevd_one_stage_shape<B,T>(job,n,64,h->nprows_,h->npcols_,h->major);
+        const int blas_threads = detail::ScopedBlasThreads::current();
+        const bool local = triangle
+            ? detail::pheevd_hygon_triangle_workers(h->nprocs,h->node_ranks,workers,blas_threads)
+            : shape && h->node_ranks==h->nprocs && (B==DdlaBackend::CPU || device) && blas_threads==workers;
         int prefer=local?1:0;MPI_Allreduce(MPI_IN_PLACE,&prefer,1,MPI_INT,MPI_MIN,h->comm);
         for(const char* mode:{static_cast<const char*>(nullptr),"","auto"}) {
             if(mode)setenv("DDLA_EIGEN_METHOD",mode,1);else unsetenv("DDLA_EIGEN_METHOD");
@@ -100,6 +105,18 @@ template<DdlaBackend B>void backend(std::pair<int,int> grid) {
     if constexpr(B==DdlaBackend::GPU) {
         int major=0,minor=0;GPU_CHECK(gpuDeviceGetAttribute(&major,gpuDevAttrComputeCapabilityMajor,h->local_device));
         GPU_CHECK(gpuDeviceGetAttribute(&minor,gpuDevAttrComputeCapabilityMinor,h->local_device));device=ddlaGetCommunication(h)==DdlaCommunication::CCL && major==7&&minor==0;
+    }
+#endif
+#if defined(DDLA_USE_HIP) && defined(DDLA_USE_CCL)
+    if constexpr (B==DdlaBackend::GPU) {
+        hipDeviceProp_t p{};
+        GPU_CHECK(hipGetDeviceProperties(&p,h->local_device));
+        const std::string arch(p.gcnArchName);
+        device=ddlaGetCommunication(h)==DdlaCommunication::CCL &&
+            arch.substr(0,arch.find(':'))=="gfx906";
+        int d[DDLA_DLEN_];DDLA_CHECK(ddlaDescInit(d,h,5000,5000,64,64,0,0));
+        const auto route=detail::pheevd_select<B,std::complex<double>>(h,'V','U',5000,5000,d,d,true);
+        if (h->nprocs>1) require_close(h,"preserving route",route==detail::PheevdRoute::TwoStage?0:1,0);
     }
 #endif
     test<B,float>(h,device);test<B,double>(h,device);test<B,std::complex<float>>(h,device);test<B,std::complex<double>>(h,device);

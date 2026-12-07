@@ -32,6 +32,7 @@ namespace detail {
 
 using blas_pointer_mode_t = gpublasPointerMode_t;
 
+inline blas_pointer_mode_t blas_pointer_mode_host() { return GPUBLAS_POINTER_MODE_HOST; }
 inline blas_pointer_mode_t blas_pointer_mode_device() { return GPUBLAS_POINTER_MODE_DEVICE; }
 inline void blas_get_pointer_mode(gpublasHandle_t h, blas_pointer_mode_t& m)
 {
@@ -60,6 +61,24 @@ struct blas_device_pointer_mode_scope {
 
     blas_device_pointer_mode_scope(const blas_device_pointer_mode_scope&) = delete;
     blas_device_pointer_mode_scope& operator=(const blas_device_pointer_mode_scope&) = delete;
+};
+
+/// RAII: scalar coefficients and host index results use HOST pointer mode.
+struct blas_host_pointer_mode_scope {
+    gpublasHandle_t h_;
+    blas_pointer_mode_t saved_;
+
+    explicit blas_host_pointer_mode_scope(gpublasHandle_t h) : h_(h), saved_()
+    {
+        blas_get_pointer_mode(h_, saved_);
+        if (saved_ != blas_pointer_mode_host()) blas_set_pointer_mode(h_, blas_pointer_mode_host());
+    }
+    ~blas_host_pointer_mode_scope()
+    {
+        if (saved_ != blas_pointer_mode_host()) blas_set_pointer_mode(h_, saved_);
+    }
+    blas_host_pointer_mode_scope(const blas_host_pointer_mode_scope&) = delete;
+    blas_host_pointer_mode_scope& operator=(const blas_host_pointer_mode_scope&) = delete;
 };
 
 #endif // DDLA_HAS_GPU

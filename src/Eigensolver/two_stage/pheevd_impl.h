@@ -103,6 +103,7 @@ struct PheevdPlan
     char job = 'N', uplo = 'U';
     int n = 0, nev = 0, nb = 1, band = 1, steps = 0, ldy = 1, workers = 1;
     bool profile = false, automatic_householder = false;
+    bool rows_in_output = false;
     PheevdEngine engine = PheevdEngine::ReplayCpu;
     std::array<int, DDLA_DLEN_> source{}, destination{};
     std::size_t output_scratch = 0, replay_solve_bytes = 0, backup_bytes = 0, sink_bytes = 0,
@@ -141,7 +142,7 @@ inline char *pheevd_align(void *p)
 // The scratch of pheevd_run on this rank (none for n == 0), in carving order.
 // Host: d, e and the eigenvalues (n reals each) and the phases (n - 1 for
 // complex T), live through the whole solve; then the host region.  Backend:
-// stage 1's T factors (band x band per panel), live until stage 5; with the
+// stage 1's T factors (band x band per panel for stage 5, one panel otherwise); with the
 // CPU sink the front of its buffer (its Q_band), live until stage 4 returned;
 // then the backend region.  The stages take the regions in turn:
 //  - the completion, then the reduction: their backend and host scratch;
@@ -192,7 +193,6 @@ template <class T> class PheevdResources
 };
 // Pure two-slot payload high waters after topology/resources preparation.
 // Direct MPI on host band/history/tridiagonal buffers consumes no GPU cache.
-template<class T>std::array<std::size_t,2> pheevd_staging_bytes(const DdlaHandle_t&,const PheevdPlan&,const PheevdResources<T>&);
 // The solve on the caller's scratch (pheevd_workspace_size bytes). No
 // validation, no allocation.
 template <DdlaBackend B, class T>

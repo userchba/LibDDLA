@@ -115,8 +115,6 @@ void factorize(const DdlaHandle_t& h, bool rq, int m, int n, T* a, const int* da
                     adjoint.data(), ld, tau, &backend_bytes, &host_bytes);
                 work.resize(backend_bytes);
                 host.resize(host_bytes);
-                const auto staged = qr_impl::qr_block_staging_bytes<T>(h, plan, dt, false, inplace, false);
-                if (staged[0] || staged[1]) h->host_buffers<std::byte>(staged[0], staged[1]);
             });
             try {
                 const T* factors = qr_impl::qr_block_run<Backend, T>(h, adjoint.data(), dt, plan,

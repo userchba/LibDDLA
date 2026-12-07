@@ -5,7 +5,7 @@ from typing import Optional, Tuple
 from ._c_api import (
     lib, check_status,
     STATUS_SUCCESS, BACKEND_CPU, BACKEND_GPU,
-    COMMUNICATION_MPI, COMMUNICATION_HOST_STAGED_MPI, COMMUNICATION_CCL,
+    COMMUNICATION_MPI, COMMUNICATION_CCL,
     ddla_c_init_backend, ddla_c_set, ddla_c_destroy,
     ddla_c_backend_available, ddla_c_get_backend,
     ddla_c_set_communication, ddla_c_get_communication, ddla_c_communication_available,
@@ -21,7 +21,6 @@ class Backend(enum.IntEnum):
 
 class Communication(enum.IntEnum):
     MPI = COMMUNICATION_MPI
-    HOST_STAGED_MPI = COMMUNICATION_HOST_STAGED_MPI
     CCL = COMMUNICATION_CCL
 
 class Handle:

@@ -6,12 +6,16 @@
 #include "one_stage_workspace.h"
 #include "PBLAS/pblas_workspace.h"
 #include "phetrd_impl.h"
+#include "phetrd_cpu_avx2.h"
 #include "punmtr_trd_impl.h"
 #include "check_agree.h"
 #include "plan_util.h"
 #include "ddla_stream.h"
 #include "ddla_desc.h"
 #include "Eigensolver/pheevd_alias.h"
+#include "Eigensolver/eig_params.h"
+#include "host_threads.h"
+#include "Eigensolver/pheevd_uplo.h"
 #include "matrix_transfer.h"
 #include "Eigensolver/pherm_complete_workspace.h"
 #include "instantiate.h"
@@ -27,11 +31,11 @@
 
 namespace ddla { namespace detail {
 template <DdlaBackend B, class T>
-void pheevd_one_stage_timed(const DdlaHandle_t& h, char job, char uplo, int n, T* a, const int* da,
+static void one_stage_driver(const DdlaHandle_t& h, char job, char uplo, int n, T* a, const int* da,
                      typename real_type<T>::type* eval, T* z, const int* dz, int& info,
-                     OneStageTimes* times, int nev) {
+                     OneStageTimes* times, int nev, bool stored_only) {
     info = 0;
-    const auto p = spectral_impl::one_stage_check<T>(h, B, job, uplo, n, a, da, eval, z, dz, nev);
+    const auto p = spectral_impl::one_stage_check<T>(h, B, job, uplo, n, a, da, eval, z, dz, nev, stored_only);
     if (times)
         *times = {};
     if (!n)
@@ -51,13 +55,21 @@ void pheevd_one_stage_timed(const DdlaHandle_t& h, char job, char uplo, int n, T
                                        backend_bytes, host_work.data(), host_bytes);
 }
 
+template <DdlaBackend B, class T>
+void pheevd_one_stage_timed(const DdlaHandle_t& h, char job, char uplo, int n, T* a, const int* da,
+                            typename real_type<T>::type* eval, T* z, const int* dz, int& info,
+                            OneStageTimes* times, int nev) {
+    one_stage_driver<B, T>(h, job, uplo, n, a, da, eval, z, dz, info, times, nev, false);
+}
+
 } // namespace detail
 
 namespace spectral_impl {
 template <class T>
 OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char job,
                              char uplo, int n, const T* a, const int* da,
-                             const typename real_type<T>::type* eval, const T* z, const int* dz, int nev) {
+                             const typename real_type<T>::type* eval, const T* z, const int* dz, int nev,
+                             bool stored_only) {
     using R = typename real_type<T>::type;
     if (job == 'V' && nev == 0) job = 'N';
     auto p = detail::agree_check(h, "pheevd_one_stage", [&](detail::Agree&) {
@@ -66,7 +78,13 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         if (ddlaGetBackend(h) != backend || n < 0 || nev < 0 || nev > n || (job != 'N' && job != 'V') ||
             (uplo != 'U' && uplo != 'L'))
             throw std::invalid_argument("pheevd_one_stage: invalid arguments");
-        check_desc(da, h);
+        const auto check_layout = [&](const int* d) {
+            if (d && (static_cast<long long>(d[DDLA_MB_]) * h->nprows_ > INT_MAX ||
+                      static_cast<long long>(d[DDLA_NB_]) * h->npcols_ > INT_MAX))
+                throw std::invalid_argument("pheevd_one_stage: descriptor block cycle exceeds int");
+            check_desc(d, h);
+        };
+        check_layout(da);
         if (da[DDLA_MB_] != da[DDLA_NB_] || da[DDLA_RSRC_] != 0 || da[DDLA_CSRC_] != 0 || n > da[DDLA_M_] ||
             n > da[DDLA_N_] || n > INT_MAX / 2)
             throw std::invalid_argument(
@@ -78,7 +96,7 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         result.communication = ddlaGetCommunication(h);
         result.job = job;
         result.uplo = uplo;
-        result.stored_only = false;
+        result.stored_only = stored_only;
         result.n = n;
         result.nev = nev;
         ddlaGetGridDims(h, result.pr, result.pc);
@@ -89,7 +107,7 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         if (ar > 0 && ac > 0 && !a)
             throw std::invalid_argument("pheevd_one_stage: missing active input");
         if (job == 'V') {
-            check_desc(dz, h);
+            check_layout(dz);
             if (dz[DDLA_MB_] != da[DDLA_MB_] || dz[DDLA_RSRC_] != 0 || n > dz[DDLA_M_] || nev > dz[DDLA_N_])
                 throw std::invalid_argument("pheevd_one_stage: incompatible output rows");
             const int zr = num_loc(n, dz[DDLA_MB_], result.mr, dz[DDLA_RSRC_], result.pr);
@@ -99,46 +117,73 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
             std::copy(dz, dz + DDLA_DLEN_, result.z.begin());
             result.z[DDLA_M_] = n;
             result.z[DDLA_N_] = nev;
-            const auto span = [](int rows, int cols, int ld) {
-                return rows && cols ? (static_cast<std::size_t>(cols - 1) * ld + rows) * sizeof(T)
-                                    : std::size_t(0);
-            };
-            const auto ab = span(ar, ac, da[DDLA_LLD_]), zb = span(zr, zc, dz[DDLA_LLD_]);
-            result.backup = detail::memory_overlaps(a, ab, z, zb);
-            result.saved = result.a;
-            result.saved[DDLA_M_] = result.saved[DDLA_N_] = n;
-            result.saved[DDLA_LLD_] = std::max(1, ar);
-            result.output_scratch = detail::output_scratch_elements(h, n, a, da, const_cast<T*>(z), dz, nev);
+            if (!stored_only) {
+                const auto ab = detail::reflector_active_span<T>(ar, ac, da[DDLA_LLD_]);
+                const auto zb = detail::reflector_active_span<T>(zr, zc, dz[DDLA_LLD_]);
+                result.backup = detail::memory_overlaps(a, ab, z, zb);
+                result.redirect_output = result.backup && zc < ac;
+                result.saved_elements = result.backup ? std::size_t(ar) * std::min(ac, zc) : 0;
+                result.saved = result.redirect_output ? result.z : result.a;
+                result.saved[DDLA_M_] = n;
+                result.saved[DDLA_N_] = result.redirect_output ? nev : n;
+                result.saved[DDLA_LLD_] = std::max(1, ar);
+            }
+            result.output_scratch = detail::output_scratch_elements(h, n, a, da, z, dz, nev);
             result.tridiagonal_vectors = result.z;
             result.tridiagonal_vectors[DDLA_LLD_] =
-                std::is_same<T, R>::value ? dz[DDLA_LLD_] : std::max(1, zr);
+                std::is_same<T, R>::value && !result.redirect_output ? dz[DDLA_LLD_] : std::max(1, zr);
         }
         return result;
     });
-    int sig[21] = {n, job, uplo, int(backend), h->nprows_, h->npcols_};
+    int sig[22] = {n, job, uplo, int(backend), h->nprows_, h->npcols_};
     sig[20] = nev;
+    sig[21] = int(stored_only);
     detail::descriptor_signature(sig + 6, da);
     if (job == 'V')
         detail::descriptor_signature(sig + 13, dz);
     detail::agree_signature(h, "pheevd_one_stage", sig);
+    if (stored_only)
+        detail::pheevd_uplo_check_alias<T>(h, job, n, nev, a, da, eval, z, dz);
     const detail::RowShare row_share(n,h->nprocs);
     p.selected_plan=selected_rows_policy<R>(h,job,n,nev,std::max(1,row_share.count(h->myid)));
     if (!n)
         return p;
-    p.complete = pherm_complete_check(h, backend, uplo, n, a, da);
+    if (job == 'V' && !stored_only) {
+        const bool use_triangle = backend == DdlaBackend::CPU &&
+            dz[DDLA_NB_] == da[DDLA_NB_] && dz[DDLA_CSRC_] == 0 &&
+            detail::pheevd_cpu_triangle_shape<T>(job,uplo,n,nev,da[DDLA_MB_],p.pr,p.pc,h->major) &&
+            detail::pheevd_hygon_triangle_workers(h->nprocs,h->node_ranks,h->host_threads,
+                                                  detail::ScopedBlasThreads::current());
+        // Preserve the ordinary entry's overlapping A/Z contract for either
+        // reduction. All ranks must agree before entering different collectives.
+        int flags[] = {p.backup ? 1 : 0, use_triangle ? 0 : 1};
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, flags, 2, MPI_INT, MPI_MAX, h->comm));
+        p.backup = flags[0] != 0;
+        p.stored_only = flags[1] == 0;
+        if constexpr (std::is_same_v<T,double>)
+            p.fused_upper_av = p.stored_only && uplo=='U' && n<=6000 && da[DDLA_MB_]==64 &&
+                               detail::upper_triangle_avx2_available();
+    }
+    if (!p.stored_only)
+        p.complete = pherm_complete_check(h, backend, uplo, n, a, da);
     if (job == 'V') {
-        int overlap = p.backup ? 1 : 0;
-        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, &overlap, 1, MPI_INT, MPI_MAX, h->comm));
-        p.backup = overlap != 0;
         if (!p.selected_plan.n) p.vectors = pstedc_policy<R>(h, n, da[DDLA_MB_]);
         const detail::RowShare rows(n,h->nprocs);
         p.vectors.ldy = std::max(1,rows.count(h->myid));
         // The driver owns a separate, tightly packed row slab, disjoint from d/e/w.
         p.vectors.borrow_q2 = rows.count(h->myid)>0;
+        borrow_device_merge_work(p.vectors, p.output_scratch);
 
     } else
         p.values = pstedc_values_policy<R>(h, n, da[DDLA_MB_]);
     return p;
+}
+
+template <class T>
+OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char job, char uplo, int n,
+                             const T* a, const int* da, const typename real_type<T>::type* eval,
+                             const T* z, const int* dz, int nev) {
+    return one_stage_check<T>(h, backend, job, uplo, n, a, da, eval, z, dz, nev, false);
 }
 
 template <class T>
@@ -157,7 +202,7 @@ void one_stage_workspace_size(const DdlaHandle_t& h, const OneStagePlan& p, std:
     };
     phetrd_workspace_size<T>(h, p, &bytes, &host);
     stage(bytes, host);
-    {
+    if (!p.stored_only) {
         const std::size_t capacity =
             p.backend == DdlaBackend::GPU ? p.output_scratch / (sizeof(T) / sizeof(R)) : 0;
         pherm_complete_workspace_size<T>(h, p.complete, capacity, &bytes, &host);
@@ -172,43 +217,23 @@ void one_stage_workspace_size(const DdlaHandle_t& h, const OneStagePlan& p, std:
         const std::size_t rows=detail::padded_bytes<R>(std::size_t(p.vectors.ldy)*(p.selected_plan.n?p.nev:p.n));
         tridiagonal_rows_workspace_size<R>(h,p.selected_plan,p.vectors,&bytes,&host);
         stage(rows + bytes, host);
-        matrix_impl::scatter_rows_workspace_size<R>(h,p.n,&bytes,&host,p.selected_plan.n?p.nev:-1);
-        stage(rows + y + bytes,host);
-        const auto apply=punmtr_trd_geometry(h,p.backend,'L','U','N',p.n,p.nev,p.a.data(),p.z.data());
-        punmtr_trd_workspace_size<T>(h,apply,&bytes);host=0;
-        stage(bytes, host);
+        matrix_impl::scatter_rows_workspace_size<R>(h,p.n,false,&bytes,&host,p.nev);
+        const std::size_t redistribution = rows + y + bytes;
+        const auto apply=punmtr_trd_geometry(h,p.backend,'L',p.reflector_uplo(),'N',p.n,p.nev,p.a.data(),p.z.data());
+        punmtr_trd_workspace_size<T>(h,apply,&bytes);
+        std::size_t late = std::max(redistribution, bytes);
+        // The alias tile starts on a padded boundary. Scatter's final send
+        // buffer can end between boundaries, even for an exact-size query.
+        if (p.saved_elements)
+            late = detail::padded_bytes<char>(late) + detail::padded_bytes<T>(p.saved_elements);
+        stage(late, host);
     } else {
         pstedc_workspace_size<R>(h, p.values, &bytes, &host);
         stage(bytes, host);
     }
-    const std::size_t backup = p.backup ? detail::padded_bytes<T>(std::max(
-                                              std::size_t(1), static_cast<std::size_t>(p.saved[DDLA_LLD_]) *
-                                                                  num_loc(p.n, p.a[DDLA_NB_], p.mc, 0, p.pc)))
-                                        : 0;
-    *backend_bytes = detail::padded_bytes<T>(std::max(1, p.n - 1)) + backup + phase;
+    *backend_bytes = detail::padded_bytes<T>(std::max(1, p.n - 1)) + phase;
     *host_bytes = detail::padded_bytes<R>(2 * static_cast<std::size_t>(p.n)) + phase_host;
 }
-
-template<class T>std::array<std::size_t,2> one_stage_staging_bytes(const DdlaHandle_t& h,const OneStagePlan& p)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.n)return high;
-    using R=typename real_type<T>::type;
-    std::size_t pack=0,local=0,unpack=0,diag=0,send=0,recv=0;
-    pherm_complete_geometry(p.complete,pack,local,unpack,diag,send,recv);
-    high={pblas::communication_bytes(send,sizeof(T)),pblas::communication_bytes(recv,sizeof(T))};
-    pblas::staging_max(high,phetrd_staging_bytes<T>(h,p));
-    if(p.job=='V') {
-        pblas::staging_max(high,matrix_impl::scatter_rows_staging_bytes(h,p.n,false,p.n,p.nev,
-            p.tridiagonal_vectors.data(),sizeof(R)));
-        const auto apply=punmtr_trd_geometry(h,p.backend,'L','U','N',p.n,p.nev,p.a.data(),p.z.data());
-        pblas::staging_max(high,punmtr_trd_staging_bytes<T>(h,apply));
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> one_stage_staging_bytes<T>(const DdlaHandle_t&,const OneStagePlan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
 
 template <DdlaBackend B, class T>
 void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResources& resources, T* a,
@@ -229,18 +254,12 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         const int n = p.n;
         const int* da = p.a.data();
         const int* dz = p.z.data();
-        // tau, the reflector copy and d | e in the order one_stage_workspace_size counts them;
-        // the phases take turns on the rest of each kind.
+        // Only tau and d | e live across the entire solve.
         char* const base = static_cast<char*>(backend_work);
         char* w = base;
         char* const host_base = static_cast<char*>(host_work);
         char* hw = host_base;
         T* const tau = detail::take<T>(w, std::max(1, n - 1));
-        T* const saved =
-            p.backup
-                ? detail::take<T>(w, std::max(std::size_t(1), static_cast<std::size_t>(p.saved[DDLA_LLD_]) *
-                                                                  num_loc(n, da[DDLA_NB_], p.mc, 0, p.pc)))
-                : nullptr;
         R* const de = detail::take<R>(hw, std::size_t(2) * n);
         assert(static_cast<std::size_t>(w - base) <= backend_bytes &&
                static_cast<std::size_t>(hw - host_base) <= host_bytes);
@@ -259,7 +278,7 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
             }
         };
         mark(nullptr);
-        {
+        if (!p.stored_only) {
             const auto capacity = B == DdlaBackend::GPU ? p.output_scratch / (sizeof(T) / sizeof(R)) : 0;
             pherm_complete_run<B, T>(h, p.complete, a, capacity ? z : nullptr, capacity, phase, phase_bytes,
                                      phase_host, phase_host_bytes);
@@ -268,21 +287,6 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
 
         phetrd_run<B,T>(h,p,resources,a,tau,de,info,phase,phase_bytes,phase_host,phase_host_bytes);
         mark(times ? &times->reduction : nullptr);
-        const T* reflectors = a;
-        const int* reflector_desc = da;
-        if (p.backup) {
-            const int ar = num_loc(n, da[DDLA_MB_], p.mr, 0, p.pr),
-                      ac = num_loc(n, da[DDLA_NB_], p.mc, 0, p.pc), ld = p.saved[DDLA_LLD_];
-            detail::agree_check(h,"pheevd_one_stage reflector copy",[&](detail::Agree&) {
-                if (ar && ac)
-                    DDLA_CHECK(ddlaMemcpy2D(h, saved, std::size_t(ld) * sizeof(T), a,
-                                            std::size_t(da[DDLA_LLD_]) * sizeof(T),
-                                            std::size_t(ar) * sizeof(T), ac));
-                DDLA_CHECK(ddlaSynchronize(h));
-            });
-            reflectors = saved;
-            reflector_desc = p.saved.data();
-        }
         if (p.job == 'N') {
             pstedc_run<B, R>(h, p.values, de, de + n, eval, nullptr, phase, phase_bytes,
                              phase_host, phase_host_bytes);
@@ -295,29 +299,57 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         R* const rows=detail::take<R>(solve,std::size_t(p.vectors.ldy)*(p.selected_plan.n?p.nev:n));
         const std::size_t solve_bytes=phase_bytes-std::size_t(solve-static_cast<char*>(phase));
         tridiagonal_rows_run<B,R>(h,p.selected_plan,p.vectors,
-            resources.vectors?&*resources.vectors:nullptr,de,de+n,eval,rows,
+            resources.vectors?&*resources.vectors:nullptr,de,de+n,eval,rows,reinterpret_cast<R*>(z),
             solve,solve_bytes,phase_host,phase_host_bytes);
         mark(times ? &times->solve : nullptr);
         const int zr = num_loc(n, dz[DDLA_MB_], p.mr, dz[DDLA_RSRC_], p.pr);
         const int zc = num_loc(p.nev, dz[DDLA_NB_], p.mc, dz[DDLA_CSRC_], p.pc);
+        // The row solve has finished with its scratch. Only now do overlapping
+        // ranks need to keep a separate reflector or output tile.
+        const std::size_t saved_bytes = detail::padded_bytes<T>(p.saved_elements);
+        const std::size_t alignment = detail::padded_bytes<T>(1);
+        const std::size_t aligned_phase = phase_bytes - phase_bytes % alignment;
+        assert(saved_bytes <= aligned_phase);
+        const std::size_t shared_bytes = saved_bytes ? aligned_phase - saved_bytes : phase_bytes;
+        T* const saved = saved_bytes ? reinterpret_cast<T*>(w + shared_bytes) : nullptr;
+        T* const output = p.redirect_output ? saved : z;
+        const int* output_desc = p.redirect_output ? p.saved.data() : dz;
+        const bool save_reflectors = saved && !p.redirect_output;
+        const T* reflectors = save_reflectors ? saved : a;
+        const int* reflector_desc = save_reflectors ? p.saved.data() : da;
+        if (p.backup) {
+            detail::agree_local(h, "pheevd_one_stage reflector copy", [&] {
+                if (save_reflectors) {
+                    const int ac = num_loc(n, da[DDLA_NB_], p.mc, 0, p.pc);
+                    DDLA_CHECK(ddlaMemcpy2D(h, saved, std::size_t(p.saved[DDLA_LLD_]) * sizeof(T),
+                                            a, std::size_t(da[DDLA_LLD_]) * sizeof(T),
+                                            std::size_t(zr) * sizeof(T), ac));
+                    DDLA_CHECK(ddlaSynchronize(h));
+                }
+            });
+        }
         const int ldq = p.tridiagonal_vectors[DDLA_LLD_];
         R* y = nullptr;
         if constexpr (std::is_same<T, R>::value)
-            y = z;
+            y = output;
         else
             y = detail::take<R>(solve, static_cast<std::size_t>(ldq) * zc);
         matrix_impl::scatter_rows_run<B,R>(h,n,rows,p.vectors.ldy,false,n,p.nev,y,
             p.tridiagonal_vectors.data(),solve,
-            phase_bytes-std::size_t(solve-static_cast<char*>(phase)),phase_host,phase_host_bytes,
-            p.selected_plan.n?p.nev:-1);
+            shared_bytes-std::size_t(solve-static_cast<char*>(phase)),phase_host,phase_host_bytes,
+            p.nev);
         if constexpr (!std::is_same<T, R>::value) {
-            matrix_impl::convert_rows<B,T>(h, y, ldq, z, dz[DDLA_LLD_], zr, zc, false);
+            matrix_impl::convert_rows<B,T>(h, y, ldq, output, output_desc[DDLA_LLD_], zr, zc, false);
             // The next stage reuses the real input storage.
             DDLA_CHECK(ddlaSynchronize(h));
         }
         mark(times ? &times->redistribution : nullptr);
-        const auto apply=punmtr_trd_geometry(h,B,'L','U','N',n,p.nev,reflector_desc,dz);
-        punmtr_trd_run<B,T>(h,apply,reflectors,tau,z,phase,phase_bytes);
+        const auto apply=punmtr_trd_geometry(h,B,'L',p.reflector_uplo(),'N',n,p.nev,reflector_desc,output_desc);
+        punmtr_trd_run<B,T>(h,apply,reflectors,tau,output,phase,shared_bytes);
+        if (p.redirect_output)
+            DDLA_CHECK(ddlaMemcpy2D(h, z, std::size_t(dz[DDLA_LLD_]) * sizeof(T),
+                                    saved, std::size_t(output_desc[DDLA_LLD_]) * sizeof(T),
+                                    std::size_t(zr) * sizeof(T), zc));
         mark(times ? &times->backtransform : nullptr);
         DDLA_CHECK(ddlaSynchronize(h));
     } catch (...) {
@@ -334,7 +366,10 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
 #define INST_ONE_STAGE_CHECK(T)                                                                              \
     template OneStagePlan one_stage_check<T>(const DdlaHandle_t&, DdlaBackend, char, char, int,              \
                                              const T*, const int*, const typename real_type<T>::type*,       \
-                                             const T*, const int*, int);                                          \
+                                             const T*, const int*, int);                                     \
+    template OneStagePlan one_stage_check<T>(const DdlaHandle_t&, DdlaBackend, char, char, int,              \
+                                             const T*, const int*, const typename real_type<T>::type*,       \
+                                             const T*, const int*, int, bool);                               \
     template void one_stage_workspace_size<T>(const DdlaHandle_t&, const OneStagePlan&, std::size_t*,        \
                                               std::size_t*)
 DDLA_FOR_EACH_TYPE(INST_ONE_STAGE_CHECK)
@@ -348,8 +383,18 @@ void pheevd_one_stage(const DdlaHandle_t& h, char job, char uplo, int n, int nev
                                        nev);
 }
 
-#define INST_NEV(B,T) template void pheevd_one_stage<B,T>(const DdlaHandle_t&,char,char,int,int, \
-    T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
+template <DdlaBackend B, class T>
+void pheevd_one_stage_uplo(const DdlaHandle_t& h, char job, char uplo, int n, int nev,
+                           T* a, const int* da, typename real_type<T>::type* eval,
+                           T* z, const int* dz, int& info) {
+    detail::one_stage_driver<B,T>(h, job, uplo, n, a, da, eval, z, dz, info, nullptr, nev, true);
+}
+
+#define INST_NEV(B,T) \
+    template void pheevd_one_stage<B,T>(const DdlaHandle_t&,char,char,int,int, \
+        T*,const int*,typename real_type<T>::type*,T*,const int*,int&); \
+    template void pheevd_one_stage_uplo<B,T>(const DdlaHandle_t&,char,char,int,int, \
+        T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
 DDLA_FOR_EACH_BACKEND_TYPE(INST_NEV)
 #undef INST_NEV
 

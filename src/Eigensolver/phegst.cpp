@@ -100,21 +100,6 @@ void congruence_solve_workspace_size(const DdlaHandle_t& h,char uplo,int n,
     *backend=std::max(*backend,b);*host=std::max(*host,s);
 }
 template<class T>
-std::array<std::size_t,2> congruence_staging_bytes(const DdlaHandle_t& h,
-    const spectral_impl::HermitianPlan& p,const int* a,const int* factor)
-{
-    std::array<std::size_t,2> bytes{};
-    if(!p.n || p.n<=p.nb || p.backend!=DdlaBackend::GPU ||
-       h->communication()!=DdlaCommunication::HostStagedMPI)return bytes;
-    std::size_t pack=0,local=0,unpack=0,diagonal=0,send=0,receive=0;
-    spectral_impl::pherm_complete_geometry(p,pack,local,unpack,diagonal,send,receive);
-    bytes={pblas::communication_bytes(send,sizeof(T)),pblas::communication_bytes(receive,sizeof(T))};
-    const char uplo=p.upper?'U':'L';
-    pblas::staging_max(bytes,ptrtrs_impl::ptrtrs_staging_bytes(h,'L',uplo,uplo=='U'?'C':'N',p.n,p.n,factor,a,sizeof(T)));
-    pblas::staging_max(bytes,ptrtrs_impl::ptrtrs_staging_bytes(h,'R',uplo,uplo=='U'?'N':'C',p.n,p.n,factor,a,sizeof(T)));
-    return bytes;
-}
-template<class T>
 Workspace congruence_workspace_size(const DdlaHandle_t& h,const spectral_impl::HermitianPlan& p,
     const int* a,const int* factor)
 {
@@ -124,7 +109,6 @@ Workspace congruence_workspace_size(const DdlaHandle_t& h,const spectral_impl::H
     std::size_t b=0,s=0;
     spectral_impl::pherm_complete_workspace_size<T>(h,p,0,&b,&s);
     q.backend_bytes=std::max(q.backend_bytes,b);q.host_bytes=std::max(q.host_bytes,s);
-    q.staging_bytes=congruence_staging_bytes<T>(h,p,a,factor);
     return q;
 }
 template<class T>
@@ -184,8 +168,7 @@ void run(const DdlaHandle_t& h,const Plan& p,T* a,const T* factor,
     template Plan check<T>(const DdlaHandle_t&,DdlaBackend,char,int,T*,const int*,const T*,const int*); \
     template Workspace workspace_size<T>(const DdlaHandle_t&,const Plan&); \
     template void congruence_solve_workspace_size<T>(const DdlaHandle_t&,char,int,const int*,const int*,std::size_t*,std::size_t*); \
-    template Workspace congruence_workspace_size<T>(const DdlaHandle_t&,const spectral_impl::HermitianPlan&,const int*,const int*); \
-    template std::array<std::size_t,2> congruence_staging_bytes<T>(const DdlaHandle_t&,const spectral_impl::HermitianPlan&,const int*,const int*)
+    template Workspace congruence_workspace_size<T>(const DdlaHandle_t&,const spectral_impl::HermitianPlan&,const int*,const int*)
 DDLA_FOR_EACH_TYPE(SIZES)
 #undef SIZES
 #define RUNS(B,T) \
@@ -206,7 +189,6 @@ void phegst(const DdlaHandle_t& h,char uplo,int n,T* a,const int* da,const T* fa
     detail::agree_local(h,"phegst workspace",[&] {
         q=hegst_impl::workspace_size<T>(h,p);
         backend.resize(q.backend_bytes);host.resize(q.host_bytes);
-        if(q.staging_bytes[0]||q.staging_bytes[1])h->host_buffers<std::byte>(q.staging_bytes[0],q.staging_bytes[1]);
     });
     hegst_impl::run<Backend,T>(h,p,a,factor,backend.data(),q.backend_bytes,host.data(),q.host_bytes);
 }

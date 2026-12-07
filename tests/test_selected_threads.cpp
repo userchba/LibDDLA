@@ -18,7 +18,7 @@ template<DdlaBackend B> void select_transport(DdlaHandle_t h) {
     if constexpr (B == DdlaBackend::GPU) {
         if (transport != "default") {
             const auto mode = transport == "ccl" ? DdlaCommunication::CCL :
-                transport == "staged" ? DdlaCommunication::HostStagedMPI : DdlaCommunication::MPI;
+                DdlaCommunication::MPI;
             DDLA_CHECK(ddlaSetCommunication(h, mode));
             if (ddlaGetCommunication(h) != mode)
                 throw std::runtime_error("requested GPU transport was not selected");
@@ -99,7 +99,7 @@ template<DdlaBackend B,class R> void run_case(DdlaHandle_t h,const char* kind,in
     probe.active.store(true,std::memory_order_release);
     bool caught_cpp=false,caught_status=false,caught_other=false;
     try {
-        spectral_impl::tridiagonal_rows_run<B,R>(h,p,unused,nullptr,d.data(),e.data(),w.data(),Y.ptr,
+        spectral_impl::tridiagonal_rows_run<B,R>(h,p,unused,nullptr,d.data(),e.data(),w.data(),Y.ptr,nullptr,
             backend.data(),bb,host.data(),hb);
     } catch (const InjectedDotFailure&) {caught_cpp=true;}
       catch (const std::runtime_error& error) {
@@ -169,9 +169,9 @@ int main(int argc,char** argv) {
             else if (!std::strcmp(argv[i],"--blas-threads") && i+1<argc) external=std::stoi(argv[++i]);
             else if (!std::strcmp(argv[i],"--transport") && i+1<argc) {
                 transport=argv[++i];
-                if (transport!="ccl" && transport!="staged" && transport!="mpi")
-                    throw std::invalid_argument("--transport requires ccl|staged|mpi");
-            } else throw std::invalid_argument("usage: test_selected_threads [--threads N] [--blas-threads M] [--transport ccl|staged|mpi], N != M");
+                if (transport!="ccl" && transport!="mpi")
+                    throw std::invalid_argument("--transport requires ccl|mpi");
+            } else throw std::invalid_argument("usage: test_selected_threads [--threads N] [--blas-threads M] [--transport ccl|mpi], N != M");
         }
         if (provided<MPI_THREAD_FUNNELED || requested<1 || requested>8 || external<1 || external>8 ||
             requested==external || ranks>17) throw std::invalid_argument("invalid thread control or rank count");

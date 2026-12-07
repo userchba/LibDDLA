@@ -10,135 +10,7 @@
 namespace ddla {
 namespace {
 
-#if DDLA_HAS_GPU
-std::size_t message_bytes(std::size_t count, std::size_t width)
-{
-    if (width && count > std::numeric_limits<std::size_t>::max() / width)
-        throw std::length_error("ddla: host communication buffer size overflow");
-    return count * width;
-}
-
-class HostStagedMpiCommunicator final : public Communicator {
-public:
-    DdlaCommunication mode() const noexcept override { return DdlaCommunication::HostStagedMPI; }
-
-    void bcast(const DdlaHandle_t& h, CommScope scope, void* buffer, std::size_t count,
-               MPI_Datatype type, std::size_t width, int root, void* queue) const override
-    {
-        const auto bytes = message_bytes(count, width);
-        auto* host = h->host_buffers<std::byte>(bytes)[0];
-        const auto comm = mpi_comm(h, scope);
-        int rank = 0;
-        MPI_CHECK(MPI_Comm_rank(comm, &rank));
-        if (rank == root) DDLA_CHECK(detail::memcpy_on(h, host, buffer, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Bcast(host, static_cast<int>(count), type, root, comm));
-        DDLA_CHECK(detail::memcpy_on(h, buffer, host, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-    }
-    void send(const DdlaHandle_t& h, CommScope scope, const void* buffer, std::size_t count,
-              MPI_Datatype type, std::size_t width, int peer, void* queue) const override
-    {
-        const auto bytes = message_bytes(count, width);
-        auto* host = h->host_buffers<std::byte>(bytes)[0];
-        DDLA_CHECK(detail::memcpy_on(h, host, buffer, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Send(host, static_cast<int>(count), type, peer, 0, mpi_comm(h, scope)));
-    }
-    void recv(const DdlaHandle_t& h, CommScope scope, void* buffer, std::size_t count,
-              MPI_Datatype type, std::size_t width, int peer, void* queue) const override
-    {
-        const auto bytes = message_bytes(count, width);
-        auto* host = h->host_buffers<std::byte>(bytes)[0];
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Recv(host, static_cast<int>(count), type, peer, 0,
-                           mpi_comm(h, scope), MPI_STATUS_IGNORE));
-        DDLA_CHECK(detail::memcpy_on(h, buffer, host, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-    }
-    void sendrecv(const DdlaHandle_t& h, CommScope scope,
-                  const void* send, std::size_t send_count, int dest,
-                  void* recv, std::size_t recv_count, int source,
-                  MPI_Datatype type, std::size_t width, void* queue) const override
-    {
-        const auto send_bytes = message_bytes(send_count, width);
-        const auto recv_bytes = message_bytes(recv_count, width);
-        auto [hs, hr] = h->host_buffers<std::byte>(send_bytes, recv_bytes);
-        if (send_count) DDLA_CHECK(detail::memcpy_on(h, hs, send, send_bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Sendrecv(hs, static_cast<int>(send_count), type, dest, 0,
-                               hr, static_cast<int>(recv_count), type, source, 0,
-                               mpi_comm(h, scope), MPI_STATUS_IGNORE));
-        if (recv_count) DDLA_CHECK(detail::memcpy_on(h, recv, hr, recv_bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-    }
-    void allreduce(const DdlaHandle_t& h, CommScope scope, const void* send, void* recv,
-                   int count, MPI_Datatype type, std::size_t width, MPI_Op op, void* queue) const override
-    {
-        const auto bytes = message_bytes(count, width);
-        auto [hs, hr] = h->host_buffers<std::byte>(bytes, bytes);
-        DDLA_CHECK(detail::memcpy_on(h, hs, send, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Allreduce(hs, hr, count, type, op, mpi_comm(h, scope)));
-        DDLA_CHECK(detail::memcpy_on(h, recv, hr, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-    }
-    void reduce_sum(const DdlaHandle_t& h, CommScope scope, const void* send, void* recv,
-                    int count, MPI_Datatype type, std::size_t width, int root, void* queue) const override
-    {
-        const auto bytes = message_bytes(count, width);
-        auto [hs, hr] = h->host_buffers<std::byte>(bytes, bytes);
-        DDLA_CHECK(detail::memcpy_on(h, hs, send, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Reduce(hs, hr, count, type, MPI_SUM, root, mpi_comm(h, scope)));
-        const int rank = scope == CommScope::Row ? h->mypcol_ :
-                         scope == CommScope::Col ? h->myprow_ : h->myid;
-        if (rank == root) {
-            DDLA_CHECK(detail::memcpy_on(h, recv, hr, bytes, queue ? queue : h->stream));
-            DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        }
-    }
-    void allgather(const DdlaHandle_t& h, CommScope scope, const void* send, void* recv,
-                   std::size_t count, MPI_Datatype type, std::size_t width, void* queue) const override
-    {
-        const auto comm = mpi_comm(h, scope);
-        int size = 0;
-        MPI_CHECK(MPI_Comm_size(comm, &size));
-        const auto bytes = message_bytes(count, width);
-        const auto total = message_bytes(bytes, size);
-        auto [hs, hr] = h->host_buffers<std::byte>(bytes, total);
-        DDLA_CHECK(detail::memcpy_on(h, hs, send, bytes, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        MPI_CHECK(MPI_Allgather(hs, static_cast<int>(count), type,
-                                hr, static_cast<int>(count), type, comm));
-        DDLA_CHECK(detail::memcpy_on(h, recv, hr, total, queue ? queue : h->stream));
-        DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-    }
-    void alltoallv(const DdlaHandle_t& h, CommScope scope, int nprocs,
-                   const void* send, const int* send_counts, const int* send_displs,
-                   void* recv, const int* recv_counts, const int* recv_displs,
-                   MPI_Datatype type, std::size_t width, void* queue) const override
-    {
-        // Callers pack contiguous regions in peer-rank order.
-        const int send_total = nprocs ? send_displs[nprocs - 1] + send_counts[nprocs - 1] : 0;
-        const int recv_total = nprocs ? recv_displs[nprocs - 1] + recv_counts[nprocs - 1] : 0;
-        const auto send_bytes = message_bytes(send_total, width);
-        const auto recv_bytes = message_bytes(recv_total, width);
-        auto [hs, hr] = h->host_buffers<std::byte>(send_bytes, recv_bytes);
-        if (send_total) {
-            DDLA_CHECK(detail::memcpy_on(h, hs, send, send_bytes, queue ? queue : h->stream));
-            DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        }
-        MPI_CHECK(MPI_Alltoallv(hs, send_counts, send_displs, type,
-                                hr, recv_counts, recv_displs, type, mpi_comm(h, scope)));
-        if (recv_total) {
-            DDLA_CHECK(detail::memcpy_on(h, recv, hr, recv_bytes, queue ? queue : h->stream));
-            DDLA_CHECK(detail::synchronize_on(h, queue ? queue : h->stream));
-        }
-    }
-};
-
-#ifdef DDLA_USE_CCL
+#if DDLA_HAS_GPU && defined(DDLA_USE_CCL)
 bool create_comm(void*& opaque, MPI_Comm group)
 {
     int rank = 0, size = 0;
@@ -318,7 +190,6 @@ public:
     }
 };
 #endif
-#endif
 
 } // namespace
 
@@ -329,10 +200,8 @@ const Communicator* Communicator::get(DdlaBackend backend, DdlaCommunication mod
 #if DDLA_HAS_GPU
     if (backend == DdlaBackend::GPU) {
         static const MpiCommunicator<DdlaBackend::GPU> mpi;
-        static const HostStagedMpiCommunicator staged;
         switch (mode) {
         case DdlaCommunication::MPI: return &mpi;
-        case DdlaCommunication::HostStagedMPI: return &staged;
 #ifdef DDLA_USE_CCL
         case DdlaCommunication::CCL: {
             static const CclCommunicator ccl;

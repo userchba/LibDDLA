@@ -32,8 +32,8 @@ bool two_stage_options_requested()
 
 namespace detail {
 template <DdlaBackend Backend, typename T>
-PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
-                          const int* descA, const int* descZ)
+PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+                          const int* descA, const int* descZ, bool preserve_triangle)
 {
     if (!handle)
         throw std::invalid_argument("pheevd: null handle");
@@ -60,15 +60,25 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
         agreement.mode("pheevd backend", int(Backend));
         agreement.mode("pheevd block", descA ? descA[DDLA_MB_] : -1);
         // Existing automatic thresholds were measured for all vectors.
+        bool cpu_triangle = false;
+        if constexpr (Backend == DdlaBackend::CPU) {
+            if (descA)
+                cpu_triangle = detail::pheevd_cpu_triangle_shape<T>(jobz,uplo,n,nev,descA[DDLA_MB_],
+                    handle->nprows_,handle->npcols_,handle->major);
+        }
         automatic_shape = !selected && (jobz != 'V' || nev == n) && descA && descA[DDLA_MB_] == descA[DDLA_NB_] &&
             descA[DDLA_RSRC_] == 0 && descA[DDLA_CSRC_] == 0 &&
-            detail::pheevd_one_stage_shape<Backend,T>(jobz,n,descA[DDLA_MB_],
-                handle->nprows_,handle->npcols_,handle->major);
-#if !defined(DDLA_USE_CUDA) || !defined(DDLA_USE_CCL)
+            (cpu_triangle || detail::pheevd_one_stage_shape<Backend,T>(jobz,n,descA[DDLA_MB_],
+                handle->nprows_,handle->npcols_,handle->major));
+#if !defined(DDLA_USE_CCL)
         if constexpr (Backend == DdlaBackend::GPU) automatic_shape = false;
 #else
         if constexpr (Backend == DdlaBackend::GPU)
             automatic_shape = automatic_shape && ddlaGetCommunication(handle) == DdlaCommunication::CCL;
+#endif
+#if defined(DDLA_USE_HIP)
+        if constexpr (Backend == DdlaBackend::GPU)
+            automatic_shape = automatic_shape && !preserve_triangle;
 #endif
         // Shape metadata is global; worker budgets, tuning options and devices
         // may differ locally. An ineligible rank requests the conservative route.
@@ -80,7 +90,9 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
             !two_stage_options_requested()) {
             const int threads = detail::ScopedBlasThreads::current();
             if constexpr (Backend == DdlaBackend::CPU) {
-                prefer_one = detail::pheevd_one_stage_cpu_workers(handle->host_threads, threads);
+                prefer_one = cpu_triangle
+                    ? detail::pheevd_hygon_triangle_workers(handle->nprocs,handle->node_ranks,handle->host_threads,threads)
+                    : detail::pheevd_one_stage_cpu_workers(handle->host_threads, threads);
             } else {
                 prefer_one = handle->host_threads == 1 && threads == 1;
 #if defined(DDLA_USE_CUDA) && defined(DDLA_USE_CCL)
@@ -89,6 +101,13 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
                     GPU_CHECK(gpuDeviceGetAttribute(&major, gpuDevAttrComputeCapabilityMajor, handle->local_device));
                     GPU_CHECK(gpuDeviceGetAttribute(&minor, gpuDevAttrComputeCapabilityMinor, handle->local_device));
                     prefer_one = major == 7 && minor == 0;
+                }
+#elif defined(DDLA_USE_HIP) && defined(DDLA_USE_CCL)
+                if (prefer_one) {
+                    hipDeviceProp_t properties{};
+                    GPU_CHECK(hipGetDeviceProperties(&properties,handle->local_device));
+                    const char* arch = properties.gcnArchName;
+                    prefer_one = std::strncmp(arch,"gfx906",6)==0 && (arch[6]=='\0' || arch[6]==':');
                 }
 #endif
             }
@@ -103,7 +122,7 @@ PheevdRoute pheevd_select(const DdlaHandle_t& handle, char jobz, int n, int nev,
     const bool one_stage = mode == 1 || (!mode && prefer_one);
     return one_stage ? PheevdRoute::OneStage : PheevdRoute::TwoStage;
 }
-#define SELECT(B,T) template PheevdRoute pheevd_select<B,T>(const DdlaHandle_t&,char,int,int,const int*,const int*)
+#define SELECT(B,T) template PheevdRoute pheevd_select<B,T>(const DdlaHandle_t&,char,char,int,int,const int*,const int*,bool)
 DDLA_FOR_EACH_BACKEND_TYPE(SELECT)
 #undef SELECT
 } // namespace detail
@@ -114,7 +133,7 @@ void pheevd(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
             T* Z, const int* descZ, int& info)
 {
     info = 0;
-    const auto route=detail::pheevd_select<Backend,T>(handle,jobz,n,nev,descA,descZ);
+    const auto route=detail::pheevd_select<Backend,T>(handle,jobz,uplo,n,nev,descA,descZ);
     if (route==detail::PheevdRoute::Local)
         detail::pheevd_local<Backend,T>(handle,jobz,uplo,n,nev,A,descA,w,Z,descZ,info);
     else if (route==detail::PheevdRoute::OneStage)
@@ -123,8 +142,24 @@ void pheevd(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
         pheevd_two_stage<Backend,T>(handle,jobz,uplo,n,nev,A,descA,w,Z,descZ,info);
 }
 
+template <DdlaBackend Backend, typename T>
+void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+                 T* A, const int* descA, typename real_type<T>::type* w,
+                 T* Z, const int* descZ, int& info)
+{
+    info = 0;
+    const auto route = detail::pheevd_select<Backend, T>(handle, jobz, uplo, n, nev, descA, descZ, true);
+    if (route == detail::PheevdRoute::Local)
+        detail::pheevd_local_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+    else if (route == detail::PheevdRoute::OneStage)
+        pheevd_one_stage_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+    else
+        pheevd_two_stage_uplo<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info);
+}
+
 #define INST_NEV(B,T) template void pheevd<B,T>(const DdlaHandle_t&,char,char,int,int, \
-    T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
+    T*,const int*,typename real_type<T>::type*,T*,const int*,int&); \
+    template void pheevd_uplo<B,T>(const DdlaHandle_t&,char,char,int,int,T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
 DDLA_FOR_EACH_BACKEND_TYPE(INST_NEV)
 #undef INST_NEV
 

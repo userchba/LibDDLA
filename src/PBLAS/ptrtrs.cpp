@@ -113,30 +113,6 @@ void ptrtrs_workspace_size(const DdlaHandle_t& handle, char side, char trans, in
     *backend_bytes += transport_bytes;
 }
 
-std::array<std::size_t,2> ptrtrs_staging_bytes(const DdlaHandle_t& h,
-    char side,char uplo,char trans,int m,int n,const int* da,const int* db,std::size_t scalar_bytes)
-{
-    std::array<std::size_t,2> bytes{};
-    if(h->backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI ||
-       !m || !n || h->nprocs==1)return bytes;
-    const bool left=side=='L';
-    const int order=left?m:n,nb=da[DDLA_MB_];
-    for(int start=0;start<order;) {
-        const int width=std::min(nb,order-start);
-        const int owner=indxg2p(start,nb,da[left?DDLA_RSRC_:DDLA_CSRC_],
-            left?h->nprows_:h->npcols_);
-        if((left?h->myprow_:h->mypcol_)==owner)
-            bytes[0]=std::max(bytes[0],pblas::communication_bytes(std::size_t(width)*width,scalar_bytes));
-        pblas::staging_max(bytes,pblas::broadcast_staging_bytes(h,!left,
-            left?width:m,left?n:width,left?start:0,left?0:start,db,scalar_bytes));
-        const auto panel=solve_panel(side,uplo,trans,order,start,width);
-        pblas::staging_max(bytes,pblas::panel_staging_bytes(h,left,trans,
-            panel.m,panel.n,panel.i,panel.j,da,da,scalar_bytes));
-        start+=width;
-    }
-    return bytes;
-}
-
 // Component 3.
 template <DdlaBackend Backend, typename T>
 void ptrtrs_run(const DdlaHandle_t& handle,
@@ -211,7 +187,7 @@ void ptrtrs_run(const DdlaHandle_t& handle,
             }
 
             // Share the solved B row/column, then pack the corresponding panel
-            // of op(A). solve_panel also supplies the host-staging prediction.
+            // of op(A).
             pblas::broadcast_panel<Backend, T>(handle, !left,
                 left ? width : m, left ? n : width, B, left ? k : 0, left ? 0 : k,
                 array_descB, block_B);
@@ -263,9 +239,6 @@ void ptrtrs(
                                               &backend_bytes, &host_bytes);
         backend_work.resize(backend_bytes);
         host_work.resize(host_bytes);
-        const auto staged=ptrtrs_impl::ptrtrs_staging_bytes(handle,side,uplo,trans,m,n,
-            array_descA,array_descB,sizeof(T));
-        if(staged[0] || staged[1])handle->host_buffers<std::byte>(staged[0],staged[1]);
     };
     if (handle->nprocs > 1)
         detail::agree_local(handle, "ptrtrs workspace preparation", prepare);

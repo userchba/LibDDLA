@@ -11,24 +11,46 @@ template<class T>int choice(char job,int n,int nb,int band,bool explicit_band,in
 }
 void local_policy() {
     auto check=[](bool ok){if(!ok)throw std::runtime_error("measured pheevd policy boundary");};
+    check(!detail::pheevd_hygon_triangle_workers(15,15,2,0));
+    check(!detail::pheevd_hygon_triangle_workers(15,15,2,1));
+    check(!detail::pheevd_hygon_triangle_workers(30,15,1,1));
     // Public method boundaries are independent of the two-stage HH policy below.
     const auto method = [&](auto scalar) {
         using T=decltype(scalar);
         for(char job:{'N','V'})for(int n:{-1,0,1,511,512,1023,1024,1025,1535,1536,1537,
-                                         2048,3071,3072,3073,4095,4096,4097,6144,8192,16383,16384,16385,32768}) {
+                                         2048,3071,3072,3073,4095,4096,4097,4999,5000,5001,6144,8192,10000,10001,16383,16384,16385,32768}) {
             bool expected=false;
             if constexpr(std::is_same_v<T,float>)expected=job=='V'&&n>=4096&&n<=16384;
             else if constexpr(std::is_same_v<T,double>)expected=job=='V'&&n>=3072&&n<=16384;
             else if constexpr(std::is_same_v<T,std::complex<float>>)
                 expected=n>=(job=='N'?1536:1024)&&n<=16384;
             else expected=n>=1024&&n<=16384;
+#if defined(DDLA_USE_HIP)
+            expected = job=='V' && n<=10000 &&
+                ((std::is_same_v<T,std::complex<double>> && n>=2048) ||
+                 (std::is_same_v<T,double> && n>=5000));
+            check((detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,2,'R')==expected));
+            check((!detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,4,'R')));
+#else
             check((detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,4,'R')==expected));
+#endif
             for(int block:{1,32,64,128})for(auto grid:{std::pair<int,int>{1,1},{2,2},{1,8},{6,8}})
                 check((detail::pheevd_one_stage_shape<DdlaBackend::CPU,T>(job,n,block,grid.first,grid.second,'R')==
                        (job=='V'&&n>=1&&n<(grid.first*grid.second==1?4096:2048))));
             check((!detail::pheevd_one_stage_shape<DdlaBackend::CPU,T>(job,n,64,2,2,'C')));
             check((!detail::pheevd_one_stage_shape<DdlaBackend::CPU,T>(job,n,0,2,2,'R')));
             check((!detail::pheevd_one_stage_shape<DdlaBackend::CPU,T>(job,n,64,0,2,'R')));
+            const bool triangle = job=='V' && n>=5000 && n<=10000;
+            const bool real = std::is_same_v<T,double>, complex = std::is_same_v<T,std::complex<double>>;
+            check(detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n,64,3,5,'R') == (triangle && (real || complex)));
+            check(detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n,32,3,5,'R') == (triangle && real));
+            check(!detail::pheevd_cpu_triangle_shape<T>(job,'L',n,n,32,3,5,'R'));
+            for (auto grid : {std::pair<int,int>{5,6}, {3,10}})
+                check(detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n,64,grid.first,grid.second,'R') == (triangle && complex));
+            check(!detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n,64,2,3,'R'));
+            check(!detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n,128,3,5,'R'));
+            check(!detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n,64,3,5,'C'));
+            check(!detail::pheevd_cpu_triangle_shape<T>(job,'U',n,n-1,64,3,5,'R'));
             for(int block:{0,32,128})check((!detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,block,2,4,'R')));
             check((!detail::pheevd_one_stage_shape<DdlaBackend::GPU,T>(job,n,64,2,4,'C')));
             for(auto grid:{std::pair<int,int>{1,8},{4,2},{8,1},{1,1},{0,4}})

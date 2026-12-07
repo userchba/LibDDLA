@@ -29,8 +29,8 @@ template <> inline MPI_Datatype mpi_datatype<std::complex<float>>() { return MPI
 template <> inline MPI_Datatype mpi_datatype<std::complex<double>>() { return MPI_CXX_DOUBLE_COMPLEX; }
 
 #if DDLA_HAS_GPU
-// Device packing kernels also produce thrust complex panels. Host staging
-// preserves their two-real layout, so MPI uses the matching complex type.
+// Device packing kernels produce thrust complex panels with the same
+// two-real layout as the matching MPI complex type.
 template <> inline MPI_Datatype mpi_datatype<thrust::complex<float>>() {
     static_assert(sizeof(thrust::complex<float>) == sizeof(std::complex<float>));
     return MPI_CXX_FLOAT_COMPLEX;

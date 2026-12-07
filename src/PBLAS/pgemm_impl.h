@@ -71,21 +71,12 @@ void pgemm_workspace_size(const DdlaHandle_t& h, Algorithm algorithm, int panel_
                           const int* da, const int* db, const int* dc,
                           std::size_t* backend_bytes, std::size_t* host_bytes);
 
-// Exact two-slot HostStagedMPI high water for the selected branch. Pure
-// descriptor geometry, no allocation or collectives; CPU/CCL/MPI return zero.
-std::array<std::size_t,2> pgemm_staging_bytes(const DdlaHandle_t& h,Algorithm algorithm,
-    bool product,char ta,char tb,int m,int n,int k,bool beta_is_nonzero,
-    const int* da,const int* db,const int* dc,
-    std::size_t a_bytes,std::size_t b_bytes,std::size_t c_bytes);
-
 // Component 3: C := alpha*op(A)*op(B) + beta*C. No geometry validation or algorithm
 // allocation. GPU SUMMA transports on stream_data and computes on stream;
 // prepared input/ready/reuse events protect operands and the two panel slots.
 // Both touched queues are retired before SUMMA returns or rethrows. Existing
 // vendor initialization may still require warm-up before strict allocation
-// measurements. HostStagedMPI raw borrowers must reserve pgemm_staging_bytes
-// in their owning preparation (or accept legacy on-demand cache growth).
-// Public PGEMM reserves under its existing preparation agreement. GPU products
+// measurements. GPU products
 // require no active CCL group, as agreed by the checker; raw callers
 // must preserve that collective precondition. Zero-product no-ops need no events.
 template <DdlaBackend Backend, typename T, typename TA = T, typename TB = T>
@@ -114,9 +105,6 @@ void stationary_workspace_size(const DdlaHandle_t& h, bool keep_a, char ta, char
                                const int* da, const int* db, const int* dc,
                                std::size_t* backend_bytes, std::size_t* host_bytes);
 
-std::array<std::size_t,2> stationary_staging_bytes(const DdlaHandle_t& h,bool keep_a,
-    char ta,char tb,int m,int n,int k,bool beta_is_nonzero,
-    const int* da,const int* db,const int* dc,std::size_t thin_bytes,std::size_t result_bytes);
 
 template <DdlaBackend Backend, typename T, typename TA = T, typename TB = T>
 void stationary_run(const DdlaHandle_t& h, bool keep_a, char ta, char tb,

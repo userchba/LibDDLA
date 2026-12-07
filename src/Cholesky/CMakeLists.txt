@@ -3,8 +3,11 @@
 # GPU kernel next to its CPU arm (plain C++ in a CPU-only build) and switches
 # LANGUAGE under CUDA/HIP.
 target_sources(ddla_lib PRIVATE
+    potri.cpp
+    ppotri.cpp
     potrf.cpp
     ppotrf.cpp
+    ppstrf.cpp
     potrf_bottom_right.cpp
     potrf_bottom_right_transform.cpp
     ppotrf_bottom_right.cpp

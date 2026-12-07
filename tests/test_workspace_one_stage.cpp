@@ -2,7 +2,9 @@
 #include "ddla_stream.h"
 #include "eig_test_common.h"
 #include "workspace_test_common.h"
+#include "matrix_transfer.h"
 #include "Eigensolver/one_stage/one_stage_workspace.h"
+#include "Eigensolver/one_stage/phetrd_cpu_avx2.h"
 #include <array>
 #include <cstring>
 #include <limits>
@@ -11,8 +13,8 @@
 
 using namespace api_grid_test;
 namespace {
-bool no_scratch(const workspace_test::Snapshot& s,bool allow_host_growth=false)
-{return !s.ddla_alloc&&!s.ddla_free&&!s.pinned_alloc&&!s.raw_gpu_alloc&&(allow_host_growth||!s.host_new)&&!s.vendor_query&&!s.resource_setup;}
+bool no_scratch(const workspace_test::Snapshot& s)
+{return !s.ddla_alloc&&!s.ddla_free&&!s.pinned_alloc&&!s.raw_gpu_alloc&&!s.host_new&&!s.vendor_query&&!s.resource_setup;}
 bool pure(const workspace_test::Snapshot& s)
 {return no_scratch(s)&&!s.copies&&!s.launches&&!s.syncs&&!s.collectives;}
 // Exactly the sized backend and host bytes, between 256-byte canaries.
@@ -52,7 +54,7 @@ template<class T>T entry(int i,int j,int salt,bool diagonal)
     else {const R im=R((lo*5+hi*3+salt)%11-5)/R(90);return i<j?T(re,im):T(re,-im);}
 }
 template<DdlaBackend B,class T>
-void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tight=false,int nb=4)
+void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tight=false,int nb=4,bool fused_upper=false)
 {
     using R=typename real_type<T>::type;
     int da[DDLA_DLEN_],dz[DDLA_DLEN_];
@@ -76,13 +78,22 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
     auto before=input(0,false);upload(h,a.ptr,before);
     std::vector<T> output(local_size(h,dz),sentinel);upload(h,z.ptr,output);
     T* target=alias?a.ptr:z.ptr;const int* target_desc=alias?da:dz;
-    const auto p=spectral_impl::one_stage_check<T>(h,B,job,uplo,n,a.ptr,da,eigenvalues.data(),
-        job=='V'?target:nullptr,job=='V'?target_desc:nullptr,n);
+    auto p=spectral_impl::one_stage_check<T>(h,B,job,uplo,n,a.ptr,da,eigenvalues.data(),
+        job=='V'?target:nullptr,job=='V'?target_desc:nullptr,n,fused_upper);
+    if (fused_upper) p.fused_upper_av=true;
     if(n&&job=='V'){
         const detail::RowShare rows(n,h->nprocs);
         require_close(h,"one-stage default uses tightly packed row D&C",
             p.vectors.n==n&&p.vectors.ldy==std::max(1,rows.count(h->myid))&&
             p.vectors.borrow_q2==(rows.count(h->myid)>0)?0:1,0);
+        const std::size_t capacity = std::size_t(ddla_test::m_loc(h,dz)) * ddla_test::n_loc(h,dz) * (sizeof(T)/sizeof(R));
+        const std::size_t slab = std::size_t(rows.count(h->myid)) * n;
+        const bool borrow = B == DdlaBackend::GPU && tight && !alias && slab && capacity >= slab;
+        require_close(h,"one-stage borrows Q only from a fitting compact output",p.vectors.borrow_q == borrow ? 0 : 1,0);
+        const bool strip = B==DdlaBackend::GPU && tight && !alias && slab && !borrow &&
+            p.vectors.ranks>1 && spectral_impl::pstedc_leaves(p.vectors)>1 &&
+            capacity>=std::size_t(n)*p.vectors.strip;
+        require_close(h,"one-stage borrows a fitting merge strip",p.vectors.borrow_strip==strip?0:1,0);
     }
     MPI_Barrier(h->comm);bool one=true;
     if(h->myid==0){
@@ -104,9 +115,7 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
         spectral_impl::one_stage_run<B,T>(h,p,resources,a.ptr,eigenvalues.data(),job=='V'?target:nullptr,info,nullptr,
             owner.backend(),backend_bytes,owner.host(),host_bytes);
         const auto snapshot=scope.finish();
-        const bool allow_host_growth=B==DdlaBackend::GPU &&
-            ddlaGetCommunication(h)==DdlaCommunication::HostStagedMPI && pass==0;
-        require_close(h,"one-stage run reuses algorithm scratch and warm communication storage",no_scratch(snapshot,allow_host_growth)?0:1,0);
+        require_close(h,"one-stage run reuses algorithm scratch",no_scratch(snapshot)?0:1,0);
         require_close(h,"one-stage info",info,0);check_ddla_sync(h);owner.verify();
         const auto result=download(h,job=='V'?target:a.ptr,job=='V'?local_size(h,target_desc):before.size());
         const auto changed_input=download(h,a.ptr,before.size());
@@ -145,6 +154,56 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
                 (std::max(1,n)*std::numeric_limits<R>::epsilon())));
             require_close(h,"one-stage diagonal eigenvalues",error,50);
         }
+    }
+}
+// The last scatter pack is an unpadded number of reals. A following alias
+// tile must fit at the next aligned address in an exactly queried arena.
+template<DdlaBackend B> void selected_alias_alignment(DdlaHandle_t h) {
+    if(h->nprocs==1)return;
+    constexpr int n=137, nev=101, nb=4;
+    int d[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(d,h,n,n,nb,nb,0,0));
+    d[DDLA_LLD_]+=3;
+    DeviceBuffer<double> a(h,local_size(h,d));
+    const auto input=make_local<double>(h,d,[](int i,int j) {
+        return i>j?std::numeric_limits<double>::quiet_NaN():(i==j?double(i+1):0.);
+    });
+    std::array<double,n> values{};
+    const char* original=std::getenv("DDLA_EIG_TRIDIAGONAL");
+    const std::string previous=original?original:"";
+    const bool restore=original!=nullptr;
+    setenv("DDLA_EIG_TRIDIAGONAL","selected",1);
+    const auto p=spectral_impl::one_stage_check<double>(h,B,'V','U',n,a.ptr,d,values.data(),a.ptr,d,nev);
+    if(restore)setenv("DDLA_EIG_TRIDIAGONAL",previous.c_str(),1);
+    else unsetenv("DDLA_EIG_TRIDIAGONAL");
+    std::size_t backend=0,host=0,scatter=0,peer_metadata=0;
+    spectral_impl::one_stage_workspace_size<double>(h,p,&backend,&host);
+    matrix_impl::scatter_rows_workspace_size<double>(h,n,false,&scatter,&peer_metadata,nev);
+    const auto rows=detail::padded_bytes<double>(std::size_t(p.vectors.ldy)*nev);
+    const auto late=p.saved_elements?detail::padded_bytes<char>(rows+scatter)+
+        detail::padded_bytes<double>(p.saved_elements):rows+scatter;
+    require_close(h,"selected alias reserves complete scatter and aligned tile",
+        p.selected_plan.n==n&&backend>=detail::padded_bytes<double>(n-1)+late?0:1,0);
+    spectral_impl::OneStageResources resources(h,p);
+    for(std::size_t extra:{0,17}) {
+        Guarded scratch(h,backend+extra,host+extra);
+        upload(h,a.ptr,input);
+        int info=-1;
+        spectral_impl::one_stage_run<B,double>(h,p,resources,a.ptr,values.data(),a.ptr,info,nullptr,
+            scratch.backend(),backend+extra,scratch.host(),host+extra);
+        scratch.verify();
+        const auto result=download(h,a.ptr,input.size());
+        double error=info==0?0.:INFINITY;
+        for(int i=0;i<n;++i)error=std::max(error,workspace_test::finite_error(std::abs(values[i]-(i+1))));
+        for(int j=0;j<ddla_test::n_loc(h,d);++j) {
+            const int gj=indx_l2g_c(d,h,j);
+            if(gj>=nev)continue;
+            for(int i=0;i<ddla_test::m_loc(h,d);++i) {
+                const double magnitude=std::abs(result[i+std::size_t(j)*d[DDLA_LLD_]]);
+                error=std::max(error,workspace_test::finite_error(std::abs(magnitude-(indx_l2g_r(d,h,i)==gj))));
+            }
+        }
+        require_close(h,"selected alias eigenpairs with exact and extra workspace",error,1.e-11);
     }
 }
 template<DdlaBackend B,class T>void cases(DdlaHandle_t h)
@@ -188,8 +247,21 @@ void cache_policy(DdlaHandle_t h)
 template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,char major)
 {
     DdlaHandle_t h=nullptr;ddlaInit(h,B);ddlaSet(h,comm,pr,pc,major);
+    selected_alias_alignment<B>(h);
     cases<B,float>(h);cases<B,double>(h);cases<B,std::complex<float>>(h);cases<B,std::complex<double>>(h);
     exercise<B,double>(h,'U','V',37,false,true);
+    if constexpr (B==DdlaBackend::CPU) {
+        // Odd blocks exercise scalar tails with exact guarded workspace.
+        if (pr!=pc && major=='R' && detail::upper_triangle_avx2_available())
+            exercise<B,double>(h,'U','V',67,false,false,7,true);
+    }
+    if constexpr (B==DdlaBackend::GPU) {
+        if (pr==2 && pc==2 && major=='R' && !std::getenv("DDLA_EIG_DC_STRIP")) {
+            setenv("DDLA_EIG_DC_STRIP","16",1);
+            exercise<B,double>(h,'U','V',149,false,true);
+            unsetenv("DDLA_EIG_DC_STRIP");
+        }
+    }
     exercise<B,std::complex<double>>(h,'L','V',137);
     for(char uplo:{'U','L'})
         exercise<B,std::complex<double>>(h,uplo,'V',139,false,false,129);

@@ -234,7 +234,7 @@ void protected_triangle(DdlaHandle_t h,char side,char u) {
 }
 #endif
 
-// Broadcast must accept undefined receive storage, including the host tunnel.
+// Broadcast must accept undefined receive storage.
 template <DdlaBackend Backend,typename T>
 void uninitialized_broadcast(DdlaHandle_t h) {
     for(auto scope:{CommScope::Grid,CommScope::Row,CommScope::Col}) {

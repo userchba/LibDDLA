@@ -1,18 +1,18 @@
 #ifndef DDLA_HB2ST_HOUSEHOLDER_PAIRED_FMA_H
 #define DDLA_HB2ST_HOUSEHOLDER_PAIRED_FMA_H
 
-#include "hb2st_householder_paired.h"
+#include "hb2st_householder_simd.h"
 #include <cmath>
 #include <cstdint>
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
 #include <immintrin.h>
 #define DDLA_HH_FMA_X86 1
-#define DDLA_HH_FMA_INLINE __attribute__((target("avx512f,fma"),always_inline)) inline
+#define DDLA_HH_FMA_INLINE __attribute__((target(DDLA_HH_NATIVE_TARGET),always_inline)) inline
 #if defined(__GNUC__) && !defined(__clang__)
-#define DDLA_HH_FMA_ENTRY __attribute__((target("avx512f,fma"),noinline,noclone,used))
+#define DDLA_HH_FMA_ENTRY __attribute__((target(DDLA_HH_NATIVE_TARGET),noinline,noclone,used))
 #else
-#define DDLA_HH_FMA_ENTRY __attribute__((target("avx512f,fma"),noinline,used))
+#define DDLA_HH_FMA_ENTRY __attribute__((target(DDLA_HH_NATIVE_TARGET),noinline,used))
 #endif
 #else
 #define DDLA_HH_FMA_X86 0
@@ -25,7 +25,7 @@
 #define DDLA_HH_FMA_RESTRICT
 #endif
 
-namespace ddla { namespace detail { namespace hhpair_fma {
+namespace ddla { namespace detail { DDLA_HH_NATIVE_BEGIN namespace hhpair_fma {
 namespace strict = hhpair;
 template<class T> using real_t = strict::real_t<T>;
 template<class T> using PanelView = strict::PanelView<T>;
@@ -39,8 +39,12 @@ enum class Strategy { Chain, Independent };
 
 inline bool supported() noexcept {
 #if DDLA_HH_FMA_X86
+#ifdef DDLA_HH_COMPILE_AVX2
+    return hh_avx2_supported();
+#else
     static const bool available = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("fma");
     return available;
+#endif
 #else
     return false;
 #endif
@@ -99,8 +103,50 @@ template<class R> struct ModelOps {
 };
 
 #if DDLA_HH_FMA_X86
-template<class R> struct Avx512Ops;
-template<> struct Avx512Ops<float> {
+template<class R> struct NativeOps;
+#ifdef DDLA_HH_COMPILE_AVX2
+template<> struct NativeOps<float> {
+    using V=__m256;
+    static constexpr int lanes=8;
+    static DDLA_HH_FMA_INLINE __m256i mask(std::uint32_t m) noexcept {
+        return _mm256_setr_epi32(-int((m>>0)&1),-int((m>>1)&1),-int((m>>2)&1),-int((m>>3)&1),-int((m>>4)&1),-int((m>>5)&1),-int((m>>6)&1),-int((m>>7)&1));
+    }
+    static DDLA_HH_FMA_INLINE V load(const float* x,std::uint32_t m) noexcept {
+        return m==((1u<<lanes)-1)?_mm256_loadu_ps(x):_mm256_maskload_ps(x,mask(m));
+    }
+    static DDLA_HH_FMA_INLINE void store(float* x,std::uint32_t m,V v) noexcept {
+        if(m==((1u<<lanes)-1))_mm256_storeu_ps(x,v);else _mm256_maskstore_ps(x,mask(m),v);
+    }
+    static DDLA_HH_FMA_INLINE V zero() noexcept { return _mm256_setzero_ps(); }
+    static DDLA_HH_FMA_INLINE V set(float x) noexcept { return _mm256_set1_ps(x); }
+    static DDLA_HH_FMA_INLINE V add(V a,V b) noexcept {return _mm256_add_ps(a,b);}
+    static DDLA_HH_FMA_INLINE V sub(V a,V b) noexcept {return _mm256_sub_ps(a,b);}
+    static DDLA_HH_FMA_INLINE V mul(V a,V b) noexcept {return _mm256_mul_ps(a,b);}
+    static DDLA_HH_FMA_INLINE V fmadd(V a,V b,V c) noexcept {return _mm256_fmadd_ps(a,b,c);}
+    static DDLA_HH_FMA_INLINE V fnmadd(V a,V b,V c) noexcept {return _mm256_fnmadd_ps(a,b,c);}
+};
+template<> struct NativeOps<double> {
+    using V=__m256d;
+    static constexpr int lanes=4;
+    static DDLA_HH_FMA_INLINE __m256i mask(std::uint32_t m) noexcept {
+        return _mm256_setr_epi64x(-int((m>>0)&1),-int((m>>1)&1),-int((m>>2)&1),-int((m>>3)&1));
+    }
+    static DDLA_HH_FMA_INLINE V load(const double* x,std::uint32_t m) noexcept {
+        return m==((1u<<lanes)-1)?_mm256_loadu_pd(x):_mm256_maskload_pd(x,mask(m));
+    }
+    static DDLA_HH_FMA_INLINE void store(double* x,std::uint32_t m,V v) noexcept {
+        if(m==((1u<<lanes)-1))_mm256_storeu_pd(x,v);else _mm256_maskstore_pd(x,mask(m),v);
+    }
+    static DDLA_HH_FMA_INLINE V zero() noexcept { return _mm256_setzero_pd(); }
+    static DDLA_HH_FMA_INLINE V set(double x) noexcept { return _mm256_set1_pd(x); }
+    static DDLA_HH_FMA_INLINE V add(V a,V b) noexcept {return _mm256_add_pd(a,b);}
+    static DDLA_HH_FMA_INLINE V sub(V a,V b) noexcept {return _mm256_sub_pd(a,b);}
+    static DDLA_HH_FMA_INLINE V mul(V a,V b) noexcept {return _mm256_mul_pd(a,b);}
+    static DDLA_HH_FMA_INLINE V fmadd(V a,V b,V c) noexcept {return _mm256_fmadd_pd(a,b,c);}
+    static DDLA_HH_FMA_INLINE V fnmadd(V a,V b,V c) noexcept {return _mm256_fnmadd_pd(a,b,c);}
+};
+#else
+template<> struct NativeOps<float> {
     using V = __m512;
     static constexpr int lanes = 16;
     static DDLA_HH_FMA_INLINE V zero() noexcept { return _mm512_setzero_ps(); }
@@ -113,7 +159,7 @@ template<> struct Avx512Ops<float> {
     static DDLA_HH_FMA_INLINE V fmadd(V a,V b,V c) noexcept { return _mm512_fmadd_ps(a,b,c); }
     static DDLA_HH_FMA_INLINE V fnmadd(V a,V b,V c) noexcept { return _mm512_fnmadd_ps(a,b,c); }
 };
-template<> struct Avx512Ops<double> {
+template<> struct NativeOps<double> {
     using V = __m512d;
     static constexpr int lanes = 8;
     static DDLA_HH_FMA_INLINE V zero() noexcept { return _mm512_setzero_pd(); }
@@ -126,6 +172,7 @@ template<> struct Avx512Ops<double> {
     static DDLA_HH_FMA_INLINE V fmadd(V a,V b,V c) noexcept { return _mm512_fmadd_pd(a,b,c); }
     static DDLA_HH_FMA_INLINE V fnmadd(V a,V b,V c) noexcept { return _mm512_fnmadd_pd(a,b,c); }
 };
+#endif
 #endif
 
 template<class T,int W,class B>
@@ -228,6 +275,70 @@ DDLA_HH_FMA_INLINE void one_record(real_t<T>* x,int start,int length,const T* re
     }
 }
 
+
+#ifdef DDLA_HH_COMPILE_AVX2
+// Each set of four accumulators tracks two complex inner products. Interleave
+// two independent sets of columns to reuse each reflector coefficient.
+template<class B> struct PairProducts {
+    typename B::V ar, ai, br, bi;
+};
+
+template<bool Update, class T, int W, class B>
+DDLA_HH_FMA_INLINE void complex_pair_row(real_t<T>* tile, int row, T u, T v, PairProducts<B>* dots) noexcept {
+    const auto vr=B::set(hh::real_part(v)),vi=B::set(strict::imag_part(v));
+    const auto ur=B::set(hh::real_part(u)),ui=B::set(strict::imag_part(u));
+    constexpr std::uint32_t mask=(1u<<B::lanes)-1u;
+    auto* p=tile+std::size_t(row)*W*2;
+    for(int i=0;i<2;++i) {
+        auto& a=dots[i];
+        auto xr=B::load(p+i*B::lanes,mask),xi=B::load(p+W+i*B::lanes,mask);
+        if constexpr(Update) {
+            xr=B::fnmadd(vr,a.ar,xr);xr=B::fmadd(vi,a.ai,xr);
+            xr=B::fnmadd(ur,a.br,xr);xr=B::fmadd(ui,a.bi,xr);
+            xi=B::fnmadd(vr,a.ai,xi);xi=B::fnmadd(vi,a.ar,xi);
+            xi=B::fnmadd(ur,a.bi,xi);xi=B::fnmadd(ui,a.br,xi);
+            B::store(p+i*B::lanes,mask,xr);B::store(p+W+i*B::lanes,mask,xi);
+        } else {
+            a.ar=B::fmadd(vr,xr,a.ar);a.ar=B::fmadd(vi,xi,a.ar);
+            a.ai=B::fmadd(vr,xi,a.ai);a.ai=B::fnmadd(vi,xr,a.ai);
+            a.br=B::fmadd(ur,xr,a.br);a.br=B::fmadd(ui,xi,a.br);
+            a.bi=B::fmadd(ur,xi,a.bi);a.bi=B::fnmadd(ui,xr,a.bi);
+        }
+    }
+}
+
+template<bool Update, class T,int W,class B>
+DDLA_HH_FMA_INLINE void complex_pair_pass(real_t<T>* tile,int lu,int lv,
+                                        const T* u,const T* v,PairProducts<B>* dots) noexcept {
+    // The first two rows include unit entries. Both stored reflector tails
+    // cover each row up to the shorter vector's end.
+    const int span=std::max(lu,lv+1),both=std::min(lu,lv+1);
+    int r=0;
+    for(;r<std::min(span,2);++r)
+        complex_pair_row<Update,T,W,B>(tile,r,r<lu?strict::coefficient(u,r):T(0),r?T(1):T(0),dots);
+    for(;r<both;++r)
+        complex_pair_row<Update,T,W,B>(tile,r,u[r],v[r-1],dots);
+    for(;r<span;++r)
+        complex_pair_row<Update,T,W,B>(tile,r,r<lu?u[r]:T(0),r-1<lv?v[r-1]:T(0),dots);
+}
+
+template<class T,int W,class B>
+DDLA_HH_FMA_INLINE void complex_pair_two_chunks(real_t<T>* x,int lu,int lv,const T* u,const T* v,T g) noexcept {
+    PairProducts<B> dots[2]{};
+    complex_pair_pass<false,T,W,B>(x,lu,lv,u,v,dots);
+    const auto tu=B::set(hh::real_part(u[0])),tv=B::set(hh::real_part(v[0]));
+    const auto gr=B::set(hh::real_part(g)),gi=B::set(strict::imag_part(g));
+    for(auto& a:dots) {
+        a.ar=B::mul(tv,a.ar);a.ai=B::mul(tv,a.ai);
+        a.br=B::fnmadd(gr,a.ar,a.br);a.br=B::fmadd(gi,a.ai,a.br);
+        a.bi=B::fnmadd(gr,a.ai,a.bi);a.bi=B::fnmadd(gi,a.ar,a.bi);
+        a.br=B::mul(tu,a.br);a.bi=B::mul(tu,a.bi);
+    }
+    complex_pair_pass<true,T,W,B>(x,lu,lv,u,v,dots);
+}
+
+#endif
+
 template<class T,int W,Strategy S,class B>
 DDLA_HH_FMA_INLINE void two_records(real_t<T>* x,int lower,int lu,int lv,
                                    const T* u,const T* v,T g,int active) noexcept {
@@ -237,7 +348,14 @@ DDLA_HH_FMA_INLINE void two_records(real_t<T>* x,int lower,int lu,int lv,
     if(tv==R(0)) { one_record<T,W,S,B>(x,lower,lu,u,active); return; }
     if(tu==R(0)) { one_record<T,W,S,B>(x,lower+1,lv,v,active); return; }
     const int span=std::max(lu,lv+1);
-    for(int c=0;c<active;c+=B::lanes) {
+    int c=0;
+#ifdef DDLA_HH_COMPILE_AVX2
+    if constexpr(!is_real<T> && S==Strategy::Chain) {
+        for(;c+2*B::lanes<=active;c+=2*B::lanes)
+            complex_pair_two_chunks<T,W,B>(x+std::size_t(lower)*W*2+c,lu,lv,u,v,g);
+    }
+#endif
+    for(;c<active;c+=B::lanes) {
         const int lanes=std::min(B::lanes,active-c);
         const std::uint32_t mask=(std::uint32_t(1)<<lanes)-1;
         V ar=B::zero(),ai=B::zero(),br=B::zero(),bi=B::zero();
@@ -329,7 +447,10 @@ DDLA_HH_FMA_ENTRY bool apply_impl(real_t<T>* DDLA_HH_FMA_RESTRICT tile,const Pan
 template<class T,int W,Strategy S=Strategy::Independent>
 bool apply_panel(real_t<T>* tile,const PanelView<T>& panel,int active=W) noexcept {
 #if DDLA_HH_FMA_X86
-    if(supported()) return apply_impl<T,W,S,Avx512Ops<real_t<T>>>(tile,panel,active);
+    if(supported()) return apply_impl<T,W,S,NativeOps<real_t<T>>>(tile,panel,active);
+#ifndef DDLA_HH_COMPILE_AVX2
+    if(hh_avx2_supported()) return hh_avx2_pair<T,W>(tile,panel,active,S==Strategy::Chain);
+#endif
 #endif
     return strict::apply_panel<T,W>(tile,panel,active);
 }
@@ -342,7 +463,7 @@ bool apply_model(real_t<T>* tile,const PanelView<T>& panel,int active=W) noexcep
     return apply_impl<T,W,S,ModelOps<real_t<T>>>(tile,panel,active);
 }
 
-}}}
+} DDLA_HH_NATIVE_END }}
 #undef DDLA_HH_FMA_X86
 #undef DDLA_HH_FMA_INLINE
 #undef DDLA_HH_FMA_ENTRY

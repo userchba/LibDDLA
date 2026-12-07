@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 156,
-  "public_concrete_specializations": 558,
+  "public_backend_overloads": 226,
+  "public_concrete_specializations": 786,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -16,7 +16,8 @@
     "sygvd": "src/Eigensolver/hegvd.cpp LOCAL",
     "hegvd": "src/Eigensolver/hegvd.cpp LOCAL",
     "phegst": "src/Eigensolver/phegst.cpp PHEGST_INSTANTIATE",
-    "pheevd_chebyshev": "src/Eigensolver/chebyshev.cpp INSTANTIATE_PUBLIC"
+    "pheevd_chebyshev": "src/Eigensolver/chebyshev.cpp INSTANTIATE_PUBLIC",
+    "matrix_inverse": "src/BLAS/trtri.cpp; src/Cholesky/{potri,ppotri}.cpp; src/PBLAS/ptrtri.cpp; src/LU/pgetri*.cpp"
   },
   "overloads": [
     {
@@ -436,6 +437,41 @@
     },
     {
       "index": 25,
+      "name": "pgemr2d",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB)",
+      "private_signature": "void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 26,
+      "name": "pgemr2d",
+      "header_overload": 1,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle)",
+      "private_signature": "void pgemr2d(const DdlaHandle_t& handle, int m, int n, const T* A, int ia, int ja, const int* descA, T* B, int ib, int jb, const int* descB, const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward",
+      "dispatch_handle": "handle"
+    },
+    {
+      "index": 27,
       "name": "pgetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -452,7 +488,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 26,
+      "index": 28,
       "name": "pgetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -469,7 +505,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 27,
+      "index": 29,
       "name": "pgetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -486,7 +522,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 28,
+      "index": 30,
       "name": "pgetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -503,7 +539,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 29,
+      "index": 31,
       "name": "pgesv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -520,7 +556,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 30,
+      "index": 32,
       "name": "pgesv_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -537,7 +573,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 31,
+      "index": 33,
       "name": "pgetrf_bpiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -554,7 +590,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 32,
+      "index": 34,
       "name": "pgetrs_bpiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -571,7 +607,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 33,
+      "index": 35,
       "name": "pgesv_bpiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -588,7 +624,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 34,
+      "index": 36,
       "name": "pgemm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -605,7 +641,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 35,
+      "index": 37,
       "name": "pgeqrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -622,7 +658,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 36,
+      "index": 38,
       "name": "pgeqrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -639,7 +675,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 37,
+      "index": 39,
       "name": "pbdsdc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -654,7 +690,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 38,
+      "index": 40,
       "name": "pgebrd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -671,7 +707,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 39,
+      "index": 41,
       "name": "pgesvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -688,7 +724,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 40,
+      "index": 42,
       "name": "punmbr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -705,7 +741,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 41,
+      "index": 43,
       "name": "pgeqlf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -722,7 +758,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 42,
+      "index": 44,
       "name": "pgelqf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -739,7 +775,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 43,
+      "index": 45,
       "name": "pgerqf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -756,7 +792,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 44,
+      "index": 46,
       "name": "pgeadd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -773,7 +809,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 45,
+      "index": 47,
       "name": "pdam",
       "header_overload": 0,
       "scalar_parameters": [
@@ -793,7 +829,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 46,
+      "index": 48,
       "name": "ppotrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -810,7 +846,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 47,
+      "index": 49,
       "name": "potrf_bottom_right",
       "header_overload": 0,
       "scalar_parameters": [
@@ -827,7 +863,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 48,
+      "index": 50,
       "name": "ppotrf_bottom_right",
       "header_overload": 0,
       "scalar_parameters": [
@@ -844,7 +880,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 49,
+      "index": 51,
       "name": "ppotrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -861,7 +897,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 50,
+      "index": 52,
       "name": "pposv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -878,7 +914,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 51,
+      "index": 53,
       "name": "gemm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -895,7 +931,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 52,
+      "index": 54,
       "name": "gemm",
       "header_overload": 1,
       "scalar_parameters": [
@@ -910,7 +946,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 53,
+      "index": 55,
       "name": "herk",
       "header_overload": 0,
       "scalar_parameters": [
@@ -927,7 +963,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 54,
+      "index": 56,
       "name": "her2k",
       "header_overload": 0,
       "scalar_parameters": [
@@ -944,7 +980,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 55,
+      "index": 57,
       "name": "hemv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -961,7 +997,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 56,
+      "index": 58,
       "name": "hemm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -978,7 +1014,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 57,
+      "index": 59,
       "name": "hemm",
       "header_overload": 1,
       "scalar_parameters": [
@@ -993,7 +1029,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 58,
+      "index": 60,
       "name": "hemm",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1008,7 +1044,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 59,
+      "index": 61,
       "name": "hemmt",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1025,7 +1061,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 60,
+      "index": 62,
       "name": "hemmt",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1040,7 +1076,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 61,
+      "index": 63,
       "name": "hemmt",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1055,7 +1091,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 62,
+      "index": 64,
       "name": "symmt",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1072,7 +1108,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 63,
+      "index": 65,
       "name": "her2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1089,7 +1125,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 64,
+      "index": 66,
       "name": "gemv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1106,7 +1142,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 65,
+      "index": 67,
       "name": "trmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1123,7 +1159,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 66,
+      "index": 68,
       "name": "nrm2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1140,7 +1176,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 67,
+      "index": 69,
       "name": "dotc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1157,7 +1193,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 68,
+      "index": 70,
       "name": "trsm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1174,7 +1210,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 69,
+      "index": 71,
       "name": "syrk",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1191,7 +1227,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 70,
+      "index": 72,
       "name": "trmm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1208,7 +1244,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 71,
+      "index": 73,
       "name": "trtrm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1225,7 +1261,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 72,
+      "index": 74,
       "name": "gemmBatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1242,7 +1278,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 73,
+      "index": 75,
       "name": "gemmBatched",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1257,7 +1293,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 74,
+      "index": 76,
       "name": "gemmBatched",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1272,7 +1308,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 75,
+      "index": 77,
       "name": "geam",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1289,7 +1325,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 76,
+      "index": 78,
       "name": "gemmVbatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1306,7 +1342,7 @@
       "policy": "cpu_only_rejection_without_backend_symbol"
     },
     {
-      "index": 77,
+      "index": 79,
       "name": "gemmVbatched2s",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1323,7 +1359,7 @@
       "policy": "cpu_only_rejection_without_backend_symbol"
     },
     {
-      "index": 78,
+      "index": 80,
       "name": "gemmVbatched",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1338,7 +1374,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 79,
+      "index": 81,
       "name": "gemmVbatched2s",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1353,7 +1389,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 80,
+      "index": 82,
       "name": "gemmVbatched",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1368,7 +1404,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 81,
+      "index": 83,
       "name": "gemmVbatched2s",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1383,7 +1419,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 82,
+      "index": 84,
       "name": "gemmVbatched2s",
       "header_overload": 3,
       "scalar_parameters": [
@@ -1398,7 +1434,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 83,
+      "index": 85,
       "name": "gemmVbatched2s",
       "header_overload": 4,
       "scalar_parameters": [
@@ -1413,7 +1449,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 84,
+      "index": 86,
       "name": "gemmVbatched2s",
       "header_overload": 5,
       "scalar_parameters": [
@@ -1428,7 +1464,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 85,
+      "index": 87,
       "name": "gemmVbatched2s",
       "header_overload": 6,
       "scalar_parameters": [
@@ -1443,7 +1479,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 86,
+      "index": 88,
       "name": "random_generate",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1460,7 +1496,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 87,
+      "index": 89,
       "name": "write_matrix",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1477,7 +1513,7 @@
       "policy": "handle_stream_writer"
     },
     {
-      "index": 88,
+      "index": 90,
       "name": "scal",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1494,7 +1530,27 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 89,
+      "index": 91,
+      "name": "rscl",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T",
+        "Alpha"
+      ],
+      "public_signature": "void rscl(const DdlaHandle_t& handle, int n, const Alpha& divisor, T* x, int incx)",
+      "private_signature": "void rscl(const DdlaHandle_t& handle, int n, const Alpha& divisor, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "float, float",
+        "double, double",
+        "std::complex<float>, std::complex<float>",
+        "std::complex<double>, std::complex<double>",
+        "std::complex<float>, float",
+        "std::complex<double>, double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 92,
       "name": "scal",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1511,7 +1567,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 90,
+      "index": 93,
       "name": "pscal",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1528,7 +1584,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 91,
+      "index": 94,
       "name": "scalBatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1545,7 +1601,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 92,
+      "index": 95,
       "name": "scal",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1561,7 +1617,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 93,
+      "index": 96,
       "name": "pscal",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1577,7 +1633,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 94,
+      "index": 97,
       "name": "scalBatched",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1593,7 +1649,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 95,
+      "index": 98,
       "name": "axpy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1610,7 +1666,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 96,
+      "index": 99,
       "name": "iamax",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1627,7 +1683,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 97,
+      "index": 100,
       "name": "swap",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1644,7 +1700,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 98,
+      "index": 101,
       "name": "geru",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1661,7 +1717,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 99,
+      "index": 102,
       "name": "gerc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1678,7 +1734,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 100,
+      "index": 103,
       "name": "getrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1695,7 +1751,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 101,
+      "index": 104,
       "name": "potrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1712,7 +1768,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 102,
+      "index": 105,
       "name": "laswp",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1729,7 +1785,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 103,
+      "index": 106,
       "name": "geqrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1746,7 +1802,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 104,
+      "index": 107,
       "name": "gelqf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1763,7 +1819,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 105,
+      "index": 108,
       "name": "gerqf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1780,7 +1836,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 106,
+      "index": 109,
       "name": "larft",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1797,7 +1853,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 107,
+      "index": 110,
       "name": "pgemm",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1812,7 +1868,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 108,
+      "index": 111,
       "name": "pgemm",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1827,7 +1883,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 109,
+      "index": 112,
       "name": "phe2hb",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1844,7 +1900,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 110,
+      "index": 113,
       "name": "punmtr_he2hb",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1861,7 +1917,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 111,
+      "index": 114,
       "name": "herm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1878,7 +1934,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 112,
+      "index": 115,
       "name": "syrm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1895,7 +1951,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 113,
+      "index": 116,
       "name": "psyrm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1912,7 +1968,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 114,
+      "index": 117,
       "name": "pherm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1929,7 +1985,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 115,
+      "index": 118,
       "name": "phetrd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1946,7 +2002,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 116,
+      "index": 119,
       "name": "punmtr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1963,7 +2019,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 117,
+      "index": 120,
       "name": "punmtr",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1980,7 +2036,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 118,
+      "index": 121,
       "name": "gemm",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1995,7 +2051,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 119,
+      "index": 122,
       "name": "stedc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2012,7 +2068,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 120,
+      "index": 123,
       "name": "syevd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2027,7 +2083,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 121,
+      "index": 124,
       "name": "heevd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2042,7 +2098,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 122,
+      "index": 125,
       "name": "hegvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2057,7 +2113,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 123,
+      "index": 126,
       "name": "sygvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2072,7 +2128,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 124,
+      "index": 127,
       "name": "phegst",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2089,7 +2145,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 125,
+      "index": 128,
       "name": "phegvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2106,7 +2162,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 126,
+      "index": 129,
       "name": "pheevd_chebyshev",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2123,7 +2179,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 127,
+      "index": 130,
       "name": "pheevd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2140,7 +2196,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 128,
+      "index": 131,
       "name": "pheevd_two_stage",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2157,7 +2213,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 129,
+      "index": 132,
       "name": "pheevd_one_stage",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2174,7 +2230,58 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 130,
+      "index": 133,
+      "name": "pheevd_uplo",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "private_signature": "void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 134,
+      "name": "pheevd_one_stage_uplo",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "private_signature": "void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 135,
+      "name": "pheevd_two_stage_uplo",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "private_signature": "void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 136,
       "name": "gemmt",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2191,7 +2298,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 131,
+      "index": 137,
       "name": "gemmt",
       "header_overload": 1,
       "scalar_parameters": [
@@ -2206,7 +2313,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 132,
+      "index": 138,
       "name": "gemmt",
       "header_overload": 2,
       "scalar_parameters": [
@@ -2221,7 +2328,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 133,
+      "index": 139,
       "name": "ptrtrm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2238,7 +2345,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 134,
+      "index": 140,
       "name": "sytrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2255,7 +2362,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 135,
+      "index": 141,
       "name": "sytrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2272,7 +2379,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 136,
+      "index": 142,
       "name": "sytrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2289,7 +2396,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 137,
+      "index": 143,
       "name": "sytrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2306,7 +2413,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 138,
+      "index": 144,
       "name": "hetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2323,7 +2430,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 139,
+      "index": 145,
       "name": "hetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2340,7 +2447,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 140,
+      "index": 146,
       "name": "hetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2357,7 +2464,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 141,
+      "index": 147,
       "name": "hetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2374,7 +2481,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 142,
+      "index": 148,
       "name": "psytrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2391,7 +2498,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 143,
+      "index": 149,
       "name": "psytrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2408,7 +2515,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 144,
+      "index": 150,
       "name": "psytrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2425,7 +2532,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 145,
+      "index": 151,
       "name": "psytrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2442,7 +2549,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 146,
+      "index": 152,
       "name": "phetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2459,7 +2566,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 147,
+      "index": 153,
       "name": "phetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2476,7 +2583,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 148,
+      "index": 154,
       "name": "phetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2493,7 +2600,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 149,
+      "index": 155,
       "name": "phetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2510,7 +2617,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 150,
+      "index": 156,
       "name": "ormqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2527,7 +2634,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 151,
+      "index": 157,
       "name": "pormqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2544,7 +2651,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 152,
+      "index": 158,
       "name": "orgqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2561,7 +2668,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 153,
+      "index": 159,
       "name": "porgqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2578,7 +2685,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 154,
+      "index": 160,
       "name": "diag_logdet",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2595,7 +2702,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 155,
+      "index": 161,
       "name": "pdiag_logdet",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2603,6 +2710,1042 @@
       ],
       "public_signature": "void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA, std::complex<typename real_type<T>::type>& result)",
       "private_signature": "void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA, std::complex<typename real_type<T>::type>& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 162,
+      "name": "gbmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void gbmv(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "private_signature": "void gbmv(const DdlaHandle_t& handle, char trans, int m, int n, int kl, int ku, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 163,
+      "name": "ger",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda)",
+      "private_signature": "void ger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 164,
+      "name": "sbmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void sbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "private_signature": "void sbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 165,
+      "name": "spmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void spmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy)",
+      "private_signature": "void spmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 166,
+      "name": "spr",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void spr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A)",
+      "private_signature": "void spr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 167,
+      "name": "spr2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void spr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A)",
+      "private_signature": "void spr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 168,
+      "name": "symv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void symv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "private_signature": "void symv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 169,
+      "name": "syr",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void syr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A, int lda)",
+      "private_signature": "void syr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, T* A, int lda)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 170,
+      "name": "syr2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void syr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda)",
+      "private_signature": "void syr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A, int lda)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 171,
+      "name": "tbmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void tbmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx)",
+      "private_signature": "void tbmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 172,
+      "name": "tbsv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void tbsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx)",
+      "private_signature": "void tbsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 173,
+      "name": "tpmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void tpmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx)",
+      "private_signature": "void tpmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 174,
+      "name": "tpsv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void tpsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx)",
+      "private_signature": "void tpsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* AP, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 175,
+      "name": "trsv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void trsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int lda, T* x, int incx)",
+      "private_signature": "void trsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int lda, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 176,
+      "name": "hbmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void hbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "private_signature": "void hbmv(const DdlaHandle_t& handle, char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx, const T& beta, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 177,
+      "name": "hpmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void hpmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy)",
+      "private_signature": "void hpmv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 178,
+      "name": "her",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void her(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A, int lda)",
+      "private_signature": "void her(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A, int lda)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 179,
+      "name": "hpr",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void hpr(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A)",
+      "private_signature": "void hpr(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 180,
+      "name": "hpr2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void hpr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A)",
+      "private_signature": "void hpr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 181,
+      "name": "gemvBatched",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void gemvBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* const Aarray[], int lda, const T* const xarray[], int incx, const T& beta, T* const yarray[], int incy, int batchCount)",
+      "private_signature": "void gemvBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* const Aarray[], int lda, const T* const xarray[], int incx, const T& beta, T* const yarray[], int incy, int batchCount)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 182,
+      "name": "gemvStridedBatched",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void gemvStridedBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int lda, long long strideA, const T* x, int incx, long long stridex, const T& beta, T* y, int incy, long long stridey, int batchCount)",
+      "private_signature": "void gemvStridedBatched(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int lda, long long strideA, const T* x, int incx, long long stridex, const T& beta, T* y, int incy, long long stridey, int batchCount)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 183,
+      "name": "pgemv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgemv(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void pgemv(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 184,
+      "name": "psymv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void psymv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void psymv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 185,
+      "name": "phemv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void phemv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void phemv(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* A, int ia, int ja, const int* descA, const T* x, int ix, int jx, const int* descX, int incx, const T& beta, T* y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 186,
+      "name": "ptrmv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ptrmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx)",
+      "private_signature": "void ptrmv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 187,
+      "name": "ptrsv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ptrsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx)",
+      "private_signature": "void ptrsv(const DdlaHandle_t& handle, char uplo, char trans, char diag, int n, const T* A, int ia, int ja, const int* descA, T* x, int ix, int jx, const int* descX, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 188,
+      "name": "pger",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void pger(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 189,
+      "name": "pgeru",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgeru(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void pgeru(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 190,
+      "name": "pgerc",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgerc(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void pgerc(const DdlaHandle_t& handle, int m, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 191,
+      "name": "psyr",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void psyr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void psyr(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 192,
+      "name": "pher",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pher(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void pher(const DdlaHandle_t& handle, char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int ix, int jx, const int* descX, int incx, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 193,
+      "name": "psyr2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void psyr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void psyr2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 194,
+      "name": "pher2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pher2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "private_signature": "void pher2(const DdlaHandle_t& handle, char uplo, int n, const T& alpha, const T* x, int ix, int jx, const int* descX, int incx, const T* y, int iy, int jy, const int* descY, int incy, T* A, int ia, int ja, const int* descA)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 195,
+      "name": "copy",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy)",
+      "private_signature": "void copy(const DdlaHandle_t& handle, int n, const T* x, int incx, T* y, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>",
+        "int"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 196,
+      "name": "asum",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void asum(const DdlaHandle_t& handle, int n, const T* x, int incx, typename real_type<T>::type* result)",
+      "private_signature": "void asum(const DdlaHandle_t& handle, int n, const T* x, int incx, typename real_type<T>::type* result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 197,
+      "name": "iamin",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result)",
+      "private_signature": "void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 198,
+      "name": "dotu",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx, const T* y, int incy, T* result)",
+      "private_signature": "void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx, const T* y, int incy, T* result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 199,
+      "name": "rot",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const typename real_type<T>::type& c, const T& s)",
+      "private_signature": "void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const typename real_type<T>::type& c, const T& s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 200,
+      "name": "rotm",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const T* param)",
+      "private_signature": "void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy, const T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 201,
+      "name": "rotg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rotg(const DdlaHandle_t& handle, T* a, T* b, typename real_type<T>::type* c, T* s)",
+      "private_signature": "void rotg(const DdlaHandle_t& handle, T* a, T* b, typename real_type<T>::type* c, T* s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 202,
+      "name": "rotmg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* param)",
+      "private_signature": "void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1, const T* y1, T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 203,
+      "name": "scal",
+      "header_overload": 3,
+      "scalar_parameters": [
+        "T",
+        "Alpha"
+      ],
+      "public_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx)",
+      "private_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx)",
+      "supported_scalar_arguments": [
+        "std::complex<float>, float",
+        "std::complex<double>, double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 204,
+      "name": "pamax",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pamax(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "private_signature": "void pamax(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 205,
+      "name": "pamin",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pamin(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "private_signature": "void pamin(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T& value, int& index)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 206,
+      "name": "pasum",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pasum(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "private_signature": "void pasum(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 207,
+      "name": "pnrm2",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pnrm2(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "private_signature": "void pnrm2(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, typename real_type<T>::type& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 208,
+      "name": "pdot",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "private_signature": "void pdot(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 209,
+      "name": "pdotu",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pdotu(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "private_signature": "void pdotu(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 210,
+      "name": "pdotc",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pdotc(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "private_signature": "void pdotc(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, const T* Y, int iy, int jy, const int* descY, int incy, T& result)",
+      "supported_scalar_arguments": [
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 211,
+      "name": "pcopy",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pcopy(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void pcopy(const DdlaHandle_t& handle, int n, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>",
+        "int"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 212,
+      "name": "paxpy",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void paxpy(const DdlaHandle_t& handle, int n, const T& alpha, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "private_signature": "void paxpy(const DdlaHandle_t& handle, int n, const T& alpha, const T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 213,
+      "name": "pscal",
+      "header_overload": 2,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pscal(const DdlaHandle_t& handle, int n, const T& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "private_signature": "void pscal(const DdlaHandle_t& handle, int n, const T& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 214,
+      "name": "pscal",
+      "header_overload": 3,
+      "scalar_parameters": [
+        "T",
+        "Alpha"
+      ],
+      "public_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "private_signature": "typename std::enable_if< std::is_same<T, std::complex<Alpha>>::value, void >::type pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* X, int ix, int jx, const int* descX, int incx)",
+      "supported_scalar_arguments": [
+        "std::complex<float>, float",
+        "std::complex<double>, double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 215,
+      "name": "prot",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void prot(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const typename real_type<T>::type& c, const T& s)",
+      "private_signature": "void prot(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const typename real_type<T>::type& c, const T& s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 216,
+      "name": "protm",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void protm(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const T* param)",
+      "private_signature": "void protm(const DdlaHandle_t& handle, int n, T* X, int ix, int jx, const int* descX, int incx, T* Y, int iy, int jy, const int* descY, int incy, const T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 217,
+      "name": "protg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void protg(const DdlaHandle_t& handle, T& a, T& b, typename real_type<T>::type& c, T& s)",
+      "private_signature": "void protg(const DdlaHandle_t& handle, T& a, T& b, typename real_type<T>::type& c, T& s)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 218,
+      "name": "protmg",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* param)",
+      "private_signature": "void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1, const T& y1, T* param)",
+      "supported_scalar_arguments": [
+        "float",
+        "double"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 219,
+      "name": "trtri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, int lda, int* info)",
+      "private_signature": "void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, int lda, int* info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 220,
+      "name": "potri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void potri(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info)",
+      "private_signature": "void potri(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 221,
+      "name": "ptrtri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, const int* descA, int& info)",
+      "private_signature": "void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n, T* A, const int* descA, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 222,
+      "name": "ppotri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void ppotri(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, int& info)",
+      "private_signature": "void ppotri(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 223,
+      "name": "pgetri",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "private_signature": "void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 224,
+      "name": "pgetri_nopiv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, int& info)",
+      "private_signature": "void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, int& info)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 225,
+      "name": "pgetri_bpiv",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
+      "private_signature": "void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA, const int* ipiv, int& info)",
       "supported_scalar_arguments": [
         "float",
         "double",
@@ -2622,6 +3765,7 @@
     "public_concrete_specializations"
   ],
   "manual_public_templates": [
-    "pstedc"
+    "pstedc",
+    "ppstrf"
   ]
 }

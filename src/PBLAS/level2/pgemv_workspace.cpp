@@ -1,0 +1,33 @@
+#include "phases.h"
+#include "workspace.h"
+#include "instantiate.h"
+
+namespace ddla {
+
+template <DdlaBackend B, typename T>
+void pgemv(const DdlaHandle_t& handle, char trans, int m, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* desca,
+    const T* x, int ix, int jx, const int* descx, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descy, int incy)
+{
+    using namespace pblas_level2;
+    Product<T> call{'U', trans, 'N', m, n, alpha,
+        A, {ia, ja, desca},
+        x, {ix, jx, descx, incx},
+        beta, y, {iy, jy, descy, incy}};
+    pgemv_check<B>(handle, call);
+    vector<T> work(handle);
+    if (call.m && call.n && call.alpha != T(0) && handle->nprocs > 1) {
+        const int nx = call.input_size(), ny = call.output_size();
+        allocate_workspace(handle, work, std::size_t(nx) + ny);
+    }
+    pgemv_run<B>(handle, call, work.data());
+}
+
+#define INSTANTIATE(B, T) \
+    template void pgemv<B, T>(const DdlaHandle_t&, char, int, int, const T&, const T*, int, int, const int*, const T*, int, int, const int*, int, const T&, T*, int, int, const int*, int)
+DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE)
+#undef INSTANTIATE
+
+} // namespace ddla

@@ -4,7 +4,7 @@
 #include "check_agree.h"
 #include "ddla_desc.h"
 #include "helpers.h"
-#include "mpi_datatype.h"
+#include "QR/qr_tau.h"
 #include "require_backend.h"
 #include "PBLAS/ptrtrs_impl.h"
 #include "BLAS/blas_impl.h"
@@ -89,13 +89,7 @@ void pgeqrs(const DdlaHandle_t& handle, int m, int n, int nrhs,
         host_work.resize(host_bytes);
         full_tau.resize(n, T(0));
     });
-    for (int j = 0; j < n; ++j) {
-        if (indxg2p(j, descA[DDLA_NB_], descA[DDLA_CSRC_], handle->npcols_) == handle->mypcol_)
-            full_tau[j] = tau[indxg2l(j, descA[DDLA_NB_], handle->npcols_)];
-    }
-    // Each process row owns one copy of every tau entry, split over its columns.
-    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, full_tau.data(), n, detail::mpi_datatype<T>(),
-                             MPI_SUM, handle->row_comm));
+    qr_impl::replicate_tau(handle, n, descA[DDLA_NB_], descA[DDLA_CSRC_], tau, full_tau.data());
     spectral_impl::punmbr_run<Backend, T>(handle, apply, A, descA, full_tau.data(), B, descB,
                                          info, backend_work.data(), backend_bytes,
                                          host_work.data(), host_bytes);

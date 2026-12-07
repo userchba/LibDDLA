@@ -10,7 +10,8 @@ Adding an API:
   2. Add a manifest entry with name, header_overload (zero based among that
      name), supported_scalar_arguments, and policy. Preserve per-name overload
      indices when moving declarations; update them when reordering overloads.
-  3. Run this script, then --check, CPU/CUDA build/routing and symbol checks.
+  3. For multiple handles, set dispatch_handle to the execution handle name.
+  4. Run this script, then --check, CPU/CUDA build/routing and symbol checks.
 
 The generator is development-time only. It adds no runtime dispatch layer and
 uses the Python standard library (including the cluster's Python 3.6).
@@ -206,6 +207,12 @@ def read_contract(root):
                      private_signature=signature(decl, private=True,
                          policy=old),
                      supported_scalar_arguments=values, policy=old['policy'])
+        if 'dispatch_handle' in old:
+            selected = old['dispatch_handle']
+            handles = [parameter_name(p) for p in decl['parameters'] if 'DdlaHandle_t' in p]
+            if selected not in handles or old['policy'] == 'handle_stream_writer':
+                raise ValueError('invalid dispatch_handle for {}: {}'.format(key, selected))
+            entry['dispatch_handle'] = selected
         generated.append((decl, entry))
     if policies:
         raise ValueError('scalar policies have no public declaration: {}'.format(sorted(policies)))
@@ -253,10 +260,14 @@ def dispatch_text(entries):
         if entry['policy'] == 'handle_stream_writer':
             lines += ['// write_matrix has stream/lifetime handling in src/write_matrix.cpp.', '']
             continue
-        handle = [parameter_name(p) for p in decl['parameters'] if 'DdlaHandle_t' in p]
-        if len(handle) != 1:
-            raise ValueError('forwarded routine needs exactly one handle: ' + decl['name'])
-        handle = handle[0]
+        handles = [parameter_name(p) for p in decl['parameters'] if 'DdlaHandle_t' in p]
+        handle = entry.get('dispatch_handle')
+        if handle is None:
+            if len(handles) != 1:
+                raise ValueError('forwarded routine needs exactly one handle: ' + decl['name'])
+            handle = handles[0]
+        elif handle not in handles:
+            raise ValueError('invalid dispatch_handle for ' + decl['name'])
         arguments = ', '.join(parameter_name(p) for p in decl['parameters'])
         scalar = ', '.join(decl['scalar_parameters'])
         def call(backend):

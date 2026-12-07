@@ -1,4 +1,4 @@
-// CPU regression for phb2st_node's eigenvalue-only fallback.
+// CPU regression for phb2st_node's eigenvalue-only node team and fallback.
 // The recorded and discarded paths must produce bitwise-identical results;
 // the discarded path must not allocate the quadratic rotation-record array.
 // C++ allocation maxima are measured only during phb2st_node; they are not
@@ -261,6 +261,45 @@ void check_type(const ddla::DdlaHandle_t& handle, bool baseline)
                         sizeof(cases) / sizeof(cases[0]), local_hash);
     }
 }
+template <typename T>
+void check_shared_team(const ddla::DdlaHandle_t& h, bool baseline)
+{
+    using namespace ddla::spectral_impl;
+    auto topology=phb2st_topology_prepare(h);
+    if(topology->groups()!=1) {topology->release();return;}
+    const int n=193,kd=8;
+    setenv("DDLA_EIG_CHASE_TEAM_THREADS",topology->node_size()==1?"2":"1",1);
+    int desc[ddla::DDLA_DLEN_];
+    DDLA_CHECK(ddla::ddlaDescInit(desc,h,n,n,3,3,0,0));
+    desc[ddla::DDLA_LLD_]+=3;
+    auto input=make_local<T>(h,desc,[&](int i,int j){return band_input<T>(i,j,kd);});
+    const auto band=phb2st_band_geometry(h,ddla::DdlaBackend::CPU,n,kd,desc);
+    const auto reference=run<T>(h,n,kd,desc,input,true);
+    for(const char* ring:{"0","256"}) {
+        setenv("DDLA_EIG_CHASE_RING_RECORDS",ring,1);
+        const auto plan=phb2st_policy(h,band,*topology,Phb2stOutput::None);
+        std::size_t backend_bytes=0,host_bytes=0,gather=0;
+        phb2st_workspace_size<T>(plan,&backend_bytes,&host_bytes);
+        phb2st_spatial_gather_workspace_size<T>(plan.spatial,&backend_bytes,&gather);
+        if(!baseline && topology->node_rank()!=0)
+            require(host_bytes==phb2st_band_alignment+gather,"values-only nonleader reserves a private chase band");
+        auto team=phb2st_team_prepare<T>(h,plan.team);
+        const bool available=team->available();
+        const auto stream=team->stream();
+        const bool empty=stream.records==nullptr && stream.capacity==0;
+        team->release();
+        if(available && !baseline)
+            require(empty,"values-only shared MPI window reserves discarded rotations");
+        const auto discarded=run<T>(h,n,kd,desc,input,false);
+        require(equal_bits(reference.diagonal,discarded.diagonal) &&
+                equal_bits(reference.off_diagonal,discarded.off_diagonal) &&
+                equal_bits(reference.phases,discarded.phases),"shared values-only d/e/phases differ");
+        if(ddla::ddlaGetRank(h)==0)
+            std::printf("NO_RECORD_TEAM type=%s n=%d ring=%s available=%d shared_record_bytes=%zu\n",
+                        type_name<T>(),n,ring,int(available),std::size_t(stream.capacity)*sizeof(ddla::hb2st_rot<T>));
+    }
+    topology->release();
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -295,6 +334,12 @@ int main(int argc, char** argv)
             check_type<double>(handle, baseline);
             check_type<std::complex<float>>(handle, baseline);
             check_type<std::complex<double>>(handle, baseline);
+            setenv("DDLA_EIG_CHASE_TEAM","1",1);
+            check_shared_team<float>(handle,baseline);
+            check_shared_team<double>(handle,baseline);
+            check_shared_team<std::complex<float>>(handle,baseline);
+            check_shared_team<std::complex<double>>(handle,baseline);
+            setenv("DDLA_EIG_CHASE_TEAM","0",1);
             ddla::ddlaDestroy(handle);
         }
         if (rank == 0) std::puts("test_phb2st_no_records passed");

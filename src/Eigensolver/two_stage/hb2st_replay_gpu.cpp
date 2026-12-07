@@ -1,5 +1,6 @@
 #include "hb2st_replay_gpu.h"
 #include "hb2st_householder_cpu.h"
+#include "hb2st_finish_panel.h"
 #include "hb2st_replay_wave_schedule.h"
 #include "comm_traits.h"
 #include "ddla_connector.h"
@@ -28,6 +29,18 @@
 
 namespace ddla { namespace detail {
 namespace {
+// Row slabs exchange real input; column strips exchange scalar output.
+// The same pair of buffers is reused, with each rank's two high-water marks.
+template<class T>std::array<std::size_t,2> replay_panel_bytes(const Hb2stReplayGpuPlan& p)
+{
+    using R=typename real_type<T>::type;
+    const std::size_t strip=std::size_t(p.n)*std::min(p.width,p.nc);
+    const std::size_t columns=std::min(std::size_t(p.outcols),hb2st_finish_max_owned(p.width,p.nb,p.npc));
+    const std::size_t send_input=p.input_2d.enabled?0:std::size_t(p.nr)*p.width*sizeof(R);
+    const std::size_t recv_input=p.input_2d.enabled?0:strip*sizeof(R);
+    return {std::max({sizeof(T),send_input,strip*sizeof(T)}),
+            std::max({sizeof(T),recv_input,std::size_t(p.outrows)*columns*sizeof(T)})};
+}
 #if DDLA_HAS_GPU
 template <class D, class R> __device__ D widen(R v) { return D(v); }
 
@@ -222,7 +235,7 @@ template<class T>Hb2stReplayGpuPlan hb2st_replay_gpu_geometry(const DdlaHandle_t
     p.width=std::max(1,std::min(p.nev,static_cast<int>(std::max<std::size_t>(1,std::min<std::size_t>(512,target/(4*std::size_t(n)*sizeof(T)))))));
     if(p.width>=p.nb)p.width=(p.width/p.nb)*p.nb;
     if(panel_columns>0)p.width=std::max(1,std::min(p.width,panel_columns));
-    constexpr long long chunk=DistributedHistory<T>::chunk_size;
+    const long long chunk=distributed_history_chunk_size(total,p.P);
     p.record_capacity=static_cast<int>(std::min(chunk,std::max(0LL,total)));
     const int available=std::max(1,p.record_capacity);
     p.rcmax=replay_records>0?std::min(available,replay_records):available;p.pipeline=total>p.rcmax;
@@ -293,7 +306,8 @@ template<class T>void hb2st_replay_gpu_workspace_size(const DdlaHandle_t& h,cons
     if(!p.direct) {
         if(!p.borrow_main)backend+=padded_bytes<T>(n*std::size_t(std::max(p.nc,1)));
         if(p.spill_columns)backend+=padded_bytes<T>(n);
-        backend+=2*padded_bytes<T>(n*width)+8*padded_bytes<int>(std::size_t(std::max(p.P,p.width)));
+        const auto panels=replay_panel_bytes<T>(p);
+        backend+=padded_bytes<char>(panels[0])+padded_bytes<char>(panels[1])+8*padded_bytes<int>(std::size_t(std::max(p.P,p.width)));
         host+=8*padded_bytes<int>(std::size_t(p.P))+padded_bytes<int>(std::size_t(p.npr))+padded_bytes<int>(std::size_t(p.npc))+
             2*padded_bytes<int>(width);
     }
@@ -338,35 +352,6 @@ template<class T>void Hb2stReplayGpuResources<T>::record(int slot)
 template<class T>void Hb2stReplayGpuResources<T>::finish()
 {if(pending_)DDLA_CHECK(ddlaSynchronize(h_));completed();}
 
-template<class T>std::array<std::size_t,2> hb2st_replay_gpu_staging_bytes(const DdlaHandle_t& h,const Hb2stReplayGpuPlan& p)
-{
-    std::array<std::size_t,2> high{};
-    if(h->backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.n || p.direct)return high;
-    using R=typename real_type<T>::type;
-    const RowShare vectors(p.nev,p.P);
-    const auto lo=[&](int rank){return p.columns?p.columns[rank]:vectors.lo(rank);};
-    const auto hi=[&](int rank){return p.columns?p.columns[rank+1]:vectors.hi(rank);};
-    const auto include=[&](std::size_t send,std::size_t receive,std::size_t width){
-        high[0]=std::max(high[0],pblas::communication_bytes(send,width));
-        high[1]=std::max(high[1],pblas::communication_bytes(receive,width));};
-    if(p.input_2d.enabled){
-        for(int root=0;root<p.P;++root)for(int first=lo(root);first<hi(root);first+=p.input_2d.width)
-            pblas::staging_max(high,matrix_impl::transfer_staging_bytes(h,p.n,
-                std::min(p.input_2d.width,hi(root)-first),1,first+1,p.input_2d.descriptor.data(),root,sizeof(R)));
-    }
-    for(int j=0;j<p.nev;j+=p.width){
-        const int end=std::min(p.nev,j+p.width),a=std::max(j,p.clo),b=std::min(end,hi(p.rank));
-        const auto count=std::size_t(std::max(0,b-a));
-        if(!p.input_2d.enabled)include(std::size_t(p.nr)*(end-j),std::size_t(p.n)*count,sizeof(R));
-        const int columns=num_loc(end,p.nb,p.pc,p.csrc,p.npc)-num_loc(j,p.nb,p.pc,p.csrc,p.npc);
-        include(std::size_t(p.n)*count,std::size_t(p.outrows)*columns,sizeof(T));
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> hb2st_replay_gpu_staging_bytes<T>(const DdlaHandle_t&,const Hb2stReplayGpuPlan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
-
 template <class T>
 void hb2st_replay_gpu_run(const DdlaHandle_t& h,const Hb2stReplayGpuPlan& p,Hb2stReplayGpuResources<T>& uploads,
                           const DistributedHistory<T>& history,const T* phases,const typename real_type<T>::type* Y,T* Z,int& info,
@@ -406,7 +391,8 @@ void hb2st_replay_gpu_run(const DdlaHandle_t& h,const Hb2stReplayGpuPlan& p,Hb2s
             for(int i=0;i<12;++i)panel[i]=take<int>(hw,counts[i]);
             if(!p.borrow_main)strip=reinterpret_cast<D*>(take<T>(bw,std::size_t(n)*std::max(nc,1)));
             if(spill_columns)spill=reinterpret_cast<D*>(take<T>(bw,n));
-            send=take<T>(bw,std::size_t(n)*width);recv=take<T>(bw,std::size_t(n)*width);
+            const auto panels=replay_panel_bytes<T>(p);
+            send=take<char>(bw,panels[0]);recv=take<char>(bw,panels[1]);
             for(int i=0;i<8;++i)di[i]=take<int>(bw,std::max(P,width));
         }
         int *d0=di[0],*d1=di[1],*d2=di[2],*d3=di[3],*d4=di[4],*d5=di[5],*d6=di[6],*d7=di[7];
@@ -481,7 +467,7 @@ void hb2st_replay_gpu_run(const DdlaHandle_t& h,const Hb2stReplayGpuPlan& p,Hb2s
         int upload_slot=0;
         for(long long q=history.chunks();q-->0;) {
             DistributedHistoryHeader checkpoint;
-            const int fetched=static_cast<int>(std::min(DistributedHistory<T>::chunk_size,history.total-q*DistributedHistory<T>::chunk_size));
+            const int fetched=static_cast<int>(std::min(history.chunk_size,history.total-q*history.chunk_size));
             history.fetch(q,h->comm,records,&checkpoint,true);
             for(int end=fetched;end>0;) {
                 const int begin=std::max(0,end-rcmax),count=end-begin;

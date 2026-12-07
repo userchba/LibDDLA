@@ -276,8 +276,7 @@ void run(int rows, int columns, const std::string& transport)
     DdlaHandle_t h = nullptr;
     DDLA_CHECK(ddlaInit(h, B));
     if (transport != "default") {
-        const auto mode = transport == "staged" ? DdlaCommunication::HostStagedMPI :
-            transport == "ccl" ? DdlaCommunication::CCL : DdlaCommunication::MPI;
+        const auto mode = transport == "ccl" ? DdlaCommunication::CCL : DdlaCommunication::MPI;
         DDLA_CHECK(ddlaSetCommunication(h, mode));
     }
     DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, rows, columns));
@@ -313,11 +312,11 @@ int main(int argc, char** argv)
             else if (arg == "--cpu") gpu = false;
             else if (arg == "--grid" && i + 2 < argc) { rows = std::stoi(argv[++i]); columns = std::stoi(argv[++i]); }
             else if (arg == "--transport" && i + 1 < argc) transport = argv[++i];
-            else throw std::invalid_argument("usage: test_pgemm_pipeline [--cpu|--gpu] [--grid R C] [--transport default|mpi|staged|ccl]");
+            else throw std::invalid_argument("usage: test_pgemm_pipeline [--cpu|--gpu] [--grid R C] [--transport default|mpi|ccl]");
         }
         if (rows < 1 || columns < 1 || rows > ranks || columns != ranks / rows || rows * columns != ranks)
             throw std::invalid_argument("process grid does not match ranks");
-        if (transport != "default" && transport != "mpi" && transport != "staged" && transport != "ccl")
+        if (transport != "default" && transport != "mpi" && transport != "ccl")
             throw std::invalid_argument("unknown communication transport");
         if (gpu) {
 #if DDLA_HAS_GPU

@@ -30,7 +30,8 @@ template<class T> void run(const DdlaHandle_t& h,int n,int b) {
             require_close(h,"direct Wy tile call preserves strict contract",strict!=wy_tiles,0);
         }
         if(method!=Method::Wy&&method!=Method::Paired) {
-            int native=detail::hhpair_fma::supported()?1:0,any_native=0;
+            int native=detail::hhpair_fma::supported() || detail::hh_avx2_supported();
+            int any_native=0;
             MPI_CHECK(MPI_Allreduce(&native,&any_native,1,MPI_INT,MPI_MAX,ddlaGetCommunicator(h)));
             constexpr bool real=detail::hhpair::is_real<T>;
             const bool grouped=method==Method::GroupedReal4||method==Method::GroupedReal6;

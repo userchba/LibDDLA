@@ -57,11 +57,11 @@ template<class T>void punmtr_check(const DdlaHandle_t& h,DdlaBackend backend,
 }
 
 template<class T>void punmtr_workspace_size(const DdlaHandle_t&,char side,int rows,int cols,int k,int ldw,
-    bool reduce,std::size_t* bytes)
+    std::size_t* bytes)
 {
     const bool empty=k==0||(side=='L'?cols==0:rows==0);
     const std::size_t elements=empty?0:static_cast<std::size_t>(ldw)*(side=='L'?cols:k);
-    *bytes=padded_bytes<T>(elements)*(reduce?2:1);
+    *bytes=padded_bytes<T>(elements);
 }
 
 template<DdlaBackend B,class T>void punmtr_project_run(const DdlaHandle_t& h,char side,
@@ -97,7 +97,7 @@ template<DdlaBackend B,class T>void punmtr_run(const DdlaHandle_t& h,char side,c
     if(k==0||(side=='L'?cols==0:rows==0))return;
     const std::size_t elements=static_cast<std::size_t>(ldw)*(side=='L'?cols:k);
     punmtr_project_run<B,T>(h,side,rows,cols,k,ldv,ldc,ldw,V,C,work);
-    if(reduce)commAllReduce<B>(h,side=='L'?CommScope::Col:CommScope::Row,work,reduced_work,int(elements),cclSum);
+    if(reduce)commAllReduceSum<B>(h,side=='L'?CommScope::Col:CommScope::Row,work,reduced_work,elements);
     T* const product=reduce?reduced_work:work;
     trans=trans=='N'?'N':(std::is_same<T,typename real_type<T>::type>::value?'T':'C');
     blas_impl::trmm_run<B,T>(h,side,uplo,trans,'N',side=='L'?k:rows,side=='L'?cols:k,T(1),tmat,ldt,product,ldw);
@@ -117,24 +117,21 @@ template<DdlaBackend B,class T>void punmtr(const DdlaHandle_t& h,char side,char 
     const bool reduce=(side=='L'?h->nprows_:h->npcols_)>1;
     const bool empty=side=='L'?cols==0:rows==0;
     const std::size_t elements=empty?0:static_cast<std::size_t>(ldw)*(side=='L'?cols:k);
-    std::size_t bytes=0;detail::punmtr_workspace_size<T>(h,side,rows,cols,k,ldw,reduce,&bytes);
+    std::size_t bytes=0;detail::punmtr_workspace_size<T>(h,side,rows,cols,k,ldw,&bytes);
     vector<char> storage(h);
     detail::agree_check(h,"punmtr allocation",[&](detail::Agree&){storage.resize(bytes);});
     if(empty)return;
     char* next=storage.data();T* work=detail::take<T>(next,elements);
-    T* reduced=reduce?detail::take<T>(next,elements):nullptr;
-    detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,k,ldv,ldt,descC[DDLA_LLD_],ldw,reduce,V,tmat,C,work,reduced);
+    detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,k,ldv,ldt,descC[DDLA_LLD_],ldw,reduce,V,tmat,C,work,work);
 }
 
 #define DDLA_UNMTR_INSTANTIATE(B,T) \
     template void punmtr<B,T>(const DdlaHandle_t&,char,char,char,int,int,int,const T*,int,const T*,int,T*,const int*); \
-    template void detail::punmtr_run<B,T>(const DdlaHandle_t&,char,char,char,int,int,int,int,int,int,int,bool,const T*,const T*,T*,T*,T*); \
-    template void detail::punmtr_project_run<B,T>(const DdlaHandle_t&,char,int,int,int,int,int,int,const T*,const T*,T*); \
-    template void detail::punmtr_update_run<B,T>(const DdlaHandle_t&,char,int,int,int,int,int,int,const T*,const T*,T*)
+    template void detail::punmtr_run<B,T>(const DdlaHandle_t&,char,char,char,int,int,int,int,int,int,int,bool,const T*,const T*,T*,T*,T*)
 DDLA_FOR_EACH_BACKEND_TYPE(DDLA_UNMTR_INSTANTIATE)
 #define DDLA_UNMTR_SIZE(T) \
     template void detail::punmtr_check<T>(const DdlaHandle_t&,DdlaBackend,char,char,char,int,int,int,const T*,int,const T*,int,T*,const int*); \
-    template void detail::punmtr_workspace_size<T>(const DdlaHandle_t&,char,int,int,int,int,bool,std::size_t*)
+    template void detail::punmtr_workspace_size<T>(const DdlaHandle_t&,char,int,int,int,int,std::size_t*)
 DDLA_FOR_EACH_TYPE(DDLA_UNMTR_SIZE)
 #undef DDLA_UNMTR_SIZE
 #undef DDLA_UNMTR_INSTANTIATE

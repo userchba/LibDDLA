@@ -37,11 +37,6 @@ inline double pivot_metric(double v) { return std::abs(v); }
 inline double pivot_metric(const std::complex<float>& v) { return std::abs(v.real()) + std::abs(v.imag()); }
 inline double pivot_metric(const std::complex<double>& v) { return std::abs(v.real()) + std::abs(v.imag()); }
 
-// The two per-column steps of the panel factorization.  A GPU handle runs the fused kernels of pgetf2_kernels.cpp (one
-// launch and one host round trip for the pivot search, one launch for the scale and the rank-1 update): replacing them by
-// iamax + scal + geru costs two extra synchronisations and launches per column, +11..24 % on a pgesv (measured 2026-10-20).
-// A CPU handle has no launch latency to save and calls the BLAS routines directly.
-
 // Local pivot of one column: metric (|x| or |re|+|im|), zero-based index into the column, and the element.
 template <DdlaBackend Backend, typename T>
 void find_local_pivot(const DdlaHandle_t& handle, const T* column, int length, void* d_workspace,
@@ -60,20 +55,24 @@ void find_local_pivot(const DdlaHandle_t& handle, const T* column, int length, v
     }
 }
 
-// column := column * inverse_pivot, then trailing -= column * pivot_row^T for the length_col columns to the right.
+// Divide the panel column by its pivot, then update the trailing columns.
 template <DdlaBackend Backend, typename T>
-void scale_update(const DdlaHandle_t& handle, int length_row, int length_col, const T& inverse_pivot,
+void divide_update(const DdlaHandle_t& handle, int length_row, int length_col, const T& pivot,
                   T* column, const T* pivot_row, T* trailing, int lld)
 {
     if constexpr (Backend == DdlaBackend::GPU) {
-        detail::pgetf2_scale_update(handle, length_row, length_col, inverse_pivot, column, pivot_row, trailing, lld);
-    } else {
-        if (length_row <= 0) return;
-        blas_impl::scal_run<Backend, T>(handle, length_row, inverse_pivot, column, 1);
-        if (length_col > 0) {
-            blas_impl::geru_run<Backend, T>(handle, length_row, length_col, T(-1), column, 1, pivot_row, 1, trailing, lld);
+        // For a short trailing update, one launch outweighs GERU's wider parallelism.
+        constexpr int max_fused_columns = 8;
+        if (length_col > 0 && length_col <= max_fused_columns) {
+            detail::pgetf2_rscl_update(handle, length_row, length_col, pivot,
+                                       column, pivot_row, trailing, lld);
+            return;
         }
     }
+    blas_impl::rscl_run<Backend, T>(handle, length_row, pivot, column, 1);
+    if (length_col > 0)
+        blas_impl::geru_run<Backend, T>(handle, length_row, length_col, T(-1), column, 1,
+                                        pivot_row, 1, trailing, lld);
 }
 
 } // namespace
@@ -162,7 +161,7 @@ void lu_impl::factor_inplace(const DdlaHandle_t& h, int m, int n, int width, T* 
             const int row_after = myprow == owner_row ? i+1 : i;
             if (row_after < row_end) {
                 T* column = A+row_after+std::size_t(j)*ld;
-                scale_update<Backend,T>(h,row_end-row_after,columns,T(1.0)/max_value,
+                divide_update<Backend,T>(h,row_end-row_after,columns,max_value,
                     column,temp,columns > 0 ? column+ld : column,ld);
             }
         }

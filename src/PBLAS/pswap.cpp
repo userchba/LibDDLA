@@ -12,6 +12,7 @@
 #include "check_agree.h"
 #include "row_swap.h"
 #include "pswap_impl.h"
+#include "pblas_level1_impl.h"
 #include "plan_util.h"
 #include "instantiate.h"
 namespace ddla{
@@ -163,8 +164,8 @@ void pswap_run(const DdlaHandle_t& handle, int N,
         const int ib_loc = num_loc(ib, array_descB[DDLA_MB_], myprow, array_descB[DDLA_RSRC_], nprows);
         const int jb_loc = num_loc(jb, array_descB[DDLA_NB_], mypcol, array_descB[DDLA_CSRC_], npcols);
 
-        const size_t a_offset = ia_loc + ja_loc * array_descA[DDLA_LLD_];
-        const size_t b_offset = ib_loc + jb_loc * array_descB[DDLA_LLD_];
+        const std::size_t a_offset = local_matrix_offset(ia_loc, ja_loc, array_descA[DDLA_LLD_]);
+        const std::size_t b_offset = local_matrix_offset(ib_loc, jb_loc, array_descB[DDLA_LLD_]);
 
         // The exchange buffers, in the order pswap_workspace_size counts them.
         const std::size_t temp_len = exchange_length(handle, array_descA);
@@ -217,26 +218,47 @@ void pswap_run(const DdlaHandle_t& handle, int N,
 } // namespace pswap_impl
 
 template <DdlaBackend Backend, typename T>
-void pswap(
-    const DdlaHandle_t& handle, int N,
-    T* A, int ia, int ja, const int* array_descA, int inca,
-    T* B, int ib, int jb, const int* array_descB, int incb
-)
+void pswap(const DdlaHandle_t& handle, int N, T* A, int ia, int ja, const int* array_descA,
+           int inca, T* B, int ib, int jb, const int* array_descB, int incb)
 {
-    pswap_impl::pswap_check<Backend>(handle, N, ia, ja, array_descA, inca,
-                                     ib, jb, array_descB, incb);
-    std::size_t backend_bytes = 0;
-    vector<char> work(handle);
-    auto prepare = [&] {
-        pswap_impl::pswap_workspace_size<T>(handle, array_descA, &backend_bytes);
-        work.resize(backend_bytes);
-    };
-    if (handle->nprocs > 1)
-        detail::agree_local(handle, "pswap workspace preparation", prepare);
-    else
-        prepare();
-    pswap_impl::pswap_run<Backend, T>(handle, N, A, ia, ja, array_descA, inca, B, ib, jb, array_descB, incb,
-                                      work.data(), backend_bytes);
+    const auto views =
+        level1_impl::check<Backend, T>(handle, level1_impl::Swap, N, A, ia, ja, array_descA, inca,
+                                       B, ib, jb, array_descB, incb, true);
+    if (!N || level1_impl::identical(handle, N, A, views[0], B, views[1]))
+        return;
+    detail::agree_check(handle, "pswap selected output overlap", [&](detail::Agree&) {
+        if (level1_impl::overlaps(A, views[0], B, views[1]))
+            throw std::invalid_argument("pswap: selected outputs overlap");
+    });
+    if (level1_impl::colocated(handle, N, views[0], views[1])) {
+        level1_impl::run<Backend>(handle, "pswap colocated update", [&] {
+            if (views[0].count)
+                blas_impl::swap_run<Backend, T>(handle, views[0].count,
+                                                level1_impl::data(A, views[0]), views[0].stride,
+                                                level1_impl::data(B, views[1]), views[1].stride);
+        });
+        return;
+    }
+    const auto& x = views[0];
+    const auto& y = views[1];
+    const bool aligned = x.row == y.row && !(x.row && inca == 1) && !(y.row && incb == 1) &&
+                         x.block == y.block && x.start % x.block == y.start % y.block &&
+                         indxg2p(x.start, x.block, x.source, x.processes) ==
+                             indxg2p(y.start, y.block, y.source, y.processes);
+    if (aligned) {
+        std::size_t backend_bytes = 0;
+        vector<char> work(handle);
+        detail::agree_local(handle, "pswap aligned workspace preparation", [&] {
+            pswap_impl::pswap_workspace_size<T>(handle, array_descA, &backend_bytes);
+            work.resize(backend_bytes);
+        });
+        level1_impl::run<Backend>(handle, "pswap aligned exchange", [&] {
+            pswap_impl::pswap_run<Backend, T>(handle, N, A, ia, ja, array_descA, inca, B, ib, jb,
+                                              array_descB, incb, work.data(), backend_bytes);
+        });
+    } else {
+        level1_impl::swap_run<Backend, T>(handle, N, A, x, B, y);
+    }
 }
 
 #define INSTANTIATE_PSWAP(BACKEND, TYPE)                                   \

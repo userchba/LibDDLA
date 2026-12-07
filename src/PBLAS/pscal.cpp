@@ -5,6 +5,7 @@
 #include "ddla_stream.h"
 #include "require_backend.h"
 #include "instantiate.h"
+#include "pblas_level1_impl.h"
 
 #include <complex>
 #include <stdexcept>
@@ -55,4 +56,56 @@ MIXED_PSCAL(DdlaBackend::GPU,float);MIXED_PSCAL(DdlaBackend::GPU,double);
 #define INSTANTIATE(B,T) template void pscal<B,T>(const DdlaHandle_t&,int,int,const T&,T*,const int*)
 DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE)
 #undef INSTANTIATE
+
+namespace
+{
+template <DdlaBackend B, class T, class Alpha>
+void scale_vector(const DdlaHandle_t& h, int n, const Alpha& alpha, T* x, int ix, int jx,
+                  const int* dx, int incx)
+{
+    const int flags = 4 * level1_impl::scalar_id<Alpha>() + (alpha == Alpha(1));
+    const auto v = level1_impl::check<B, T>(h, level1_impl::Scal, n, x, ix, jx, dx, incx,
+                                            static_cast<const T*>(nullptr), 1, 1, nullptr, 1, false,
+                                            false, flags)[0];
+    if (!n || alpha == Alpha(1))
+        return;
+    level1_impl::run<B>(h, "pscal vector update", [&] {
+        if (v.count)
+            level1_impl::local_blas<B>(h, [&] {
+                if constexpr (std::is_same_v<T, Alpha>)
+                    scal<B, T>(h, v.count, alpha, level1_impl::data(x, v), v.stride);
+                else
+                    scal<B, T, Alpha>(h, v.count, alpha, level1_impl::data(x, v), v.stride);
+            });
+    });
 }
+} // namespace
+template <DdlaBackend B, class T>
+void pscal(const DdlaHandle_t& h, int n, const T& alpha, T* x, int ix, int jx, const int* dx,
+           int incx)
+{
+    scale_vector<B, T, T>(h, n, alpha, x, ix, jx, dx, incx);
+}
+template <DdlaBackend B, class T, class Alpha>
+typename std::enable_if<std::is_same<T, std::complex<Alpha>>::value, void>::type
+pscal(const DdlaHandle_t& h, int n, const Alpha& alpha, T* x, int ix, int jx, const int* dx,
+      int incx)
+{
+    scale_vector<B, T, Alpha>(h, n, alpha, x, ix, jx, dx, incx);
+}
+#define VECTOR_PSCAL(B, T)                                                                         \
+    template void pscal<B, T>(const DdlaHandle_t&, int, const T&, T*, int, int, const int*, int)
+DDLA_FOR_EACH_BACKEND_TYPE(VECTOR_PSCAL)
+#undef VECTOR_PSCAL
+#define MIXED_VECTOR_PSCAL(B, R)                                                                   \
+    template void pscal<B, std::complex<R>, R>(const DdlaHandle_t&, int, const R&,                 \
+                                               std::complex<R>*, int, int, const int*, int)
+MIXED_VECTOR_PSCAL(DdlaBackend::CPU, float);
+MIXED_VECTOR_PSCAL(DdlaBackend::CPU, double);
+#if DDLA_HAS_GPU
+MIXED_VECTOR_PSCAL(DdlaBackend::GPU, float);
+MIXED_VECTOR_PSCAL(DdlaBackend::GPU, double);
+#endif
+#undef MIXED_VECTOR_PSCAL
+
+} // namespace ddla

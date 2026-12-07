@@ -8,7 +8,7 @@ Designed with native **NumPy** array interoperability and **mpi4py** integration
 - **2D Block-Cyclic Distributed Matrix (`DistributedMatrix`)**:
   - Automatically derives process grids and ScaLAPACK `int[9]` descriptors.
   - Interoperates with `numpy.ndarray` on CPU (`order='F'`) with zero-copy data passing.
-  - `gather` and `scatter` between CPU distributed partitions and global NumPy arrays.
+  - `gather` and `scatter` between distributed CPU or GPU partitions and a global NumPy array on the chosen root. GPU transfers use a temporary root device buffer the size of that array.
   - GPU device buffers with explicit `from_host` / `to_host` copies and handle synchronization.
 - **Process Grid Management (`ProcessorLayout`)**:
   - Automatically factors communicator ranks into balanced 2D grid dimensions (`np_rows` x `np_cols`).
@@ -57,6 +57,7 @@ without a second CPU/GPU execution dispatcher.
 Distributed operations are collective over the handle's communicator. Launch the example
 below with an MPI rank count covered by the scheduler allocation, for example
 `mpirun -n 4 python3 example.py`. It uses CPU handles and NumPy host arrays.
+Use the same handle and dtype for matrix operands in a high-level operation. Pass the global NumPy array only on the root for scatter. With an allocated GPU for each rank, set `DDLA_PYTHON_TEST_GPU=1` to include the GPU NumPy scatter/gather test.
 For GPU local-buffer copies, call `handle.synchronize()` before consuming
 results returned by `to_host()`.
 
@@ -116,14 +117,14 @@ argument lists changed as well.
 ## Per-handle communication
 
 `handle.communication` reports the current `ddla.Communication` value. CPU
-handles support `MPI`; GPU handles support `MPI` and `HOST_STAGED_MPI`, plus
-`CCL` if the native library includes NCCL/RCCL. The initial GPU policy is
-CCL when built, otherwise MPI. Host staging is always selectable at runtime. Communication is independent of the matrix backend.
+handles use `MPI`. GPU handles support `MPI` and, when the native library
+includes NCCL/RCCL, `CCL`. GPU handles default to `CCL` when built and to `MPI`
+otherwise.
 
 ```python
 # All ranks using this GPU handle call the setter together after construction.
-if handle.is_communication_available(ddla.Communication.HOST_STAGED_MPI):
-    handle.set_communication(ddla.Communication.HOST_STAGED_MPI)
+if handle.is_communication_available(ddla.Communication.CCL):
+    handle.set_communication(ddla.Communication.CCL)
 print(handle.communication)
 ```
 
@@ -134,7 +135,7 @@ requests raise the mapped DDLA exception and preserve the previous policy.
 The choice persists across grid reconfiguration. Queries are local. On GPU,
 `MPI` means device pointers are sent to MPI:
 availability does not probe GPU-aware MPI support or guarantee its performance.
-Use host staging when device-pointer MPI support has not been verified.
+Choose CCL for GPU communication on an MPI stack that accepts only host pointers.
 
 The Python communication tests default to CPU coverage. Set
 `DDLA_TEST_GPU_COMMUNICATION=1` only in an allocation with one assigned GPU per

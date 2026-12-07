@@ -1,11 +1,13 @@
 #ifndef DDLA_LDLT_DISTRIBUTED_H
 #define DDLA_LDLT_DISTRIBUTED_H
+#include "BLAS/blas_impl.h"
 #include "BLAS/gemmt_impl.h"
 #include "BLAS/hemmt_impl.h"
 #include "PBLAS/pgeadd_impl.h"
 #include "comm_traits.h"
 #include "hetrf_native.h"
 #include "ldlt_impl.h"
+#include "stored_triangle.h"
 #include "matrix_transfer.h"
 #include "plan_util.h"
 
@@ -127,7 +129,7 @@ void diagonal_divide(const DdlaHandle_t& h, int rows, int cols, const T* d, int 
         for (int j = 0; j < cols; ++j) {
             const T value = d[j + std::size_t(j) * ldd];
             const T pivot = H ? T(std::real(value)) : value;
-            blas_impl::scal_run<B, T>(h, rows, T(1) / pivot, l + std::size_t(j) * ldl, 1);
+            blas_impl::rscl_run<B, T>(h, rows, pivot, l + std::size_t(j) * ldl, 1);
         }
     }
     else
@@ -175,7 +177,7 @@ void normalize_columns(const DdlaHandle_t& h, int first, int count, int current,
             DDLA_CHECK(ddlaMemcpy(h, l0 + first, w0 + first, std::size_t(count) * sizeof(T)));
             const T d = H ? T(std::real(w0[current])) : w0[current];
             if (d != T(0))
-                blas_impl::scal_run<B, T>(h, count, T(1) / T(d), l0 + first, 1);
+                blas_impl::rscl_run<B, T>(h, count, d, l0 + first, 1);
             l0[current] = T(d);
         }
         else
@@ -202,46 +204,6 @@ void normalize_columns(const DdlaHandle_t& h, int first, int count, int current,
     else
         pivot_columns(h, first, count, current, neighbor, step, swap_a, swap_b, c0, c1, l0, l1, w0,
                       w1, H);
-}
-template <DdlaBackend B, bool H, class T>
-void stored_update(const DdlaHandle_t& h, char u, int n, const int* d, const T* src, int lds,
-                   T* dst, int ldd, int row0 = 0, int col0 = 0, int rows = -1, int cols = -1,
-                   bool subtract = false)
-{
-    if constexpr (B == DdlaBackend::CPU)
-    {
-        if (rows < 0)
-            rows = num_loc(n, d[DDLA_MB_], h->myprow_, d[DDLA_RSRC_], h->nprows_);
-        if (cols < 0)
-            cols = num_loc(n, d[DDLA_NB_], h->mypcol_, d[DDLA_CSRC_], h->npcols_);
-        for (int j = 0; j < cols; ++j)
-        {
-            const int gj = indx_l2g_c(d, h, col0 + j);
-            if (gj >= n)
-                continue;
-            const int begin = u == 'L' ? std::max(row0, num_loc(gj, d[DDLA_MB_], h->myprow_,
-                                                                d[DDLA_RSRC_], h->nprows_))
-                                       : row0;
-            const int end = u == 'U'
-                                ? std::min(row0 + rows, num_loc(gj + 1, d[DDLA_MB_], h->myprow_,
-                                                                d[DDLA_RSRC_], h->nprows_))
-                                : row0 + rows;
-            if (end <= begin)
-                continue;
-            const T* source = src + begin - row0 + std::size_t(j) * lds;
-            T* target = dst + begin + std::size_t(col0 + j) * ldd;
-            if (subtract)
-                blas_impl::axpy_run<B, T>(h, end - begin, T(-1), source, 1, target, 1);
-            else
-                DDLA_CHECK(ddlaMemcpy(h, target, source, std::size_t(end - begin) * sizeof(T)));
-            const int diagonal = indx_g2l_r(d, h, gj);
-            if (H && diagonal >= begin && diagonal < end)
-                dst[diagonal + std::size_t(col0 + j) * ldd] =
-                    T(std::real(dst[diagonal + std::size_t(col0 + j) * ldd]));
-        }
-    }
-    else
-        copy_stored(h, u, n, d, src, lds, dst, ldd, row0, col0, rows, cols, subtract, H);
 }
 // Selected-triangle symmetric interchange, using two replicated raw columns.
 // No BLAS permutation supports the required conjugating row/column exchange.

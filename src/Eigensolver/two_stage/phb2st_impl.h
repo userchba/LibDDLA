@@ -35,10 +35,9 @@ inline char* phb2st_band_align(char* p)
     const auto at=reinterpret_cast<std::uintptr_t>(p);
     return p+(phb2st_band_alignment-at%phb2st_band_alignment)%phb2st_band_alignment;
 }
-// Backend bytes of phb2st_band_run, in carving order: the band entries this
-// rank owns (zero elsewhere) and the grid sum of them (band count each).
+// The CPU packs and reduces in the host output. The GPU uses one device band.
 template<class T>void phb2st_band_workspace_size(const Phb2stBandPlan& p,std::size_t* backend_bytes)
-{*backend_bytes=p.n?2*detail::padded_bytes<T>(phb2st_band_count(p)):0;}
+{*backend_bytes=p.n && p.backend==DdlaBackend::GPU?detail::padded_bytes<T>(phb2st_band_count(p)):0;}
 // The full band on every rank, written to the host array band (band count
 // elements). Collective over the grid.
 template<DdlaBackend B,class T>void phb2st_band_run(const DdlaHandle_t&,const Phb2stBandPlan&,const T* A,T* band,
@@ -68,7 +67,7 @@ template<class T>void phb2st_host_run(const Phb2stHostPlan&,detail::DcHostTeam*,
     void* host_work,std::size_t host_bytes);
 struct Phb2stTeamPlan {
     int n=0,band=1,node_rank=0,node_size=1,tpr=1,participants=1,fallback_threads=1,sink_roles=0;
-    long long ring_request=0;bool enabled=true,consumers=false,elastic=false,profile=false,prefault=false,debug_maps=false;
+    long long ring_request=0;bool enabled=true,records=true,consumers=false,elastic=false,profile=false,prefault=false,debug_maps=false;
 };
 // The team window's record area: capacity slots (a ring of window.ring
 // slots when that is nonzero), valid below the published watermark emitted.
@@ -114,7 +113,7 @@ struct Phb2stSpatialPlan {
     Phb2stBandPlan input{};const void* topology=nullptr;
     int rank=0,ranks=1,node_rank=0,node_size=1,group=0,groups=1;
     int core_lo=0,core_hi=0,offset=0,width=0,halo_steps=1,halo=0;
-    bool keep=false,sink=false;long long chunk=0,ring_capacity=0;
+    bool keep=false,sink=false;long long rotations=0,batch=0,ring_capacity=0;
     std::size_t indices=0,received=0;
 };
 Phb2stSpatialPlan phb2st_spatial_geometry(const DdlaHandle_t&,const Phb2stBandPlan&,const Phb2stTopology&,bool,bool,long long);
@@ -182,10 +181,18 @@ template <class T>
 Phb2stPlan phb2st_check(const DdlaHandle_t &, DdlaBackend, int, int, const T *, const int *,
                         typename real_type<T>::type *, typename real_type<T>::type *, T *phases,
                         std::size_t phase_count, const Phb2stTopology &, Phb2stOutput, Phb2stSinkPolicy = {});
+// On one node the host values-only fallback chases the gathered band on
+// its leader. A device chase or a per-rank rotation consumer needs a band
+// on every rank if the shared mapping cannot be prepared.
+inline std::size_t phb2st_fallback_band_count(const Phb2stPlan &p)
+{
+    return p.output==Phb2stOutput::None && !p.device_chase && p.spatial.node_rank!=0
+        ? 0 : phb2st_band_count(p.input);
+}
 // Bytes of phb2st_run. With several node groups: phb2st_spatial_workspace_size.
-// Otherwise host, in carving order: the full band ((band+1) x n, on a 64-byte
-// boundary), then one region reused by the band gather and by the bounded
-// record ring and chase scratch.
+// Otherwise host holds the fallback band, then a region reused by the band
+// gather, bounded record ring and chase. A prepared shared team gathers
+// directly into its window.
 // Backend bytes hold the gather workspace. The node team's window and retained
 // history are resources (Phb2stResources), not scratch.
 template <class T>
@@ -202,11 +209,12 @@ void phb2st_workspace_size(const Phb2stPlan &p, std::size_t *backend_bytes, std:
     }
     std::size_t gather = 0, chase = 0;
     phb2st_spatial_gather_workspace_size<T>(p.spatial, backend_bytes, &gather);
-    phb2st_host_workspace_size<T>(p.local, &chase);
+    const auto band_count=phb2st_fallback_band_count(p);
+    if(band_count) phb2st_host_workspace_size<T>(p.local, &chase);
     if (p.local.bounded)
         chase += detail::padded_bytes<hb2st_rot<T>>(std::size_t(p.local.record_capacity));
     *host_bytes =
-        phb2st_band_alignment + detail::padded_bytes<T>(phb2st_band_count(b)) + std::max(gather, chase);
+        phb2st_band_alignment + detail::padded_bytes<T>(band_count) + std::max(gather, chase);
 }
 template <class T> class Phb2stResources
 {
@@ -231,9 +239,6 @@ template <class T> class Phb2stResources
     Phb2stResources(const Phb2stResources &) = delete;
     Phb2stResources &operator=(const Phb2stResources &) = delete;
 #if DDLA_HAS_GPU
-    // Pure geometry after device_setup: actual prepared temporal halo and
-    // batch/ring capacity, no history values or device reads.
-    std::array<std::size_t,2> device_staging_bytes(const DdlaHandle_t&,const Phb2stPlan&) const;
     // GPU formation/update only; reuse the native cyclic rotation history and replay.
     void device_run(const DdlaHandle_t&,const Phb2stPlan&,T* shared_band,hb2st_rot<T>* ring,long long capacity);
 #endif

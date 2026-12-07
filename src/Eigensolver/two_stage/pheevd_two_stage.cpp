@@ -8,8 +8,8 @@
 // jobz == 'N' stops after pstedc (the eigenvalues come from the distributed
 // tridiagonal solve).  Only the uplo triangle of the input is read: stage 0
 // rebuilds the full Hermitian matrix phe2hb requires from it, in place and
-// distributed (one grid alltoallv, O(n^2/P) per rank) -- A is destroyed
-// either way.
+// distributed (one grid alltoallv, O(n^2/P) per rank). The UPLO-only entry
+// copies the supplied triangle to a compact distributed work matrix first.
 //
 // Stage 3 computes row-distributed eigenvectors with pstedc. Stage 4 consumes
 // those rows through bounded redistribution panels. Dense eigenvectors,
@@ -31,6 +31,7 @@
 #include "hb2st_householder_cpu_rows.h"
 #include "pheevd_impl.h"
 #include "Eigensolver/pheevd_alias.h"
+#include "Eigensolver/pheevd_uplo.h"
 #include "Eigensolver/pherm_complete_workspace.h"
 #include "phe2hb_impl.h"
 #include "punmtr_he2hb_grouped.h"
@@ -85,19 +86,20 @@ inline std::size_t pheevd_round(std::size_t bytes)
 }
 } // namespace
 template <class T>
-PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, char uplo, int n, T *A,
+static PheevdPlan check_two_stage(const DdlaHandle_t &h, DdlaBackend backend, char job, char uplo, int n, T *A,
                         const int *da, typename real_type<T>::type *eigenvalues, T *Z, const int *dz,
                         const Phb2stTopology &topology, char method, const int *stage4,
-                        DdlaBackend reduction_backend, int nev)
+                        DdlaBackend reduction_backend, int nev, bool uplo_only)
 {
     if (job == 'V' && nev == 0) job = 'N';
     using R = typename real_type<T>::type;
+    const int operation = uplo_only ? 3151 : 3150;
     bool tuned_device = false;
     auto p = detail::agree_check(
         h, "pheevd",
         [&](detail::Agree &agreement)
         {
-            agreement.mode("spectral operation", 3150);
+            agreement.mode("spectral operation", operation);
             PheevdPlan p;
             if (!h || ddlaGetBackend(h) != backend || h->comm == MPI_COMM_NULL || h->nprocs < 1 ||
                 h->nprows_ < 1 || h->npcols_ < 1 ||
@@ -164,7 +166,7 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
             }
             return p;
         });
-    int signature[28] = {3150,
+    int signature[28] = {operation,
                          int(backend),
                          int(job),
                          int(uplo),
@@ -185,6 +187,16 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
     p.selected_plan=selected_rows_policy<R>(h,job,n,nev,p.ldy);
     if (!n)
         return p;
+    if (uplo_only)
+    {
+        detail::pheevd_uplo_check_alias<T>(h, job, n, nev, A, da, eigenvalues, Z, dz);
+        // All stages below address the compact work matrix. Validate and copy
+        // the caller's active triangle using its original (possibly padded) pitch.
+        p.source[DDLA_M_] = p.source[DDLA_N_] = n;
+        p.source[DDLA_LLD_] = std::max(1, num_loc(n, p.nb, h->myprow_, 0, h->nprows_));
+    }
+    p.output_scratch = job == 'V' ? detail::output_scratch_elements(h, n, A, da, Z, dz, nev) : 0;
+    da = p.source.data();
     if (reduction_backend == DdlaBackend::GPU &&
         (p.band > 64 || topology.groups() != 1))
         throw std::invalid_argument("pheevd: GPU stage2 requires one node and band<=64");
@@ -217,7 +229,6 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
     }
     const bool householder = method == 'H' || p.automatic_householder;
     p.complete = pherm_complete_check(h, backend, uplo, n, A, da);
-    p.output_scratch = job == 'V' ? detail::output_scratch_elements(h, n, A, da, Z, dz, nev) : 0;
     bool inplace = false;
     int upper = 0;
     if (householder)
@@ -229,9 +240,7 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
         if (reduction_backend == DdlaBackend::GPU)
             options.stage2 = detail::Hb2stHouseholderCpuOptions::Stage2::Gpu;
         if (p.automatic_householder && backend == DdlaBackend::CPU)
-            options.stage4 = std::is_same<T, R>::value
-                                 ? detail::Hb2stHouseholderCpuOptions::Stage4::GroupedReal4
-                                 : detail::Hb2stHouseholderCpuOptions::Stage4::FmaIndependent;
+            options.stage4 = detail::hh_cpu_default_stage4(std::is_same<T, R>::value);
         if (stage4)
             options.stage4 = static_cast<detail::Hb2stHouseholderCpuOptions::Stage4>(*stage4);
         p.householder = backend==DdlaBackend::CPU
@@ -270,6 +279,7 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
                                 p.band, int(reduction_backend)};
     detail::agree_signature(h, "pheevd engine/panel policy", panel_policy);
     p.reduction = phe2hb_geometry(h, backend, n, da, p.band, upper, inplace);
+    p.reduction.retain_factors = job == 'V';
     detail::agree_check(h, "pheevd panel counts",
                         [&](detail::Agree &)
                         {
@@ -294,19 +304,6 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
                                 : p.engine == PheevdEngine::AccumHost ? Phb2stOutput::Sink
                                                                       : Phb2stOutput::History,
                                 sink);
-        // Short streams need no storage beyond their complete record count;
-        // a sink also keeps one step of the existing publication look-ahead.
-        // Larger streams retain the original bounded-ring capacities.
-        if (p.chase.local.bounded)
-        {
-            const auto lookahead =
-                p.chase.output == Phb2stOutput::Sink ? static_cast<long long>(n) / (p.band + 1) + 2 : 0;
-            p.chase.local.record_capacity =
-                std::min(p.chase.local.record_capacity, std::max(1LL, p.chase.rotations + lookahead));
-        }
-        if (p.chase.output == Phb2stOutput::History && p.chase.spatial.ring_capacity)
-            p.chase.spatial.ring_capacity =
-                std::min(p.chase.spatial.ring_capacity, std::max(1LL, p.chase.rotations));
         if (reduction_backend == DdlaBackend::GPU)
         {
             p.chase.device_chase = true;
@@ -316,10 +313,11 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
             p.chase.team.consumers = false;
             p.chase.team.elastic = false;
             p.chase.team.ring_request = p.chase.output == Phb2stOutput::History
-                                           ? p.chase.local.record_capacity : 1;
+                                           ? p.chase.local.record_capacity : 0;
         }
     }
-    p.backup = detail::pheevd_reflector_backup_check<T>(h, n, A, da, Z, job == 'V' ? dz : nullptr, 'A', nev);
+    if (!uplo_only)
+        p.backup = detail::pheevd_reflector_backup_check<T>(h, n, A, da, Z, job == 'V' ? dz : nullptr, 'A', nev);
     detail::pheevd_reflector_backup_workspace_size<T>(p.backup, &p.backup_bytes);
     if (p.engine == PheevdEngine::AccumHost)
     {
@@ -340,6 +338,12 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
     p.vectors.ldy = p.ldy;
     // The composite owns Y separately from the replicated d/e/w arrays.
     p.vectors.borrow_q2 = rows.count(h->myid) > 0;
+    // Multi-rank GPU replay reads all of Y into its column strip before
+    // writing Z. A compact output can hold Y until that redistribution.
+    const std::size_t row_elements = std::size_t(p.ldy) * (p.selected_plan.n ? nev : n);
+    p.rows_in_output = backend == DdlaBackend::GPU && h->nprocs > 1 &&
+                       rows.count(h->myid) > 0 && p.output_scratch >= row_elements;
+    borrow_device_merge_work(p.vectors, p.output_scratch - (p.rows_in_output ? row_elements : 0));
     const auto phases = std::is_same<T, R>::value ? 0 : std::size_t(n - 1);
     if (p.engine == PheevdEngine::Householder && backend==DdlaBackend::CPU)
         p.hh_rows = detail::hh_rows_cpu_geometry<T>(h, n, p.ldy, dz, phases,
@@ -399,6 +403,16 @@ PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, ch
 }
 
 template <class T>
+PheevdPlan pheevd_check(const DdlaHandle_t &h, DdlaBackend backend, char job, char uplo, int n, T *A,
+                        const int *da, typename real_type<T>::type *w, T *Z, const int *dz,
+                        const Phb2stTopology &topology, char method, const int *stage4,
+                        DdlaBackend reduction_backend, int nev)
+{
+    return check_two_stage(h, backend, job, uplo, n, A, da, w, Z, dz, topology, method,
+                           stage4, reduction_backend, nev, false);
+}
+
+template <class T>
 void pheevd_workspace_size(const DdlaHandle_t &h, const PheevdPlan &p, T *query_A, std::size_t *backend_bytes,
                            std::size_t *host_bytes)
 {
@@ -452,7 +466,7 @@ void pheevd_workspace_size(const DdlaHandle_t &h, const PheevdPlan &p, T *query_
         pstedc_workspace_size<R>(h, p.values, &later, &later_host);
     else
     {
-        const std::size_t y = padded_bytes<R>(std::size_t(p.ldy) * (p.selected_plan.n?p.nev:p.n));
+        const std::size_t y = p.rows_in_output ? 0 : padded_bytes<R>(std::size_t(p.ldy) * (p.selected_plan.n?p.nev:p.n));
         std::size_t rows = 0;
         tridiagonal_rows_workspace_size<R>(h,p.selected_plan,p.vectors,&rows,&later_host);
         rows = pheevd_round(rows);
@@ -484,7 +498,7 @@ void pheevd_workspace_size(const DdlaHandle_t &h, const PheevdPlan &p, T *query_
     }
     stage(p.backup_bytes + later, later_host);
     *backend_bytes =
-        pheevd_alignment + padded_bytes<T>(std::size_t(p.band) * p.band * p.steps) + engine + region;
+        pheevd_alignment + padded_bytes<T>(p.reduction.factor_elements()) + engine + region;
     *host_bytes = pheevd_alignment + 3 * padded_bytes<R>(n) +
                   padded_bytes<T>(std::is_same<T, R>::value ? 0 : n - 1) + host_region;
 }
@@ -531,39 +545,6 @@ PheevdResources<T>::PheevdResources(const DdlaHandle_t &h, const PheevdPlan &p,
         chase.emplace(h, p.chase);
 }
 
-template<class T>std::array<std::size_t,2> pheevd_staging_bytes(const DdlaHandle_t& h,const PheevdPlan& p,const PheevdResources<T>& resources)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.n)return high;
-    std::size_t pack=0,local=0,unpack=0,diag=0,send=0,recv=0;
-    pherm_complete_geometry(p.complete,pack,local,unpack,diag,send,recv);
-    high={pblas::communication_bytes(send,sizeof(T)),pblas::communication_bytes(recv,sizeof(T))};
-    pblas::staging_max(high,phe2hb_staging_bytes<T>(h,p.reduction));
-    if(p.engine==PheevdEngine::Householder){
-        const auto bytes=pblas::communication_bytes(std::min(phb2st_band_count(p.chase.input),std::size_t(INT_MAX/2)),sizeof(T));
-        high[0]=std::max(high[0],bytes);high[1]=std::max(high[1],bytes);
-    }
-#if DDLA_HAS_GPU
-    else if(p.chase.device_chase){
-        if(!resources.chase)throw std::invalid_argument("pheevd: prepare device chase resources before staging query");
-        pblas::staging_max(high,resources.chase->device_staging_bytes(h,p.chase));
-    }
-    if(p.job=='V'){
-        pblas::staging_max(high,detail::hb2st_replay_gpu_staging_bytes<T>(h,p.gpu_replay));
-        const auto grouped=detail::grouped_stage5_geometry(p.back,detail::grouped_stage5_default_options<T>(p.backend,p.n));
-        pblas::staging_max(high,detail::grouped_stage5_staging_bytes<T>(h,grouped));
-    }
-#else
-    (void)resources;
-#endif
-    // Stages 2/3's remaining exchanges operate on caller-owned host arrays:
-    // spatial band gather, node-team/history packets and tridiagonal D&C/II.
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> pheevd_staging_bytes<T>(const DdlaHandle_t&,const PheevdPlan&,const PheevdResources<T>&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
-
 template <DdlaBackend B, class T>
 void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &resources, T *A,
                 typename real_type<T>::type *output, T *Z, int &info, void *backend_work,
@@ -603,7 +584,7 @@ void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &
         T *const phases = take<T>(hw, std::is_same<T, R>::value ? 0 : n - 1);
         char *const base = static_cast<char *>(backend_work);
         char *w = pheevd_align(base);
-        T *const tmat = take<T>(w, std::size_t(p.band) * p.band * p.steps);
+        T *const tmat = take<T>(w, p.reduction.factor_elements());
         [[maybe_unused]] char *sink = nullptr;
         [[maybe_unused]] std::size_t sink_bytes = 0, sink_tail = 0;
         if (p.engine == PheevdEngine::AccumHost)
@@ -673,7 +654,10 @@ void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &
             if (p.job == 'V')
             {
                 const std::size_t y = std::size_t(p.ldy) * (p.selected_plan.n?p.nev:p.n);
-                if (p.engine == PheevdEngine::ReplayCpu)
+                R* const output_storage = reinterpret_cast<R*>(Z);
+                if (p.rows_in_output)
+                    Y = output_storage;
+                else if (p.engine == PheevdEngine::ReplayCpu)
                 {
                     // Keep the row source behind both D&C scratch and replay input;
                     // replay apply can reuse it once every input panel was read.
@@ -686,8 +670,10 @@ void pheevd_run(const DdlaHandle_t &h, const PheevdPlan &p, PheevdResources<T> &
                     Y = take<R>(solve, y);
                     solve_bytes = later_bytes - static_cast<std::size_t>(solve - later);
                 }
+                R* const output_work = p.vectors.borrow_q || p.vectors.borrow_strip
+                    ? output_storage + (p.rows_in_output ? y : 0) : nullptr;
                 tridiagonal_rows_run<B,R>(h,p.selected_plan,p.vectors,
-                    resources.vectors?&*resources.vectors:nullptr,d,e,values,Y,
+                    resources.vectors?&*resources.vectors:nullptr,d,e,values,Y,output_work,
                     solve,solve_bytes,host_region,host_region_bytes);
             }
             else
@@ -809,7 +795,7 @@ template <DdlaBackend Backend, typename T>
 static void pheevd_two_stage_impl(const DdlaHandle_t &handle, char jobz, char uplo, int n, int nev, T *A,
                                   const int *descA, typename real_type<T>::type *w, T *Z, const int *descZ,
                                   int &info, char method, const int *private_stage4 = nullptr,
-                                  DdlaBackend reduction_backend = DdlaBackend::CPU)
+                                  DdlaBackend reduction_backend = DdlaBackend::CPU, bool uplo_only = false)
 {
     info = 0;
     if (!handle)
@@ -845,8 +831,8 @@ static void pheevd_two_stage_impl(const DdlaHandle_t &handle, char jobz, char up
     spectral_impl::PheevdPlan plan;
     try
     {
-        plan = spectral_impl::pheevd_check<T>(handle, Backend, jobz, uplo, n, A, descA, w, Z, descZ,
-                                              *topology, method, private_stage4, reduction_backend, nev);
+        plan = spectral_impl::check_two_stage<T>(handle, Backend, jobz, uplo, n, A, descA, w, Z, descZ,
+                                                 *topology, method, private_stage4, reduction_backend, nev, uplo_only);
     }
     catch (...)
     {
@@ -859,9 +845,20 @@ static void pheevd_two_stage_impl(const DdlaHandle_t &handle, char jobz, char up
             std::size_t backend_bytes = 0, host_bytes = 0;
             vector<char> backend_work(handle);
             std::vector<char> host_work;
+            vector<T> private_matrix(handle);
+            T* matrix = A;
+            if (uplo_only && n)
+            {
+                detail::agree_local(handle, "pheevd_two_stage_uplo: work matrix", [&] {
+                    const int columns = num_loc(n, plan.nb, handle->mypcol_, 0, handle->npcols_);
+                    const auto cells = std::size_t(plan.source[DDLA_LLD_]) * columns;
+                    private_matrix.resize(std::max(std::size_t(1), cells));
+                    matrix = private_matrix.data();
+                });
+            }
             try
             {
-                spectral_impl::pheevd_workspace_size<T>(handle, plan, A, &backend_bytes, &host_bytes);
+                spectral_impl::pheevd_workspace_size<T>(handle, plan, matrix, &backend_bytes, &host_bytes);
                 backend_work.resize(backend_bytes);
                 host_work.resize(host_bytes);
             }
@@ -884,12 +881,21 @@ static void pheevd_two_stage_impl(const DdlaHandle_t &handle, char jobz, char up
                 profile.phase("prepare");
             try
             {
-                spectral_impl::pheevd_run<Backend, T>(handle, plan, *resources, A, w, Z, info,
+                if (uplo_only && n)
+                {
+                    detail::agree_local(handle, "pheevd_two_stage_uplo: copy input", [&] {
+                        detail::update_stored_triangle<Backend,true,T>(handle, uplo, n, descA, A, descA[DDLA_LLD_],
+                                                                matrix, plan.source[DDLA_LLD_]);
+                    });
+                }
+                spectral_impl::pheevd_run<Backend, T>(handle, plan, *resources, matrix, w, Z, info,
                                                       backend_work.data(), backend_bytes, host_work.data(),
                                                       host_bytes);
             }
             catch (...)
             {
+                if (uplo_only && Backend == DdlaBackend::GPU)
+                    (void)ddlaSynchronize(handle);
                 resources->release();
                 throw;
             }
@@ -917,8 +923,19 @@ void pheevd_two_stage(const DdlaHandle_t &handle, char jobz, char uplo, int n, i
     pheevd_two_stage_impl<Backend, T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info, 'A');
 }
 
-#define INST_NEV(B,T) template void pheevd_two_stage<B,T>(const DdlaHandle_t&,char,char,int,int, \
-    T*,const int*,typename real_type<T>::type*,T*,const int*,int&)
+template <DdlaBackend Backend, typename T>
+void pheevd_two_stage_uplo(const DdlaHandle_t &handle, char jobz, char uplo, int n, int nev, T *A,
+                           const int *descA, typename real_type<T>::type *w, T *Z, const int *descZ, int &info)
+{
+    pheevd_two_stage_impl<Backend,T>(handle, jobz, uplo, n, nev, A, descA, w, Z, descZ, info,
+                                     'A', nullptr, DdlaBackend::CPU, true);
+}
+
+#define INST_NEV(B,T) \
+    template void pheevd_two_stage<B,T>(const DdlaHandle_t&, char, char, int, int, T*,const int*, \
+        typename real_type<T>::type*, T*,const int*,int&); \
+    template void pheevd_two_stage_uplo<B,T>(const DdlaHandle_t&, char, char, int, int, T*,const int*, \
+        typename real_type<T>::type*, T*,const int*,int&)
 DDLA_FOR_EACH_BACKEND_TYPE(INST_NEV)
 #undef INST_NEV
 

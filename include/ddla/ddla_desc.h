@@ -10,30 +10,33 @@ namespace ddla{
 inline int indxg2p(int indxglob, int nb,
                               int isrcproc, int nprocs)
 {
-    return (isrcproc + indxglob / nb) % nprocs;
+    return static_cast<int>((static_cast<long long>(isrcproc) + indxglob / nb) % nprocs);
 }
 
 inline int indxg2l(int indxglob, int nb, int nprocs)
 {
-    return nb * (indxglob / (nb * nprocs)) + indxglob % nb;
+    return (indxglob / nb / nprocs) * nb + indxglob % nb;
 }
+
 inline int indxl2g(int indxloc, int nb, int iproc, int isrcproc, int nprocs)
 {
-    return nprocs * nb * (indxloc / nb) + indxloc % nb +
-            ((nprocs + iproc - isrcproc) % nprocs) * nb;
+    const int delta = iproc - isrcproc;
+    const int distance = delta < 0 ? delta + nprocs : delta;
+    // The global index of a descriptor-owned element fits in int.
+    const long long block = static_cast<long long>(indxloc / nb) * nprocs + distance;
+    return static_cast<int>(block * nb + indxloc % nb);
 }
 
 inline int num_loc(int n, int nb, int iproc, int srcproc, int nprocs)
 {
-    int count = n / (nb * nprocs) * nb;
-    int rest = n % (nb * nprocs);
-    if (rest > nb * ((iproc + nprocs - srcproc) % nprocs))
-    {
-        if (rest - nb * ((iproc + nprocs - srcproc) % nprocs) >= nb)
-            count += nb;
-        else
-            count += rest - nb * ((iproc + nprocs - srcproc) % nprocs);
-    }
+    // Count complete blocks first so even a block cycle larger than INT_MAX is valid.
+    const int blocks = n / nb;
+    const int count = (blocks / nprocs) * nb;
+    const int last = blocks % nprocs;
+    const int delta = iproc - srcproc;
+    const int distance = delta < 0 ? delta + nprocs : delta;
+    if (distance < last) return count + nb;
+    if (distance == last) return count + n % nb;
     return count;
 }
 

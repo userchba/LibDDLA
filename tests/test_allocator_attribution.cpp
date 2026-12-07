@@ -2,7 +2,6 @@
 #include "api_grid_test_common.h"
 #include "workspace_test_common.h"
 #include "allocation_attribution_probe_api.h"
-#include "Eigensolver/chebyshev_impl.h"
 #include <array>
 #include <cstddef>
 #include <cstdio>
@@ -69,67 +68,7 @@ void bindings(int rank,bool workspace)
 DdlaHandle_t create(int pr,int pc,char major)
 {
     DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,GPU));
-    DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::HostStagedMPI));
     DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,pr,pc,major));return h;
-}
-void descriptor(DdlaHandle_t h,int* d,int m,int n,int mb,int nb)
-{
-    DDLA_CHECK(ddlaDescInit(d,h,m,n,mb,nb,0,0,
-        std::max(1,num_loc(m,mb,h->myprow_,0,h->nprows_))+3));
-}
-void public_cold_fault(int pr,int pc,char major,Fault& fault)
-{
-    auto h=create(pr,pc,major);
-    {
-        constexpr int nev=3,nex=2,parent=45;
-        int da[DDLA_DLEN_],dz[DDLA_DLEN_];
-        descriptor(h,da,parent,parent,3,3);descriptor(h,dz,parent,nev+2,2,1);
-        DeviceBuffer<Z>a(h,local_size(h,da)),z(h,local_size(h,dz));
-        std::vector<double>w(nev,-313.);
-        int n=0,target_rank=h->nprocs;std::array<std::size_t,2> bytes{};
-        for(int candidate=13;candidate<=39;++candidate){
-            auto p=cb::check<Z>(h,GPU,'L',candidate,nev,nex,a.ptr,da,w.data(),z.ptr,dz,2e-11,80,12,false);
-            cb::Resources<Z> r(h,p);cb::prepare<GPU>(h,p,r);bytes=cb::staging_bytes<Z>(h,p);
-            const auto b=bytes[0];
-            bool unique=b&&b%256&&b!=p.stats_elements*sizeof(double)&&b!=2*std::size_t(p.q)*sizeof(double)&&
-                b!=std::size_t(p.q)*sizeof(Z)&&b!=std::size_t(std::max(1,p.columns))*sizeof(Z)&&
-                b!=std::size_t(p.q)*sizeof(double);
-            int owner=unique?h->myid:h->nprocs;
-            MPI_Allreduce(&owner,&target_rank,1,MPI_INT,MPI_MIN,h->comm);
-            if(target_rank<h->nprocs){n=candidate;break;}
-        }
-        require_all(n>0,"could not identify a cold DDLA staging allocation");
-        auto initial=make_local<Z>(h,da,[&](int i,int j){return i<n&&j<n?(i>=j?Z(i==j?i+1:0):Z(NAN)):Z(8157);});
-        auto initial_z=make_local<Z>(h,dz,[](int,int){return Z(717);});
-        upload(h,a.ptr,initial);upload(h,z.ptr,initial_z);DDLA_CHECK(ddlaSynchronize(h));
-        const auto slots=h->host_buffers<std::byte>(0,0);
-        require_all(!slots[0]&&!slots[1],"attribution probe requires a truly cold cache");
-        const bool target=h->myid==target_rank;
-        fault.arm(target?bytes[0]:0,1);
-        int iterations=-11,converged=-22,info=-33;bool threw=false;
-        try{pheevd_chebyshev<Z>(h,'L',n,nev,nex,a.ptr,da,w.data(),z.ptr,dz,2e-11,80,12,false,iterations,converged,info);}
-        catch(const std::exception&){threw=true;}
-        AllocationProbeSnapshot seen{};fault.end(&seen);const auto fired=fault.fired();fault.disarm();
-        std::fprintf(stderr,"ALLOCATION_ATTRIBUTION_COLD rank=%d target_rank=%d bytes=%zu,%zu threw=%d fired=%u iterations=%d converged=%d info=%d\n",
-            h->myid,target_rank,bytes[0],bytes[1],threw,fired,iterations,converged,info);
-        fault.dump(h->myid,"public_chebyshev_cold");
-        require_all(threw&&fired==unsigned(target),"actual DDLA cold staging fault did not fire/agreed-return");
-        require_all(!target||(seen.library_with_helper&&seen.legacy_rejected_library),
-            "actual DDLA stack did not reproduce the executable-helper rejection");
-        const auto after=download(h,a.ptr,initial.size()),after_z=download(h,z.ptr,initial_z.size());
-        bool same=iterations==-11&&converged==-22&&info==-33&&
-            !std::memcmp(after.data(),initial.data(),initial.size()*sizeof(Z))&&
-            !std::memcmp(after_z.data(),initial_z.data(),initial_z.size()*sizeof(Z));
-        for(auto x:w)same=same&&x==-313.;
-        require_all(same,"cold reservation failure mutated matrix, output or status");
-        // Same-handle retry also verifies that failed reservation did not poison resources.
-        pheevd_chebyshev<Z>(h,'L',n,nev,nex,a.ptr,da,w.data(),z.ptr,dz,2e-11,80,12,false,iterations,converged,info);
-        bool good=info==0&&converged==nev;
-        for(int j=0;j<nev;++j)good=good&&std::isfinite(w[j])&&std::abs(w[j]-(j+1.))<2e-8;
-        require_all(good,"public Chebyshev retry did not recover finite known eigenvalues");
-        if(!h->myid)std::puts("ALLOCATION_ATTRIBUTION_DDLA_PASS cold=1 fault=1 unchanged=1 retry=1 old_filter_rejection=1");
-    }
-    DDLA_CHECK(ddlaDestroy(h));
 }
 void fixture_control(int rank,Fault& fault,std::size_t bytes)
 {
@@ -199,8 +138,7 @@ int main(int argc,char** argv)
         bindings(rank,workspace);Vendor vendor;
         if(workspace){vendor_controls(pr,pc,major,true,nullptr,vendor);if(!rank)std::puts("WORKSPACE_ALLOCATION_ATTRIBUTION_PASS");}
         else{
-            require_all(size>1,"DDLA cold staging attribution requires a multi-rank native run");
-            Fault fault;public_cold_fault(pr,pc,major,fault);vendor_controls(pr,pc,major,false,&fault,vendor);
+            Fault fault;vendor_controls(pr,pc,major,false,&fault,vendor);
             if(!rank)std::puts("ALLOCATION_ATTRIBUTION_PROBE_PASS");
         }
     }catch(const std::exception& e){std::fprintf(stderr,"allocator attribution rank %d: %s\n",rank,e.what());status=1;}

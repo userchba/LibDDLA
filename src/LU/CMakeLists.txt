@@ -1,6 +1,9 @@
 # Distributed and serial LU factorization and the triangular solves built on
 # it.  Only pgetf2_kernels.cpp is GPU-only; the rest compiles on every backend.
 target_sources(ddla_lib PRIVATE
+    pgetri.cpp
+    pgetri_nopiv.cpp
+    pgetri_bpiv.cpp
     getrf.cpp
     laswp.cpp
     pgetf2.cpp

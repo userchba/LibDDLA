@@ -53,6 +53,7 @@ constexpr auto GPUBLAS_FILL_MODE_UPPER = DDLA_GPU_BLAS_CONST(FILL_MODE_UPPER);
 constexpr auto GPUBLAS_OP_C = DDLA_GPU_BLAS_CONST(OP_C);
 constexpr auto GPUBLAS_OP_N = DDLA_GPU_BLAS_CONST(OP_N);
 constexpr auto GPUBLAS_OP_T = DDLA_GPU_BLAS_CONST(OP_T);
+constexpr auto GPUBLAS_POINTER_MODE_HOST = DDLA_GPU_BLAS_CONST(POINTER_MODE_HOST);
 constexpr auto GPUBLAS_POINTER_MODE_DEVICE = DDLA_GPU_BLAS_CONST(POINTER_MODE_DEVICE);
 constexpr auto GPUBLAS_SIDE_LEFT = DDLA_GPU_BLAS_CONST(SIDE_LEFT);
 constexpr auto GPUBLAS_SIDE_RIGHT = DDLA_GPU_BLAS_CONST(SIDE_RIGHT);
@@ -223,6 +224,34 @@ constexpr auto gpucclSum = ncclSum;
 #define gpublasZsymm DDLA_GPU_BLAS(Zsymm)
 #define gpublasZsyrk DDLA_GPU_BLAS(Zsyrk)
 #define gpublasZsyr2k DDLA_GPU_BLAS(Zsyr2k)
+// Additional Level-1 BLAS families.
+#define gpublasSasum DDLA_GPU_BLAS(Sasum)
+#define gpublasDasum DDLA_GPU_BLAS(Dasum)
+#define gpublasScasum DDLA_GPU_BLAS(Scasum)
+#define gpublasDzasum DDLA_GPU_BLAS(Dzasum)
+#define gpublasScopy DDLA_GPU_BLAS(Scopy)
+#define gpublasDcopy DDLA_GPU_BLAS(Dcopy)
+#define gpublasCcopy DDLA_GPU_BLAS(Ccopy)
+#define gpublasZcopy DDLA_GPU_BLAS(Zcopy)
+#define gpublasIsamin DDLA_GPU_BLAS(Isamin)
+#define gpublasIdamin DDLA_GPU_BLAS(Idamin)
+#define gpublasIcamin DDLA_GPU_BLAS(Icamin)
+#define gpublasIzamin DDLA_GPU_BLAS(Izamin)
+#define gpublasCdotu DDLA_GPU_BLAS(Cdotu)
+#define gpublasZdotu DDLA_GPU_BLAS(Zdotu)
+#define gpublasSrot DDLA_GPU_BLAS(Srot)
+#define gpublasDrot DDLA_GPU_BLAS(Drot)
+#define gpublasCrot DDLA_GPU_BLAS(Crot)
+#define gpublasZrot DDLA_GPU_BLAS(Zrot)
+#define gpublasSrotg DDLA_GPU_BLAS(Srotg)
+#define gpublasDrotg DDLA_GPU_BLAS(Drotg)
+#define gpublasCrotg DDLA_GPU_BLAS(Crotg)
+#define gpublasZrotg DDLA_GPU_BLAS(Zrotg)
+#define gpublasSrotm DDLA_GPU_BLAS(Srotm)
+#define gpublasDrotm DDLA_GPU_BLAS(Drotm)
+#define gpublasSrotmg DDLA_GPU_BLAS(Srotmg)
+#define gpublasDrotmg DDLA_GPU_BLAS(Drotmg)
+
 // Diagonal matrix multiplication.
 #define gpublasSdgmm DDLA_GPU_BLAS(Sdgmm)
 #define gpublasDdgmm DDLA_GPU_BLAS(Ddgmm)

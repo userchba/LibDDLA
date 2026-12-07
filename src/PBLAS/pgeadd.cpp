@@ -237,9 +237,8 @@ void rectangles(char op, int m, int n, const int* a, int ia, int ja,
     }
 }
 
-// Actual remote payload counts. The count checker and staging preparation
-// use the same rectangle partition as redistribution; local snapshots are
-// appended after MPI counts and therefore do not consume host staging slots.
+// Count remote payload with the same rectangle partition as redistribution.
+// Local snapshots are appended after MPI counts.
 std::array<std::size_t,2> remote_counts(const DdlaHandle_t& h,char op,int m,int n,
     const int* da,int ia,int ja,const int* dc,int ic,int jc)
 {
@@ -583,44 +582,6 @@ void pgeadd_check(const DdlaHandle_t& h, char transa, char transb, int m, int n,
     pgeadd_check<Backend>(h,transa,transb,m,n,da,ia,ja,db,ib,jb,dc,ic,jc,true,true);
 }
 
-std::array<std::size_t,2> pgeadd_staging_bytes(const DdlaHandle_t& h,
-    char ta,char tb,bool use_a,bool use_b,int m,int n,
-    const int* da,int ia,int ja,const int* db,int ib,int jb,
-    const int* dc,int ic,int jc,std::size_t width)
-{
-    std::array<std::size_t,2> bytes{};
-    if(h->backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !m || !n)
-        return bytes;
-    --ic;--jc;
-    const auto operand=[&](char op,bool used,const int* d,int i,int j) {
-        if(!used)return;
-        --i;--j;
-        if(local_layout(h,op,d,i,j,dc,ic,jc))return;
-        std::array<std::size_t,2> counts{};
-        if(slab_route(h,op,m,n,d,i,j,dc,ic,jc)) {
-            int dest,source;
-            slab_peers(h,op,d,i,j,dc,ic,jc,dest,source);
-            if(dest==h->myid)return; // Runtime takes a local copy, not sendrecv.
-            const int rows=op=='N'?m:n,cols=op=='N'?n:m;
-            counts[0]=std::size_t(num_loc(i+rows,d[DDLA_MB_],h->myprow_,d[DDLA_RSRC_],h->nprows_)
-                               -num_loc(i,d[DDLA_MB_],h->myprow_,d[DDLA_RSRC_],h->nprows_))
-                     *(num_loc(j+cols,d[DDLA_NB_],h->mypcol_,d[DDLA_CSRC_],h->npcols_)
-                       -num_loc(j,d[DDLA_NB_],h->mypcol_,d[DDLA_CSRC_],h->npcols_));
-            counts[1]=std::size_t(num_loc(ic+m,dc[DDLA_MB_],h->myprow_,dc[DDLA_RSRC_],h->nprows_)
-                               -num_loc(ic,dc[DDLA_MB_],h->myprow_,dc[DDLA_RSRC_],h->nprows_))
-                     *(num_loc(jc+n,dc[DDLA_NB_],h->mypcol_,dc[DDLA_CSRC_],h->npcols_)
-                       -num_loc(jc,dc[DDLA_NB_],h->mypcol_,dc[DDLA_CSRC_],h->npcols_));
-        }else counts=remote_counts(h,op,m,n,d,i,j,dc,ic,jc);
-        for(std::size_t slot=0;slot<2;++slot) {
-            if(width && counts[slot]>std::numeric_limits<std::size_t>::max()/width)
-                throw std::length_error("pgeadd: staged communication byte count overflow");
-            bytes[slot]=std::max(bytes[slot],counts[slot]*width);
-        }
-    };
-    operand(ta,use_a,da,ia,ja);operand(tb,use_b,db,ib,jb);
-    return bytes;
-}
-
 // Component 2.  Backend: [ send | receive | packed | aa | bb ]
 // (staging_counts) and, on a GPU handle that can take the redistribution
 // route, the device copy of its schedule [ pack (src) | local (min(src, dst))
@@ -866,13 +827,6 @@ void pgeadd(const DdlaHandle_t& h, char transa, char transb, int m, int n,
                 : !pgeadd_impl::aligned_blocks(transb,db,ib-1,jb-1,dc,ic-1,jc-1))));
         backend_work.resize(backend_bytes);
         host_work.resize(host_bytes);
-        if constexpr(Backend==DdlaBackend::GPU) {
-            if(h->communication()==DdlaCommunication::HostStagedMPI) {
-                const auto staged=pgeadd_impl::pgeadd_staging_bytes(h,transa,transb,
-                    alpha!=T(0),beta!=T(0),m,n,da,ia,ja,db,ib,jb,dc,ic,jc,sizeof(T));
-                (void)h->host_buffers<std::byte>(staged[0],staged[1]);
-            }
-        }
     };
     if (h->nprocs > 1)
         detail::agree_local(h, "pgeadd workspace preparation", prepare);

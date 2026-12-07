@@ -47,7 +47,7 @@
 namespace ddla {
 
 namespace spectral_impl {
-template<class T>void phe2hb_upper_av_run(const DdlaHandle_t&,const Phe2hbPlan&,int,const T*,const T*,const T*,int,T*,T*,T*,T*,void*,std::size_t);
+template<class T>void phe2hb_upper_av_run(const DdlaHandle_t&,const Phe2hbPlan&,int,const T*,const T*,const T*,int,T*,T*,T*,T*,int,int,void*,std::size_t);
 template<class T>void phe2hb_upper_update_run(const DdlaHandle_t&,const Phe2hbPlan&,int,T*,const T*,const T*,int);
 Phe2hbPlan phe2hb_geometry(const DdlaHandle_t& h,DdlaBackend backend,int n,const int* desc,int nbw,int requested_upper_tile,bool inplace)
 {
@@ -97,29 +97,9 @@ template<class T>void phe2hb_workspace_size(const DdlaHandle_t& h,const Phe2hbPl
     phe2hb_panel_workspace_size<T>(h,p.descriptor.data(),p.n,p.nbw,p.inplace,A,tau,&panel,host_bytes);
     ptranspose_vectors_workspace_size<T>(h,p.extent,p.nbw,p.nb,&transpose);
     *backend_bytes=detail::padded_bytes<T>((ldv+(p.upper_tile>0?std::max(ldv,ldc):ldv))*nbw)
-        +detail::padded_bytes<T>(ldc*2*nbw)+2*detail::padded_bytes<T>(ldv*nbw)
+        +detail::padded_bytes<T>(ldc*2*nbw)+(p.upper_tile>0?2:1)*detail::padded_bytes<T>(ldv*nbw)
         +3*detail::padded_bytes<T>(nbw*nbw)+std::max(panel,transpose);
 }
-
-template<class T>std::array<std::size_t,2> phe2hb_staging_bytes(const DdlaHandle_t& h,const Phe2hbPlan& p)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI)return high;
-    const auto both=[&](std::size_t count){const auto bytes=pblas::communication_bytes(std::min(count,std::size_t(INT_MAX/2)),sizeof(T));
-        high[0]=std::max(high[0],bytes);high[1]=std::max(high[1],bytes);};
-    for(int step=p.steps;step>=1;--step){
-        const int start=step*p.nbw,nc=std::min(p.n-start,p.nbw),end=start+nc-p.nbw;
-        const auto qr=qr_impl::qr_geometry(h,p.descriptor.data(),'L',end,nc,start);
-        pblas::staging_max(high,qr_impl::qr_block_staging_bytes<T>(h,qr,p.descriptor.data(),true,p.inplace,true));
-        const auto transpose=ptranspose_vectors_geometry(h,p.backend,start,nc,p.nb,p.ldv,p.ldc,false,false);
-        pblas::staging_max(high,ptranspose_vectors_staging_bytes(h,transpose,sizeof(T)));
-        both(std::size_t(p.ldv)*nc);both(std::size_t(p.nbw)*p.nbw);
-    }
-    return high;
-}
-#define STAGING_SIZE(T) template std::array<std::size_t,2> phe2hb_staging_bytes<T>(const DdlaHandle_t&,const Phe2hbPlan&)
-DDLA_FOR_EACH_TYPE(STAGING_SIZE)
-#undef STAGING_SIZE
 
 template<DdlaBackend Backend,class T>
 void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat,int& info,
@@ -138,18 +118,11 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
         char* const base=static_cast<char*>(backend_work);char* w=base;
         T* vmr=detail::take<T>(w,(std::size_t(ld_v)+(upper_tile>0?std::max(ld_v,ld_c):ld_v))*nbw);
         T* Vc=detail::take<T>(w,std::size_t(ld_c)*2*nbw);
-        T* Yp=detail::take<T>(w,std::size_t(ld_v)*nbw);T* Y=detail::take<T>(w,std::size_t(ld_v)*nbw);
+        T* Yp=upper_tile>0?detail::take<T>(w,std::size_t(ld_v)*nbw):nullptr;T* Y=detail::take<T>(w,std::size_t(ld_v)*nbw);
         T* vav=detail::take<T>(w,std::size_t(nbw)*nbw);T* Zbuf=detail::take<T>(w,std::size_t(nbw)*nbw);
         T* M=detail::take<T>(w,std::size_t(nbw)*nbw);
         assert(static_cast<std::size_t>(w-base)<=backend_bytes);
         void* const child=w;const std::size_t child_bytes=backend_bytes-static_cast<std::size_t>(w-base);
-        const auto reduce=[&](CommScope scope,const T* src,T* dst,std::size_t count) {
-            // Keep the complex CCL real-component count representable as int.
-            for(std::size_t offset=0;offset<count;) {
-                const int length=static_cast<int>(std::min(count-offset,std::size_t(INT_MAX/2)));
-                commAllReduce<Backend>(handle,scope,src+offset,dst+offset,length,cclSum);offset+=length;
-            }
-        };
         for (int istep = nsteps; istep >= 1; --istep) {
             const int panel_start = istep * nbw;                     // 0-based
             const int n_cols = std::min(n, panel_start + nbw) - panel_start;
@@ -167,9 +140,9 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
             T* U = vmr + static_cast<std::size_t>(n_cols) * ld_v;
             T* Vcp = Vc + static_cast<std::size_t>(n_cols) * ld_c;
             T* Ucp = Vc;
-            // This panel's T factor: the panel step stores it (T_L^H, stream-ordered) into its
-            // tmat slot before step 5 and step 6 read it.
-            T* const Tstep = tmat + static_cast<std::size_t>(istep - 1) * nbw * nbw;
+            // Only a later back-transformation needs the previous panels' T factors.
+            const int panel_slot = policy.retain_factors ? istep - 1 : 0;
+            T* const Tstep = tmat + std::size_t(panel_slot) * nbw * nbw;
 
             // ---- 1) panel factorization (also produces V in vmr and T in the tmat slot) ----
             phe2hb_panel_run<Backend,T>(handle,A,descA,panel_start,n_cols,nbw,policy.inplace,
@@ -180,31 +153,41 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
             // ---- 3) V to the column layout --------------------------------------
             ptranspose_vectors_run<Backend,T>(handle,trans,vmr,Vcp,child,child_bytes);
 
+            // Only active rows and columns participate in each panel reduction.
+            const int ld_y = std::max(1, l_rows);
             // ---- 4) Y = A V: local partials, summed over the process row --------
             {
                 if constexpr (Backend == DdlaBackend::CPU) {
                     if(upper_tile>0) {
                         // U is not live until Step6. Its private allocation also
                         // fits ld_c*n_cols for the temporary column result.
-                        phe2hb_upper_av_run<T>(handle,policy,panel_start,A,vmr,Vcp,n_cols,Yp,Y,Ucp,U,child,child_bytes);
+                        phe2hb_upper_av_run<T>(handle,policy,panel_start,A,vmr,Vcp,n_cols,Yp,Y,Ucp,U,ld_y,std::max(1,l_cols),child,child_bytes);
                     }
                 }
                 if (Backend != DdlaBackend::CPU || upper_tile == 0) {
-                    DDLA_CHECK(ddlaMemset(handle,Yp,0,static_cast<std::size_t>(ld_v)*n_cols*sizeof(T)));
-                    if(l_rows>0&&l_cols>0)
-                        blas_impl::gemm_run<Backend,T>(handle,'N','N',l_rows,n_cols,l_cols,T(1),A,lld,Vcp,ld_c,T(0),Yp,ld_v);
-                    reduce(CommScope::Row,Yp,Y,std::size_t(ld_v)*n_cols);
+                    // The U slot becomes live in step 6. Use it for the partial
+                    // product before the row reduction writes the independent Y.
+                    const auto count = std::size_t(l_rows) * n_cols;
+                    if (count) {
+                        if (l_cols)
+                            blas_impl::gemm_run<Backend,T>(handle,'N','N',l_rows,n_cols,l_cols,
+                                T(1),A,lld,Vcp,ld_c,T(0),U,ld_y);
+                        else
+                            DDLA_CHECK(ddlaMemset(handle,U,0,count*sizeof(T)));
+                        commAllReduceSum<Backend>(handle, CommScope::Row, U, Y, count);
+                    }
                 }
             }
 
             // ---- 5) Z = V^H Y (Col-allreduce), M = T Z T^H in backend memory ------
             {
-                DDLA_CHECK(ddlaMemset(handle, Zbuf, 0, static_cast<std::size_t>(nbw) * nbw * sizeof(T)));
+                if (l_rows == 0 || n_cols != nbw)
+                    DDLA_CHECK(ddlaMemset(handle,Zbuf,0,std::size_t(nbw)*nbw*sizeof(T)));
                 if (l_rows > 0) {
                     blas_impl::gemm_run<Backend, T>(handle, 'C', 'N', n_cols, n_cols, l_rows,
-                                     T(1), vmr, ld_v, Y, ld_v, T(0), Zbuf, nbw);
+                                     T(1), vmr, ld_v, Y, ld_y, T(0), Zbuf, nbw);
                 }
-                reduce(CommScope::Col,Zbuf,vav,std::size_t(nbw)*nbw);
+                commAllReduceSum<Backend>(handle, CommScope::Col, Zbuf, vav, std::size_t(nbw) * nbw);
                 if (l_rows > 0) {
                     // M = T Z T^H stays in backend memory as two GEMMs (the old host
                     // loop paid a D2H of Z + two n_cols^3 loops + an H2D of M,
@@ -218,7 +201,7 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
                     // as the W = T Z scratch is ordered behind the allreduce that
                     // reads it in every build: CCL collectives are enqueued on
                     // static_cast<gpuStream_t>(handle->stream) (the GEMMs follow on the same stream), and
-                    // the tunnel/direct-MPI paths synchronize inside
+                    // the direct MPI path synchronizes inside
                     // commAllReduce.  Only the leading n_cols x n_cols block of
                     // M is written (beta = 0), and that is the only block step
                     // 6 reads.
@@ -233,11 +216,10 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
             {
                 if (l_rows > 0) {
                     blas_impl::gemm_run<Backend, T>(handle, 'N', 'C', l_rows, n_cols, n_cols,
-                                     T(1), Y, ld_v, Tstep, nbw, T(0), U, ld_v);
+                                     T(1), Y, ld_y, Tstep, nbw, T(0), U, ld_v);
                     blas_impl::gemm_run<Backend, T>(handle, 'N', 'N', l_rows, n_cols, n_cols,
                                      T(-0.5), vmr, ld_v, M, nbw, T(1), U, ld_v);
                 }
-                DDLA_CHECK(ddlaSynchronize(handle));
             }
 
             // ---- 7) U to the column layout --------------------------------------
@@ -264,9 +246,11 @@ void phe2hb_run(const DdlaHandle_t& handle,const Phe2hbPlan& policy,T* A,T* tmat
                     blas_impl::gemm_run<Backend, T>(handle, 'N', 'C', l_rows, l_cols, k2,
                                      T(-1), vmr, ld_v, Vc, ld_c, T(1), A, lld);
                 }
-                DDLA_CHECK(ddlaSynchronize(handle));
             }
         }
+        // The BLAS and CCL operations above share the handle stream. MPI
+        // transports synchronize at their own device/host boundaries.
+        DDLA_CHECK(ddlaSynchronize(handle));
 
     } catch (...) {
         // Retire queued host reads before the caller reuses or releases scratch.
@@ -306,28 +290,28 @@ namespace spectral_impl {
 template<class T>
 void phe2hb_upper_av_run(const DdlaHandle_t& h,const Phe2hbPlan& p,int extent,const T* A,
     const T* Vr,const T* Vc,int nvec,T* Wr_partial,T* Wr,T* Wc_partial,T* Wc,
-    void* work,std::size_t bytes)
+    int row_pitch,int column_pitch,void* work,std::size_t bytes)
 {
     std::exception_ptr failure;
     const int nb=p.nb,lld=p.lld,pr=p.nprows,pc=p.npcols,mr=p.myprow,mc=p.mypcol,ldr=p.ldv,ldc=p.ldc,tile=p.upper_tile;
     try {
-        DDLA_CHECK(ddlaMemset(h,Wr_partial,0,std::size_t(ldr)*nvec*sizeof(T)));
-        DDLA_CHECK(ddlaMemset(h,Wc_partial,0,std::size_t(ldc)*nvec*sizeof(T)));
+        DDLA_CHECK(ddlaMemset(h,Wr_partial,0,std::size_t(row_pitch)*nvec*sizeof(T)));
+        DDLA_CHECK(ddlaMemset(h,Wc_partial,0,std::size_t(column_pitch)*nvec*sizeof(T)));
         for(int first=0;first<extent;) {
             const int edge=first+std::min(tile,extent-first);
             const int r0=num_loc(first,nb,mr,0,pr),r1=num_loc(edge,nb,mr,0,pr);
             const int c0=num_loc(first,nb,mc,0,pc),c1=num_loc(edge,nb,mc,0,pc);
             if(r1>0&&c1>c0)blas_impl::gemm_run<DdlaBackend::CPU,T>(h,'N','N',r1,nvec,c1-c0,T(1),
-                A+std::size_t(c0)*lld,lld,Vc+c0,ldc,T(1),Wr_partial,ldr);
+                A+std::size_t(c0)*lld,lld,Vc+c0,ldc,T(1),Wr_partial,row_pitch);
             if(r0>0&&c1>c0)blas_impl::gemm_run<DdlaBackend::CPU,T>(h,'C','N',c1-c0,nvec,r0,T(1),
-                A+std::size_t(c0)*lld,lld,Vr,ldr,T(1),Wc_partial+c0,ldc);
+                A+std::size_t(c0)*lld,lld,Vr,ldr,T(1),Wc_partial+c0,column_pitch);
             first=edge;
         }
     }catch(...){failure=std::current_exception();}
     detail::agree_failure(h,failure,"CPU upper band reduction");
-    commAllReduce<DdlaBackend::CPU>(h,CommScope::Row,Wr_partial,Wr,ldr*nvec,cclSum);
-    commAllReduce<DdlaBackend::CPU>(h,CommScope::Col,Wc_partial,Wc,ldc*nvec,cclSum);
-    const auto reverse=ptranspose_vectors_geometry(h,DdlaBackend::CPU,extent,nvec,nb,ldc,ldr,true,true);
+    commAllReduceSum<DdlaBackend::CPU>(h, CommScope::Row, Wr_partial, Wr, std::size_t(row_pitch) * nvec);
+    commAllReduceSum<DdlaBackend::CPU>(h, CommScope::Col, Wc_partial, Wc, std::size_t(column_pitch) * nvec);
+    const auto reverse=ptranspose_vectors_geometry(h,DdlaBackend::CPU,extent,nvec,nb,column_pitch,row_pitch,true,true);
     ptranspose_vectors_run<DdlaBackend::CPU,T>(h,reverse,Wc,Wr,work,bytes);
 }
 
@@ -373,7 +357,7 @@ void phe2hb_upper_av_cpu(const DdlaHandle_t& h,int extent,const T* A,const int* 
         p=upper_cpu_geometry(h,desc,ldr,ldc,tile);
     }catch(...){failure=std::current_exception();}
     detail::agree_failure(h,failure,"CPU upper band reduction");
-    spectral_impl::phe2hb_upper_av_run(h,p,extent,A,Vr,Vc,nvec,Wr_partial,Wr,Wc_partial,Wc,aux,aux_elements*sizeof(T));
+    spectral_impl::phe2hb_upper_av_run(h,p,extent,A,Vr,Vc,nvec,Wr_partial,Wr,Wc_partial,Wc,ldr,ldc,aux,aux_elements*sizeof(T));
 }
 template<class T>
 void phe2hb_upper_update_cpu(const DdlaHandle_t& h,int extent,T* A,const int* desc,

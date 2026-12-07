@@ -61,7 +61,7 @@ template<class T>Hb2stReplayGpuPlan hb2st_replay_gpu_check(const DdlaHandle_t&,i
 // rank: the replay's j0 / rows, cosines and sines (rcmax each), with waves the
 // wave tops, member counts (rcmax each) and offsets (rcmax + 1); P > 1: the
 // own strip (n x max(nc, 1), unless main is borrowed) and the spill column
-// (n), the send and receive panels (n x width each) and eight device integer
+// (n), the send and receive panels (the larger input/output message on this rank) and eight device integer
 // arrays (max(P, width) each); then the phases (n - 1) when the plan has them.
 // Host: one history chunk of records (record_capacity); with history and
 // columns: cosines and sines (rcmax each), the level state last (n), levels
@@ -73,10 +73,6 @@ template<class T>Hb2stReplayGpuPlan hb2st_replay_gpu_check(const DdlaHandle_t&,i
 // Hb2stReplayGpuResources'.
 template<class T>void hb2st_replay_gpu_workspace_size(const DdlaHandle_t&,const Hb2stReplayGpuPlan&,std::size_t* backend_bytes,
     std::size_t* host_bytes);
-
-// Exact device-transport high waters; record/history exchange itself uses
-// host MPI and does not consume the handle's staging slots.
-template<class T>std::array<std::size_t,2> hb2st_replay_gpu_staging_bytes(const DdlaHandle_t&,const Hb2stReplayGpuPlan&);
 
 // Two pinned upload slots and their copy events (pipelined plans only).
 template<class T>class Hb2stReplayGpuResources {

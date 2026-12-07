@@ -118,8 +118,8 @@ inline Hb2stFinishPanel hb2st_finish_panel_map(int n,int npr,int npc,int mypr,in
 }
 
 // All ranks use shared dimensions only. The 256 MiB target covers product /
-// receive reuse, send, broadcast and phase panels, plus the two host-staged
-// communication buffers even in a direct GPU-collective build. Metadata,
+// receive reuse, send, broadcast and phase panels. Keep headroom proportional
+// to the exchanged payload so removing a transport cannot widen panels. Metadata,
 // phases and the CPU's separately bounded packed-Q panel are O(n/P + P + n).
 // One column is the minimum if an exceptionally large problem exceeds the
 // target already at width one. No allocation grows as n*n/P here.
@@ -136,8 +136,8 @@ inline std::size_t hb2st_finish_panel_bytes(int n, int npr, int npc, int mb, int
     const std::size_t broadcast = P > 1 ? krows * width * real_bytes : 0;
     const std::size_t phase = scalar_bytes != real_bytes ? krows * width * scalar_bytes : 0;
     const std::size_t redist = P > 1 ? std::max(product, recv) + product : 0;
-    const std::size_t staging = P > 1 ? std::max(broadcast, product) + recv : 0;
-    return broadcast + phase + redist + staging;
+    const std::size_t transport_headroom = P > 1 ? std::max(broadcast, product) + recv : 0;
+    return broadcast + phase + redist + transport_headroom;
 }
 
 inline int hb2st_finish_panel_width(int n, int npr, int npc, int mb, int nb,

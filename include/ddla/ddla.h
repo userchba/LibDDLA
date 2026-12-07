@@ -381,9 +381,11 @@ void plapiv(
  * @brief Swap two rows or two columns between distributed matrices.
  *
  * Exchanges the segment of length N starting at (ia,ja) in A with the
- * segment starting at (ib,jb) in B.  inca=1 swaps columns, inca=m swaps rows.
- * Communication occurs only when the source and target rows/columns reside on
- * different processes.
+ * segment starting at (ib,jb) in B. The increment equal to the descriptor
+ * global row count selects a row (also when that count is one); otherwise an
+ * increment of one selects a column. Independent source/destination blocks,
+ * source coordinates, orientations and origins are supported by redistribution.
+ * Selected outputs must be disjoint; an identical logical view is a no-op.
  *
  * @tparam T        Scalar type.
  * @param handle Handle owning the process grid and stream.
@@ -392,12 +394,12 @@ void plapiv(
  * @param ia    Starting global row index in A (1-based).
  * @param ja    Starting global column index in A (1-based).
  * @param descA ScaLAPACK int[9] descriptor for A.
- * @param inca  1 (swap columns) or m_A (swap rows).
+ * @param inca  m_A (row, taking priority) or 1 (column).
  * @param B     Pointer in the selected backend to distributed matrix B.
  * @param ib    Starting global row index in B (1-based).
  * @param jb    Starting global column index in B (1-based).
  * @param descB ScaLAPACK int[9] descriptor for B.
- * @param incb  Increment for B (must match inca when inca == 1).
+ * @param incb  m_B (row, taking priority) or 1 (column).
  */
 template <typename T>
 void pswap(
@@ -439,6 +441,71 @@ template <typename T>
 void scatter(const DdlaHandle_t& handle, int m, int n,
              T* A, int ia, int ja, const int* descA,
              int root, const T* src, int ldsrc);
+
+/**
+ * @brief Redistribute a rectangular submatrix between layouts on one grid.
+ *
+ * Copies A(ia:ia+m-1,ja:ja+n-1) to B(ib:ib+m-1,jb:jb+n-1), using one-based
+ * global indices. This overload uses handle for execution and both grids;
+ * block sizes, sources, matrix extents and local leading dimensions may differ.
+ * Data is copied exactly, without arithmetic. Entries outside the destination
+ * region, its padding and the source are preserved, except where A and B alias.
+ * A local packed source snapshot permits overlapping source/destination storage.
+ * Empty regions access no matrix data but still validate collective metadata.
+ * Descriptor block/grid products and owner-index arithmetic must fit int;
+ * unsupported layouts throw collectively before index calculations.
+ *
+ * @param handle Execution handle; every rank of its communicator participates.
+ * @param m Number of rows copied, nonnegative.
+ * @param n Number of columns copied, nonnegative.
+ * @param A Distributed source in backend memory, read-only except for aliasing.
+ * @param ia First source row, one-based.
+ * @param ja First source column, one-based.
+ * @param descA Source ScaLAPACK int[9] descriptor; CTXT is ignored.
+ * @param B Distributed destination in backend memory.
+ * @param ib First destination row, one-based.
+ * @param jb First destination column, one-based.
+ * @param descB Destination ScaLAPACK int[9] descriptor; CTXT is ignored.
+ */
+template <typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n,
+             const T* A, int ia, int ja, const int* descA,
+             T* B, int ib, int jb, const int* descB);
+
+/**
+ * @brief Redistribute a submatrix between independent process grids.
+ *
+ * The execution handle selects the backend, communication policy and union
+ * communicator. All its ranks call, including ranks in neither matrix grid.
+ * The source and destination communicators must be subgroups of this union;
+ * they may overlap, be disjoint, use different rank ordering or different
+ * rectangular process grids. source_handle/destination_handle are null on
+ * nonmembers; the corresponding matrix pointer and descriptor are ignored
+ * there and may be null. On members, grid handles must use the execution
+ * backend and the same local GPU device. Distinct GPU queues are synchronized.
+ * Grid membership, global descriptors and operation metadata are validated
+ * collectively before transfer; descriptor CTXT fields do not identify grids.
+ *
+ * Both regions use one-based indices and the exact-copy, alias and preservation
+ * rules of the one-grid overload. Local data may be null when no selected
+ * entries belong to the rank. The routine completes the required transfers
+ * before returning. Additional storage is O(local selected source + local
+ * selected destination), plus local transfer metadata and O(P) rank maps.
+ * The algorithm uses no extra
+ * global-matrix gather or replication; the requested layouts can inherently
+ * make ownership uneven. Each rank's total selected source and destination
+ * payload must fit an int MPI count/displacement (INT_MAX elements each);
+ * exceeding this capacity throws collectively before transfer.
+ *
+ * @param handle Execution handle on the union communicator, nonnull on all ranks.
+ * @param source_handle Source-grid handle, or null outside that grid.
+ * @param destination_handle Destination-grid handle, or null outside that grid.
+ */
+template <typename T>
+void pgemr2d(const DdlaHandle_t& handle, int m, int n,
+             const T* A, int ia, int ja, const int* descA,
+             T* B, int ib, int jb, const int* descB,
+             const DdlaHandle_t& source_handle, const DdlaHandle_t& destination_handle);
 
 /**
  * @brief Distributed LU factorization with partial (row) pivoting:
@@ -1068,6 +1135,34 @@ void ppotrf(
     T* A, int ia, int ja, const int* descA,
     int& info // host pointer
 );
+
+/**
+ * @brief Trace-truncated pivoted Cholesky of a positive semidefinite matrix.
+ *
+ * Reads the selected triangle ('L' or 'U') of the leading n-by-n block of A,
+ * a real symmetric or complex Hermitian matrix on the handle's 2D grid.
+ * A is preserved. Produces A ~= L * L^H in the original row order. The
+ * algorithm stops when the residual trace is <= trace_tol or max_rank
+ * columns have been accepted. trace_tol is a nonnegative absolute tolerance.
+ *
+ * Divide n rows among P communicator ranks in contiguous slabs: rank p
+ * owns floor(n/P) + (p < n%P) rows starting at p*floor(n/P) + min(p,n%P).
+ * L is an ldl-by-max_rank backend buffer in column-major order, with
+ * ldl >= max(1, local rows). Only the first rank columns and their active
+ * rows are written. A and L may not alias. With P=1, L has all n rows.
+ *
+ * piv is a host array of max_rank entries on every rank. The first rank
+ * entries are the one-based original indices in selection order. Equal
+ * residual pivots are chosen in order of increasing original index.
+ * rank and residual_trace are replicated host outputs. info is zero on a
+ * normal stop, including at max_rank even if residual_trace > trace_tol.
+ * A detected invalid residual gives info=rank+1 and residual_trace=NaN.
+ * The routine assumes finite PSD input and does not certify that property.
+ */
+template <typename T>
+void ppstrf(const DdlaHandle_t& handle, char uplo, int n, const T* A, const int* descA,
+            int max_rank, T* L, int ldl, double trace_tol, int* piv,
+            int& rank, double& residual_trace, int& info);
 
 /**
  * @brief Single-GPU Cholesky factorization from the bottom-right corner.
@@ -2052,6 +2147,18 @@ void write_matrix(const DdlaHandle_t& handle, const T* A, int m, int n, const ch
 
 template <typename T>
 void scal(const DdlaHandle_t& handle, int n, const T& alpha, T* x, int incx);
+
+/** @brief Divide a local vector by a nonzero, finite HOST scalar in place.
+ * Supports matching real/complex types and real divisors of complex vectors.
+ * x resides in the handle's memory domain; active vectors need incx > 0.
+ * n == 0 is a no-op. No caller workspace or communication is needed.
+ * CPU real divisors use LAPACK xRSCL with direct division at extreme ranges;
+ * complex divisors use guarded BLAS scaling or xLADIV. CUDA/HIP share a
+ * stream-ordered division kernel.
+ * The result has the usual floating-point rounding and representable range.
+ */
+template <typename T, typename Alpha = T>
+void rscl(const DdlaHandle_t& handle, int n, const Alpha& divisor, T* x, int incx);
 /** @brief Scale an m-by-n matrix region in place, preserving its padding.
  * Alpha zero overwrites active entries without reading their old values.
  * Unlike the vector overload, lda is a column-major leading dimension.
@@ -2654,8 +2761,9 @@ struct hb2st_rot {
  * Multiple ranks choose one-stage or two-stage from scalar type, order, job,
  * block/grid layout, cached host budget, shared-node topology and GPU support.
  * Eligible multi-rank CPU grids on one node use one-stage for full vectors
- * below order 2048; other multi-rank calls retain two-stage. Nonempty two-stage
- * tuning options (for example DDLA_EIG_NBW) retain their two-stage meaning.
+ * below order 2048. Additional one-stage profiles cover 30-core Hygon CPUs
+ * and selected CUDA/HIP devices. See the README for sizes and layouts.
+ * Nonempty two-stage tuning options (e.g. DDLA_EIG_NBW) select two-stage in auto mode.
  * DDLA_EIGEN_METHOD=one_stage or two_stage forces that explicit method.
  * The selector is read on every call and must agree across the process grid.
  * Invalid values or inconsistent selections throw collectively before either
@@ -2709,8 +2817,9 @@ void pheevd_two_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, i
 /**
  * @brief Direct one-stage Hermitian eigensolver using Householder tridiagonalization.
  *
- * Reads the input triangle selected by UPLO, then uses both halves of A as
- * workspace for full-matrix GEMV/GEMM. A is destroyed in both triangles;
+ * Reads the input triangle selected by UPLO. The reduction usually uses both
+ * halves of A as workspace. Tuned Hygon CPU layouts update the stored triangle.
+ * Callers must treat both triangles of A as destroyed. The
  * padding outside the active leading block remains unchanged unless it
  * overlaps Z.
  * w is a host array on every rank; Z remains distributed in descZ. Supports
@@ -2729,6 +2838,35 @@ void pheevd_two_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, i
 
 template <typename T>
 void pheevd_one_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, int& info);
+
+/**
+ * @brief Hermitian eigensolvers that access only the UPLO triangle of A.
+ *
+ * Use 'U' for the upper triangle or 'L' for the lower triangle in ordinary
+ * 2D block-cyclic storage. The other triangle and the padding of A are
+ * preserved. The selected triangle may be overwritten. JOBZ, NEV, descriptors,
+ * host eigenvalues w and distributed eigenvectors Z follow pheevd. The local
+ * storage for A, w and active Z must be disjoint. JOBZ='N' or NEV=0 ignores Z.
+ *
+ * pheevd_uplo follows DDLA_EIGEN_METHOD and the ordinary automatic selector.
+ * The explicit one-stage entry reduces the stored triangle directly. The
+ * two-stage entry copies the stored triangle to a compact distributed work
+ * matrix so that the band reduction can use both halves of that workspace.
+ */
+template <typename T>
+void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, int& info);
+
+template <typename T>
+void pheevd_one_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, int& info);
+
+template <typename T>
+void pheevd_two_stage_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
     T* A, const int* descA, typename real_type<T>::type* w,
     T* Z, const int* descZ, int& info);
 
@@ -2817,10 +2955,10 @@ void ptrtrm(const DdlaHandle_t& handle, char uplo_a, char transa, char uplo_b, c
  * block-diagonal scaling. Const input factors are copied to distributed
  * storage only when pivot conversion or descriptor normalization requires it;
  * RHS temporaries are also distributed. IPIV and INFO remain host data.
- * Other GPU LDL variants stage arithmetic through host LAPACK. Real
- * distributed SY calls use the distributed HE path (real SY == HE); complex
- * distributed SY factors/solves still gather leading blocks to rank 0 with
- * quadratic root storage. Local GPU hetrs/hetrs_nopiv also retain host staging.
+ * Distributed SY and HE use the same block-cyclic factor and solve engines.
+ * Complex SY uses transpose updates and complex diagonal blocks. Complex HE
+ * uses conjugate-transpose updates and real diagonal entries. Local GPU
+ * hetrs/hetrs_nopiv use host staging.
  * Flags/global metadata must agree across ranks.
  */
 template <typename T>
@@ -2913,6 +3051,489 @@ void diag_logdet(const DdlaHandle_t& h, int n, const T* A, int lda,
 template<typename T>
 void pdiag_logdet(const DdlaHandle_t& h, int n, const T* A, const int* descA,
                   std::complex<typename real_type<T>::type>& result);
+
+/**
+ * @name Level 2 BLAS
+ * Column-major BLAS storage and vector increments apply. Band matrices store
+ * the main diagonal in row ku (general), k (upper), or 0 (lower), zero-based.
+ * Packed matrices store successive columns of the selected triangle without
+ * padding. Unit triangular diagonals are implicit. Batched GEMV outputs must
+ * be disjoint.
+ * @{
+ */
+/// General band matrix-vector product with kl subdiagonals and ku superdiagonals.
+template <typename T>
+void gbmv(const DdlaHandle_t& handle,
+    char trans, int m, int n, int kl, int ku, const T& alpha, const T* A, int lda,
+    const T* x, int incx, const T& beta, T* y, int incy);
+
+/// Real rank-one update A += alpha*x*y^T.
+template <typename T>
+void ger(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A,
+    int lda);
+
+/// Real symmetric band matrix-vector product.
+template <typename T>
+void sbmv(const DdlaHandle_t& handle,
+    char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx,
+    const T& beta, T* y, int incy);
+
+/// Real symmetric packed matrix-vector product.
+template <typename T>
+void spmv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y,
+    int incy);
+
+/// Real symmetric packed rank-one update.
+template <typename T>
+void spr(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, T* A);
+
+/// Real symmetric packed rank-two update.
+template <typename T>
+void spr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A);
+
+/// Symmetric matrix-vector product, including unconjugated complex symmetry.
+template <typename T>
+void symv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* A, int lda, const T* x, int incx,
+    const T& beta, T* y, int incy);
+
+/// Symmetric rank-one update A += alpha*x*x^T.
+template <typename T>
+void syr(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, T* A, int lda);
+
+/// Symmetric rank-two update A += alpha*(x*y^T + y*x^T).
+template <typename T>
+void syr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A,
+    int lda);
+
+/// In-place triangular band matrix-vector product.
+template <typename T>
+void tbmv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx);
+
+/// In-place solve with a triangular band matrix.
+template <typename T>
+void tbsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, int k, const T* A, int lda, T* x, int incx);
+
+/// In-place triangular packed matrix-vector product.
+template <typename T>
+void tpmv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, const T* AP, T* x, int incx);
+
+/// In-place solve with a triangular packed matrix.
+template <typename T>
+void tpsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, const T* AP, T* x, int incx);
+
+/// In-place solve op(A)*x = b with a dense triangular matrix.
+template <typename T>
+void trsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n, const T* A, int lda, T* x, int incx);
+
+/// Complex Hermitian band matrix-vector product.
+template <typename T>
+void hbmv(const DdlaHandle_t& handle,
+    char uplo, int n, int k, const T& alpha, const T* A, int lda, const T* x, int incx,
+    const T& beta, T* y, int incy);
+
+/// Complex Hermitian packed matrix-vector product.
+template <typename T>
+void hpmv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* A, const T* x, int incx, const T& beta, T* y,
+    int incy);
+
+/// Hermitian rank-one update A += alpha*x*x^H with real alpha.
+template <typename T>
+void her(const DdlaHandle_t& handle,
+    char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A,
+    int lda);
+
+/// Hermitian packed rank-one update with real alpha.
+template <typename T>
+void hpr(const DdlaHandle_t& handle,
+    char uplo, int n, const typename real_type<T>::type& alpha, const T* x, int incx, T* A);
+
+/// Hermitian packed rank-two update A += alpha*x*y^H + conj(alpha)*y*x^H.
+template <typename T>
+void hpr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha, const T* x, int incx, const T* y, int incy, T* A);
+
+/// Independent GEMVs. Pointer tables and buffers reside in the handle memory space.
+template <typename T>
+void gemvBatched(const DdlaHandle_t& handle,
+    char trans, int m, int n, const T& alpha, const T* const Aarray[], int lda,
+    const T* const xarray[], int incx, const T& beta, T* const yarray[], int incy,
+    int batchCount);
+
+/// Independent GEMVs at nonzero batch strides, measured in elements.
+template <typename T>
+void gemvStridedBatched(const DdlaHandle_t& handle,
+    char trans, int m, int n, const T& alpha, const T* A, int lda, long long strideA,
+    const T* x, int incx, long long stridex, const T& beta, T* y, int incy,
+    long long stridey, int batchCount);
+/// @}
+
+/**
+ * @name Distributed Level 2 BLAS
+ * Collective on the handle grid. A, x and y use block-cyclic descriptors;
+ * ia/ja, ix/jx and iy/jy are one-based global starting coordinates. A vector
+ * increment of 1 selects a column and the descriptor's global row count
+ * selects a row. For a 1-by-N descriptor, increment 1 selects the row.
+ * uplo selects the stored triangle of the addressed submatrix.
+ * @{
+ */
+/// Distributed y = alpha*op(A)*x + beta*y.
+template <typename T>
+void pgemv(const DdlaHandle_t& handle,
+    char trans, int m, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* descA,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descY, int incy);
+
+/// Distributed real symmetric matrix-vector product.
+template <typename T>
+void psymv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* descA,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descY, int incy);
+
+/// Distributed complex Hermitian matrix-vector product.
+template <typename T>
+void phemv(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* A, int ia, int ja, const int* descA,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T& beta,
+    T* y, int iy, int jy, const int* descY, int incy);
+
+/// Distributed in-place triangular product x = op(A)*x.
+template <typename T>
+void ptrmv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n,
+    const T* A, int ia, int ja, const int* descA,
+    T* x, int ix, int jx, const int* descX, int incx);
+
+/// Distributed triangular solve op(A)*x = b, overwriting x.
+template <typename T>
+void ptrsv(const DdlaHandle_t& handle,
+    char uplo, char trans, char diag, int n,
+    const T* A, int ia, int ja, const int* descA,
+    T* x, int ix, int jx, const int* descX, int incx);
+
+/// Distributed real rank-one update A += alpha*x*y^T.
+template <typename T>
+void pger(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed unconjugated complex rank-one update A += alpha*x*y^T.
+template <typename T>
+void pgeru(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed conjugated complex rank-one update A += alpha*x*y^H.
+template <typename T>
+void pgerc(const DdlaHandle_t& handle,
+    int m, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed real symmetric rank-one update.
+template <typename T>
+void psyr(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed complex Hermitian rank-one update with real alpha.
+template <typename T>
+void pher(const DdlaHandle_t& handle,
+    char uplo, int n, const typename real_type<T>::type& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed real symmetric rank-two update.
+template <typename T>
+void psyr2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+
+/// Distributed complex Hermitian rank-two update.
+template <typename T>
+void pher2(const DdlaHandle_t& handle,
+    char uplo, int n, const T& alpha,
+    const T* x, int ix, int jx, const int* descX, int incx,
+    const T* y, int iy, int jy, const int* descY, int incy,
+    T* A, int ia, int ja, const int* descA);
+/// @}
+
+
+/** @brief Local Level-1 vector copy, sum of absolute values and minimum index.
+ * These routines accept nonnegative n and positive increments for nonempty
+ * vectors in the handle's memory domain. Empty vectors permit null arrays.
+ * copy supports float/double, their complex types, and int; other routines
+ * support the four floating scalar types. Complex absolute values use
+ * abs(real)+abs(imag). iamin returns a one-based vector position in a HOST
+ * int, zero for n=0. asum writes a REAL scalar to HOST memory on CPU and
+ * DEVICE memory on GPU, like nrm2. copy requires disjoint selected vectors.
+ */
+template <typename T>
+void copy(const DdlaHandle_t& handle, int n, const T* x, int incx,
+          T* y, int incy);
+template <typename T>
+void asum(const DdlaHandle_t& handle, int n, const T* x, int incx,
+          typename real_type<T>::type* result);
+template <typename T>
+void iamin(const DdlaHandle_t& handle, int n, const T* x, int incx, int& result);
+
+/** @brief Unconjugated dot product, result := x**T * y.
+ * All four floating scalar types are supported; positive vector increments
+ * are required for nonempty input. result has the same backend-pointer
+ * convention as dotc: HOST on CPU and DEVICE on GPU.
+ */
+template <typename T>
+void dotu(const DdlaHandle_t& handle, int n, const T* x, int incx,
+          const T* y, int incy, T* result);
+
+/** @brief Apply a plane rotation to two disjoint local vectors.
+ * x' = c*x+s*y, y' = c*y-conj(s)*x, with real HOST c and HOST s of type T.
+ * For real T, conj(s)=s. All four floating types are supported. Nonempty
+ * vectors require positive increments. rotm applies the real modified
+ * Givens transform described by the five HOST parameters [flag,h11,h21,
+ * h12,h22]; flags -2,-1,0,1 follow BLAS. rotm supports float/double only.
+ */
+template <typename T>
+void rot(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy,
+         const typename real_type<T>::type& c, const T& s);
+template <typename T>
+void rotm(const DdlaHandle_t& handle, int n, T* x, int incx, T* y, int incy,
+          const T* param);
+
+/** @brief Generate native BLAS Givens or modified Givens parameters.
+ * All scalar pointers, including y1 and param[5], reside in the handle's
+ * backend memory. rotg supports all four floating types and writes real c;
+ * rotmg supports float/double. Input/output overwrite rules are BLAS rules.
+ */
+template <typename T>
+void rotg(const DdlaHandle_t& handle, T* a, T* b,
+          typename real_type<T>::type* c, T* s);
+template <typename T>
+void rotmg(const DdlaHandle_t& handle, T* d1, T* d2, T* x1,
+           const T* y1, T* param);
+
+/** @brief Real-coefficient scaling of a complex local vector.
+ * Precision must match; alpha is HOST and x uses backend memory. Nonempty
+ * vectors require a positive increment. Existing same-type and matrix scal
+ * overloads remain available.
+ */
+template <typename T, typename Alpha>
+typename std::enable_if<
+    std::is_same<T, std::complex<Alpha>>::value, void
+>::type
+scal(const DdlaHandle_t& handle, int n, const Alpha& alpha, T* x, int incx);
+
+/** @brief Distributed Level-1 reductions over a matrix row or column segment.
+ * All ranks call with matching n, one-based ix/jx and descriptor geometry.
+ * incx equal to descX[M_] selects a ROW (priority when M_=1); otherwise
+ * incx=1 selects a COLUMN. Other increments are invalid. X is distributed
+ * in backend memory; descriptors and every result reference are HOST.
+ * Results are replicated on ALL handle ranks, extending the owning-grid-axis
+ * result scope of ScaLAPACK PBLAS. Only scalar reductions communicate.
+ * pamax/pamin return the original signed/complex entry and its one-based
+ * GLOBAL row/column coordinate, not its position relative to ix/jx. Complex
+ * comparisons use abs(real)+abs(imag); ties use the smallest global coordinate.
+ * Empty vectors return value/index zero. Local vendor extrema behavior for
+ * nonfinite values is retained. pasum uses BLAS absolute values; pnrm2 uses
+ * stable Euclidean norm combination. All four floating types are supported.
+ */
+template <typename T>
+void pamax(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx, T& value, int& index);
+template <typename T>
+void pamin(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx, T& value, int& index);
+template <typename T>
+void pasum(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx,
+           typename real_type<T>::type& result);
+template <typename T>
+void pnrm2(const DdlaHandle_t& handle, int n, const T* X,
+           int ix, int jx, const int* descX, int incx,
+           typename real_type<T>::type& result);
+
+/** @brief Distributed dot products with a HOST result on every rank.
+ * Vector geometry follows pamax. Independent block sizes, source coordinates,
+ * origins and row/column orientations are supported through redistribution.
+ * pdot supports real types; pdotu (no conjugation) and pdotc (conjugate X)
+ * support complex types. Empty products return zero.
+ */
+template <typename T>
+void pdot(const DdlaHandle_t& handle, int n,
+          const T* X, int ix, int jx, const int* descX, int incx,
+          const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+template <typename T>
+void pdotu(const DdlaHandle_t& handle, int n,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+template <typename T>
+void pdotc(const DdlaHandle_t& handle, int n,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           const T* Y, int iy, int jy, const int* descY, int incy, T& result);
+
+/** @brief Distributed vector copy or y := alpha*x+y.
+ * Vector selection and layout support follow pdot. Parent entries and local
+ * leading-dimension padding outside the selected vectors are preserved.
+ * Copies snapshot source data, permitting selected source/destination overlap.
+ * Temporary payload is proportional to locally owned vector data rather than
+ * the parent matrix. No matrix is gathered. pcopy supports the four floating
+ * scalar types and int (PBLAS PICOPY); paxpy supports the four floating types.
+ * alpha is a replicated HOST scalar supplied identically on every rank.
+ */
+template <typename T>
+void pcopy(const DdlaHandle_t& handle, int n,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           T* Y, int iy, int jy, const int* descY, int incy);
+template <typename T>
+void paxpy(const DdlaHandle_t& handle, int n, const T& alpha,
+           const T* X, int ix, int jx, const int* descX, int incx,
+           T* Y, int iy, int jy, const int* descY, int incy);
+
+/** @brief Scale a distributed row/column vector; retain matrix pscal overloads.
+ * Vector selection follows pamax. alpha is replicated HOST input. The mixed
+ * overload accepts a real coefficient with a complex vector of the matching
+ * precision (PBLAS PCSSCAL/PZDSCAL). No vector redistribution is needed.
+ */
+template <typename T>
+void pscal(const DdlaHandle_t& handle, int n, const T& alpha,
+           T* X, int ix, int jx, const int* descX, int incx);
+template <typename T, typename Alpha>
+typename std::enable_if<
+    std::is_same<T, std::complex<Alpha>>::value, void
+>::type
+pscal(const DdlaHandle_t& handle, int n, const Alpha& alpha,
+      T* X, int ix, int jx, const int* descX, int incx);
+
+/** @brief Distributed plane or modified Givens rotation.
+ * The arithmetic and replicated HOST coefficients follow rot/rotm; vector
+ * geometry/layouts follow pdot. The two selected output vectors must be
+ * disjoint, including when they are distinct views of one parent matrix.
+ * prot supports all four floating types; protm supports real types only.
+ */
+template <typename T>
+void prot(const DdlaHandle_t& handle, int n,
+          T* X, int ix, int jx, const int* descX, int incx,
+          T* Y, int iy, int jy, const int* descY, int incy,
+          const typename real_type<T>::type& c, const T& s);
+template <typename T>
+void protm(const DdlaHandle_t& handle, int n,
+           T* X, int ix, int jx, const int* descX, int incx,
+           T* Y, int iy, int jy, const int* descY, int incy, const T* param);
+
+/** @brief Collective generation of Givens parameters from rank zero's inputs.
+ * Every argument is HOST memory. Rank zero's input a/b (or d1/d2/x1/y1) is
+ * authoritative; generated outputs are broadcast to all ranks. Overwrite
+ * rules follow rotg/rotmg. protg supports all four floating types, protmg
+ * float/double. param is a five-element HOST array. Scratch is constant size.
+ */
+template <typename T>
+void protg(const DdlaHandle_t& handle, T& a, T& b,
+           typename real_type<T>::type& c, T& s);
+template <typename T>
+void protmg(const DdlaHandle_t& handle, T& d1, T& d2, T& x1,
+            const T& y1, T* param);
+
+
+/** @brief Invert a local triangular matrix or Cholesky factor in place.
+ * trtri inverts the selected U/L triangle. diag='U' treats the diagonal as
+ * implicit ones, neither reads nor overwrites its stored entries; diag='N'
+ * uses explicit diagonal entries. The opposite triangle and leading-dimension
+ * padding are preserved. potri takes the U/L factor produced by potrf and
+ * returns only the selected triangle of the inverse Hermitian matrix.
+ * Both routines support all four floating scalar types. A and the scalar
+ * INFO pointer use backend memory: HOST for CPU, DEVICE for GPU. INFO is zero
+ * on success, or the first one-based zero diagonal index when singular.
+ * Empty n=0 permits null A but requires INFO. Invalid arguments throw.
+ * Calls use the handle stream; synchronize before inspecting DEVICE INFO.
+ */
+template <typename T>
+void trtri(const DdlaHandle_t& handle, char uplo, char diag, int n,
+           T* A, int lda, int* info);
+template <typename T>
+void potri(const DdlaHandle_t& handle, char uplo, int n,
+           T* A, int lda, int* info);
+
+/** @brief Invert a distributed triangular matrix in place.
+ * Inverts the selected U/L triangle of the leading n-by-n block using the
+ * handle's process grid and a square-block ScaLAPACK descriptor. Rectangular
+ * grids, source coordinates and padded parent descriptors are supported.
+ * diag='U' ignores and preserves the stored diagonal; diag='N' uses it.
+ * The opposite triangle, parent entries outside the leading block and local
+ * padding are preserved. All matrix data and quadratic scratch remain
+ * distributed in backend memory; no full matrix is gathered. INFO is a HOST
+ * reference on every rank, zero on success or the first one-based zero
+ * diagonal index. All ranks call with matching metadata; invalid arguments
+ * throw collectively. Supports all four floating scalar types.
+ */
+template <typename T>
+void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n,
+            T* A, const int* descA, int& info);
+
+/** @brief Invert a distributed Hermitian matrix from its Cholesky factor.
+ * A contains the U/L factor produced by ppotrf in the leading n-by-n block.
+ * Only the selected triangle is replaced by the inverse; the other triangle,
+ * parent entries outside the block and local padding are preserved relative
+ * to the supplied factor. Descriptor, backend ownership, collective checking
+ * and HOST INFO conventions follow ptrtri. A zero factor diagonal reports
+ * its first one-based index. Supports all four floating scalar types.
+ */
+template <typename T>
+void ppotri(const DdlaHandle_t& handle, char uplo, int n,
+            T* A, const int* descA, int& info);
+
+/** @brief In-place inverse from distributed LU factors.
+ * pgetri consumes the leading n-by-n factors produced by pgetrf. ipiv is
+ * read-only backend storage with pgetrf's distributed one-based global row
+ * indices, local-row ownership and process-column replication. pgetri_nopiv
+ * consumes pgetrf_nopiv factors without pivots. pgetri_bpiv consumes the
+ * factors and block-relative backend pivots produced by pgetrf_bpiv; these
+ * pivot formats are not interchangeable. All three overwrite the leading
+ * block with the full inverse, preserving the parent matrix outside it and
+ * local leading-dimension padding. Pivots are preserved. Square blocks on
+ * arbitrary process-grid shapes and nonzero source coordinates are supported.
+ * All matrix-sized storage remains distributed, including scratch; no full
+ * matrix is gathered on any rank. INFO is a HOST reference replicated on
+ * every rank: zero on success, or the first one-based zero U diagonal index.
+ * Every rank calls with matching metadata. Empty n=0 permits null data and
+ * pivot pointers. Invalid arguments throw collectively. Supports all four
+ * floating scalar types and both backend memory domains.
+ */
+template <typename T>
+void pgetri(const DdlaHandle_t& handle, int n, T* A, const int* descA,
+            const int* ipiv, int& info);
+template <typename T>
+void pgetri_nopiv(const DdlaHandle_t& handle, int n, T* A,
+                  const int* descA, int& info);
+template <typename T>
+void pgetri_bpiv(const DdlaHandle_t& handle, int n, T* A, const int* descA,
+                 const int* ipiv, int& info);
 
 } // namespace ddla
 

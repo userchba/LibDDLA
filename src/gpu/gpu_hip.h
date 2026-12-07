@@ -84,6 +84,13 @@ inline gpusolverFillMode_t gpusolverFillMode(gpublasFillMode_t uplo)
 #define gpusolverCgesvd_bufferSize hipsolverCgesvd_bufferSize
 #define gpusolverZgesvd_bufferSize hipsolverZgesvd_bufferSize
 
+// hipSOLVER has no portable triangular-inverse/LAUUM entry points. The
+// inverse wrappers compose device BLAS operations when these are absent.
+#define GPU_HAS_SOLVER_TRTRI 0
+#define GPU_NEEDS_TRTRI_WORKSPACE_BYTE_FIX 0
+#define GPU_HAS_SOLVER_POTRI 0
+#define GPU_HAS_SOLVER_LAUUM 0
+
 // ---- vendor features and launch helpers --------------------------------------------------
 // cuSOLVER has laswp, hipSOLVER does not (HIP falls back to a row-swap loop, see laswp.cpp).
 #define GPU_HAS_SOLVER_LASWP 0

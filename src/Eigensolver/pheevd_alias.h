@@ -45,7 +45,7 @@ public:
 template<class T>
 std::size_t output_scratch_elements(const DdlaHandle_t& handle, int n,
                                    const T* A, const int* descA,
-                                   T* Z, const int* descZ, int nev = -1)
+                                   const T* Z, const int* descZ, int nev = -1)
 {
     using rt = typename real_type<T>::type;
     if (nev < 0) nev = n;

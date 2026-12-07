@@ -21,7 +21,7 @@ enum class DdlaBackend {
 /// Communication selected by each handle, independently of its compute backend.
 enum class DdlaCommunication {
     MPI = 0,           ///< Host MPI on CPU; device buffers require GPU-aware MPI on GPU.
-    HostStagedMPI = 1, ///< GPU copies through reusable host buffers around blocking MPI.
+    // Value 1 is retired. Preserve the existing numeric value of CCL.
     CCL = 2            ///< NCCL/RCCL, when compiled into the library (GPU handles only).
 };
 
@@ -64,6 +64,9 @@ ddlaStatus_t ddlaSet(DdlaHandle_t handle, const MPI_Comm& comm,
                       char major = 'R');
 
 /// Release all resources; idempotent (safe to call multiple times).
+/// For a configured multi-rank CCL handle, every grid rank must release the
+/// handle in the same order before MPI_Finalize. Destruction waits until all
+/// ranks have completed their queued work before releasing peer buffers.
 ddlaStatus_t ddlaDestroy(DdlaHandle_t& handle);
 
 // ---------------------------------------------------------------------------
@@ -87,7 +90,7 @@ DdlaBackend ddlaGetBackend(const DdlaHandle_t& handle);
 /// as needed; an unchanged choice performs agreement but no resource/queue work.
 /// Do not call concurrently with any operation, or inside a group on any handle.
 /// A repeated ddlaSet preserves the selection. GPU defaults to CCL when linked,
-/// otherwise MPI; CPU always defaults to MPI. Host staging is always selectable on GPU.
+/// otherwise MPI; CPU always defaults to MPI.
 ddlaStatus_t ddlaSetCommunication(const DdlaHandle_t& handle, DdlaCommunication mode);
 
 /// Return the selected mode, including before ddlaSet; null throws runtime_error.

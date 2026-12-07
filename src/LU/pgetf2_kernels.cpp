@@ -1,6 +1,7 @@
 #include "ddla_connector.h"
 #include "pgetf2_kernels.h"
 #include "ddla_stream.h"
+#include "BLAS/rscl_device.h"
 
 #include <climits>
 #include <cassert>
@@ -30,30 +31,12 @@ __global__ void copy_pivots_kernel(int count, const int* source, int* destinatio
 }
 
 constexpr int kPivotThreads = 256;
-constexpr int kUpdateThreads = 256;
 
 template <typename T>
 struct alignas(sizeof(T) * 2) DeviceComplex {
     T real;
     T imag;
-
-    __host__ __device__ DeviceComplex& operator-=(const DeviceComplex& other)
-    {
-        real -= other.real;
-        imag -= other.imag;
-        return *this;
-    }
 };
-
-template <typename T>
-__host__ __device__ DeviceComplex<T> operator*(const DeviceComplex<T>& lhs,
-                                                const DeviceComplex<T>& rhs)
-{
-    return {
-        lhs.real * rhs.real - lhs.imag * rhs.imag,
-        lhs.real * rhs.imag + lhs.imag * rhs.real
-    };
-}
 
 // The pivot kernels use the plain-component DeviceComplex above, rather
 // than the thrust::complex mapping in helpers.h; keep their arithmetic and
@@ -154,34 +137,17 @@ __global__ void find_local_pivot_kernel(const DeviceT* column, int length,
 }
 
 template <typename DeviceT>
-__global__ void scale_update_kernel(int length_row, int length_col,
-                                    DeviceT inverse_pivot,
-                                    DeviceT* column,
-                                    const DeviceT* pivot_row,
-                                    DeviceT* trailing, int lld)
+__global__ void rscl_update_kernel(int rows, int cols, DeviceT pivot,
+                                   DeviceT* column, const DeviceT* pivot_row,
+                                   DeviceT* trailing, int lld)
 {
-    const int row = blockIdx.x * blockDim.x + threadIdx.x;
-    if(row >= length_row){
-        return;
-    }
+    const std::size_t row = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (row >= std::size_t(rows)) return;
 
-    const DeviceT multiplier = column[row] * inverse_pivot;
+    const DeviceT multiplier = gpu_divide(column[row], pivot);
     column[row] = multiplier;
-    for(int col = 0; col < length_col; ++col){
-        trailing[row + static_cast<size_t>(col) * lld] -= multiplier * pivot_row[col];
-    }
-    return;
-}
-
-template <typename T>
-PivotScalarT<T> to_device_scalar(const T& value)
-{
-    if constexpr (std::is_same_v<T, std::complex<float>>
-                  || std::is_same_v<T, std::complex<double>>){
-        return {value.real(), value.imag()};
-    }else{
-        return value;
-    }
+    for (int col = 0; col < cols; ++col)
+        trailing[row + std::size_t(col) * lld] -= multiplier * pivot_row[col];
 }
 
 template <typename T>
@@ -248,28 +214,21 @@ void pgetf2_find_local_pivot(const DdlaHandle_t& handle, const T* d_column, int 
 }
 
 template <typename T>
-void pgetf2_scale_update(const DdlaHandle_t& handle, int length_row, int length_col,
-                         const T& inverse_pivot,
-                         T* d_column, const T* d_pivot_row,
-                         T* d_trailing, int lld)
+void pgetf2_rscl_update(const DdlaHandle_t& handle, int rows, int cols,
+                        const T& pivot, T* column, const T* pivot_row,
+                        T* trailing, int lld)
 {
-    const gpuStream_t stream = static_cast<gpuStream_t>(handle->stream);
-    if(length_row <= 0){
-        return;
-    }
-
-    using DeviceT = PivotScalarT<T>;
+    using DeviceT = DeviceScalarT<T>;
     static_assert(sizeof(DeviceT) == sizeof(T));
-    const int blocks = (length_row + kUpdateThreads - 1) / kUpdateThreads;
-    scale_update_kernel<<<blocks, kUpdateThreads, 0, stream>>>(
-        length_row, length_col, to_device_scalar(inverse_pivot),
-        reinterpret_cast<DeviceT*>(d_column),
-        reinterpret_cast<const DeviceT*>(d_pivot_row),
-        reinterpret_cast<DeviceT*>(d_trailing), lld);
+    constexpr int threads = 256;
+    const int blocks = 1 + (rows - 1) / threads;
+    const auto stream = static_cast<gpuStream_t>(handle->stream);
+    rscl_update_kernel<<<blocks, threads, 0, stream>>>(
+        rows, cols, to_device_scalar(pivot),
+        reinterpret_cast<DeviceT*>(column), reinterpret_cast<const DeviceT*>(pivot_row),
+        reinterpret_cast<DeviceT*>(trailing), lld);
     DDLA_CHECK(ddlaGetLastError(handle));
-    return;
 }
-
 
 template std::size_t pgetf2_pivot_workspace_size<float>();
 template std::size_t pgetf2_pivot_workspace_size<double>();
@@ -287,14 +246,16 @@ template void pgetf2_find_local_pivot<std::complex<double>>(
     const DdlaHandle_t&, const std::complex<double>*, int, void*,
     double&, int&, std::complex<double>&);
 
-template void pgetf2_scale_update<float>(
-    const DdlaHandle_t&, int, int, const float&, float*, const float*, float*, int);
-template void pgetf2_scale_update<double>(
-    const DdlaHandle_t&, int, int, const double&, double*, const double*, double*, int);
-template void pgetf2_scale_update<std::complex<float>>(
+template void pgetf2_rscl_update<float>(
+    const DdlaHandle_t&, int, int, const float&, float*,
+    const float*, float*, int);
+template void pgetf2_rscl_update<double>(
+    const DdlaHandle_t&, int, int, const double&, double*,
+    const double*, double*, int);
+template void pgetf2_rscl_update<std::complex<float>>(
     const DdlaHandle_t&, int, int, const std::complex<float>&, std::complex<float>*,
     const std::complex<float>*, std::complex<float>*, int);
-template void pgetf2_scale_update<std::complex<double>>(
+template void pgetf2_rscl_update<std::complex<double>>(
     const DdlaHandle_t&, int, int, const std::complex<double>&, std::complex<double>*,
     const std::complex<double>*, std::complex<double>*, int);
 

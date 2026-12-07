@@ -8,8 +8,15 @@
 // cached or bound.
 
 #include <ddla/ddla_desc.h>
+#include <cstddef>
 
 namespace ddla{
+
+// Element offset in a rank's column-major buffer, including descriptor padding.
+constexpr std::size_t local_matrix_offset(int row, int column, int lld)
+{
+    return std::size_t(column) * lld + row;
+}
 
 /// Validate a ScaLAPACK-layout descriptor array against @p handle's process
 /// grid.

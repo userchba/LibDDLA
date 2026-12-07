@@ -31,10 +31,10 @@ static inline bool system_allocator(const char* file)
 }
 static inline bool verified_helper(const char* symbol)
 {
-    // Observed WEAK DEFAULT in BOTH the executable and DDLA in runtime84d5.
-    // The executable can preempt this allocator-only template instantiation.
-    // No arbitrary executable, vendor or general std::* frame is skipped.
-    return symbol&&std::strcmp(symbol,"_ZNSt6vectorISt4byteSaIS0_EE17_M_default_appendEm")==0;
+    // GCC and DTK Clang export these byte-vector growth helpers weakly in both
+    // the executable and LibDDLA. Attribute either one to its direct caller.
+    return symbol && (std::strcmp(symbol, "_ZNSt6vectorISt4byteSaIS0_EE17_M_default_appendEm") == 0 ||
+                      std::strcmp(symbol, "_ZNSt6vectorISt4byteSaIS0_EE6resizeEm") == 0);
 }
 static inline bool known_interposer_allocator(const char* file,const char* symbol)
 {

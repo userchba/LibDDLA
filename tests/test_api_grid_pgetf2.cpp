@@ -110,6 +110,38 @@ void run_same_row_swap(const ddla::DdlaHandle_t& handle, const int* desc, int p)
     require_close(handle, label + " matrix", local_max_error(handle, desc, out, expected), tol);
 }
 
+// The exact quotients are ordinary doubles although the pivot reciprocal overflows.
+template <typename T>
+void check_subnormal_pivot(const ddla::DdlaHandle_t& h, int width)
+{
+    const int block = width;
+    const int n = block + 3;
+    int desc[ddla::DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(desc, h, n, n, block, block, 0, 0));
+    const double tiny = std::ldexp(1.0, -1030);
+    const T pivot = scalar<T>(tiny, tiny);
+    auto entry = [&](int i, int j) {
+        if (j == 0) return i == 0 ? pivot : i == 1 ? pivot * 0.5 : i == block ? pivot * 0.25 : T(0);
+        if (j == 1) return T(i == 0 || i == 1 ? 2 : i == block ? 0.5 : 0);
+        return T(i == j);
+    };
+    auto local = make_local<T>(h, desc, entry);
+    DeviceBuffer<T> a(h, local.size());
+    upload(h, a.ptr, local);
+    ddla::vector<int> piv(h, ddla_test::m_loc(h, desc));
+    int info = -1;
+    ddla::pgetf2<ddla_test::execution_backend>(
+        h, n, n, width, a.ptr, 1, 1, desc, piv.data(), info);
+    const auto out = download(h, a.ptr, local.size());
+    require_close(h, "subnormal pgetf2 info", std::abs(info), 0);
+    require_close(h, "subnormal pgetf2 multipliers and trailing update",
+                  local_max_error<T>(h, desc, out, [&](int i, int j) {
+                      if (j == 0 && i > 0) return T(i == 1 ? 0.5 : i == block ? 0.25 : 0);
+                      if (j == 1 && i > 0) return T(i == 1);
+                      return entry(i, j);
+                  }), 0);
+}
+
 template <typename T>
 void check_scalar_type(const ddla::DdlaHandle_t& handle,
                        const int* desc, int n, int nb)
@@ -188,6 +220,11 @@ void check_pgetf2(const ddla::DdlaHandle_t& handle, const Shape& base)
     int descA[ddla::DDLA_DLEN_];
     DDLA_CHECK(ddlaDescInit(descA, handle, n, n, nb, nb, 0, 0));
 
+    // The first pivot has eight or nine trailing columns.
+    for (int width : {9, 10}) {
+        check_subnormal_pivot<double>(handle, width);
+        check_subnormal_pivot<std::complex<double>>(handle, width);
+    }
     check_scalar_type<float>(handle, descA, n, nb);
     check_scalar_type<double>(handle, descA, n, nb);
     check_scalar_type<std::complex<float>>(handle, descA, n, nb);

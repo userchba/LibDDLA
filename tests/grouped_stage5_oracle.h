@@ -124,11 +124,11 @@ template<class T> std::size_t expected_workspace_bytes(const ddla::DdlaHandle_t&
     if (panels==1) {
         const std::size_t width=ddla::ddlaGetBackend(h)==ddla::DdlaBackend::GPU?
             std::min(p.nbw,p.n-p.nbw):p.nbw;
-        return padded(rows*width)+2*padded(width*cols);
+        return padded(rows*width)+padded(width*cols);
     }
     const std::size_t k=std::min<std::size_t>(panels*p.nbw,p.n-p.nbw);
     const std::size_t gram=std::max<std::size_t>(1,panels*(panels-1)/2*p.nbw*p.nbw);
-    return padded(rows*k)+2*padded(k*cols)+padded(k*k)+2*padded(gram);
+    return padded(rows*k)+padded(k*cols)+padded(k*k)+2*padded(gram);
 }
 // Descriptor-only policy-boundary coverage; no n-by-n data is allocated.
 template<class T> double policy_queries(const ddla::DdlaHandle_t& h) {

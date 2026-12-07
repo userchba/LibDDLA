@@ -3,6 +3,7 @@
 #include "Eigensolver/pstedc_impl.h"
 #include "Eigensolver/pstedc_numeric.h"
 #include "ddla_stream.h"
+#include "mpi_datatype.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -120,8 +121,87 @@ void solve(DdlaHandle_t h,int n,int padding,const char* kind,bool borrowed,R sca
         <<" borrowed_run="<<borrowed<<" leaves="<<pstedc_leaves(plan.rows)<<" backend_bytes="<<bytes<<" host_bytes="<<hostbytes<<" PASS"<<std::endl;
 }
 
+template<class R> void independent_units(DdlaHandle_t h)
+{
+    // The large isolated units must not deflate the middle 2x2 at a rank cut.
+    const R eps = std::numeric_limits<R>::epsilon();
+    const int ld4=std::max(1,ddla::detail::RowShare(4,h->nprocs).count(h->myid));
+    DeviceBuffer<R> z4(h,std::size_t(ld4)*4);
+    for (char job : {'N','V'}) {
+        std::array<R,4> d{{1,0,0,1}},e{{0,eps,0,0}},w{};
+        int info=0;
+        R* const values=job=='N'?d.data():w.data();
+        pstedc<R>(h,job,4,1,d.data(),e.data(),values,z4.ptr,ld4,info);
+        const std::array<R,4> expected{{-eps,eps,1,1}};
+        double error=0;
+        for (int j=0;j<4;++j)
+            error=std::max(error,workspace_test::finite_error(std::abs(double(values[j]/expected[j]-1))));
+        require_close(h,"PSTEDC independent block at machine epsilon",error,16*eps);
+    }
+    // After normalization the four nontrivial blocks have identical spectra.
+    // nblk=2 puts a rank leaf cut inside a block on 2- and 4-rank grids.
+    constexpr int n=13;
+    const R small=std::scalbn(R(1),std::is_same<R,float>::value?-90:-700);
+    const R large=R(1)/small;
+    const std::array<R,4> scales{{large,small,small,large}};
+    std::array<R,n> diag{},off{},w{};
+    std::vector<std::pair<R,R>> expected;
+    for (int b=0;b<4;++b) {
+        R s=scales[b];
+        for (int i=0;i<3;++i) diag[3*b+i]=R(2)*s;
+        off[3*b]=off[3*b+1]=-s;
+        for (R v : {R(2)-std::sqrt(R(2)),R(2),R(2)+std::sqrt(R(2))})
+            expected.emplace_back(s*v,s);
+    }
+    diag[n-1]=small/R(4);
+    expected.emplace_back(diag[n-1],small);
+    std::sort(expected.begin(),expected.end());
+    ddla::detail::RowShare rows(n,h->nprocs);
+    int count=rows.count(h->myid),lo=rows.lo(h->myid),ld=std::max(1,count)+1;
+    DeviceBuffer<R> vectors(h,std::size_t(ld)*n);
+    for (char job : {'N','V'}) {
+        auto d=diag,e=off;
+        int info=0;
+        pstedc<R>(h,job,n,2,d.data(),e.data(),w.data(),vectors.ptr,ld,info);
+        double error=0;
+        for (int j=0;j<n;++j)
+            error=std::max(error,workspace_test::finite_error(std::abs(double(w[j]/expected[j].first)-1)));
+        require_close(h,"PSTEDC relative eigenvalues of disparate exact blocks",error,64*std::numeric_limits<R>::epsilon());
+        if (job=='N') continue;
+        auto local=download(h,vectors.ptr,vectors.count);
+        std::array<R,n*n> q{};
+        for (int j=0;j<n;++j) for (int i=0;i<count;++i) q[lo+i+j*n]=local[i+j*ld];
+        MPI_Allreduce(MPI_IN_PLACE,q.data(),n*n,ddla::detail::mpi_datatype<R>(),MPI_SUM,h->comm);
+        error=0;
+        for (int j=0;j<n;++j) {
+            R norm=0;
+            for (int i=0;i<n;++i) {
+                const R s=i==n-1?small:scales[i/3];
+                R x=q[i+j*n];
+                R residual=x;
+                if (s==expected[j].second) {
+                    residual=(diag[i]/s-w[j]/s)*x;
+                    if (i) residual+=(off[i-1]/s)*q[i-1+j*n];
+                    if (i+1<n) residual+=(off[i]/s)*q[i+1+j*n];
+                }
+                error=std::max(error,workspace_test::finite_error(std::abs(double(residual))));
+                norm+=x*x;
+            }
+            error=std::max(error,workspace_test::finite_error(std::abs(double(norm)-1)));
+            for (int k=0;k<j;++k) {
+                R dot=0;
+                for (int i=0;i<n;++i) dot+=q[i+j*n]*q[i+k*n];
+                error=std::max(error,workspace_test::finite_error(std::abs(double(dot))));
+            }
+        }
+        require_close(h,"PSTEDC support and orthogonality with repeated normalized spectra",
+                      error,128*std::numeric_limits<R>::epsilon());
+    }
+}
+
 template<DdlaBackend B,class R>void cases(DdlaHandle_t h)
 {
+    independent_units<R>(h);
 
     for(int n:{0,1,2,3,7,33})solve<B,R>(h,n,3,"random",true);
     solve<B,R>(h,2,0,"random",true);solve<B,R>(h,7,0,"random",true);
@@ -174,7 +254,19 @@ template<DdlaBackend B,class R>void cases(DdlaHandle_t h)
 template<DdlaBackend B>void run(int pr,int pc,char major)
 {
     Env threads("DDLA_EIG_THREADS","2");
-    DdlaHandle_t h=nullptr;ddlaInit(h,B);ddlaSet(h,MPI_COMM_WORLD,pr,pc,major);
+    DdlaHandle_t h=nullptr;
+    ddlaInit(h,B);
+    bool rejected=true;
+    for (char job : {'N','V'}) {
+        float d=1,w=0,z=0;
+        int info=0;
+        try {
+            pstedc<float>(h,job,1,1,&d,nullptr,&w,&z,1,info);
+            rejected=false;
+        } catch (const std::invalid_argument&) {}
+    }
+    ddlaSet(h,MPI_COMM_WORLD,pr,pc,major);
+    require_close(h,"both modes reject a handle without ddlaSet",rejected?0:1,0);
     require_close(h,"pstedc handle configures two host workers",h->host_threads==2?0:1,0);
     cases<B,float>(h);cases<B,double>(h);
     if(h->myid==0)std::cout<<"PSTEDC PASS backend="<<int(B)<<" grid="<<pr<<"x"<<pc<<" major="<<major<<std::endl;

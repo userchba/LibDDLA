@@ -22,7 +22,7 @@ template<DdlaBackend B> void select_transport(DdlaHandle_t h) {
     if constexpr (B == DdlaBackend::GPU) {
         if (transport != "default") {
             const auto mode = transport == "ccl" ? DdlaCommunication::CCL :
-                transport == "staged" ? DdlaCommunication::HostStagedMPI : DdlaCommunication::MPI;
+                DdlaCommunication::MPI;
             DDLA_CHECK(ddlaSetCommunication(h, mode));
             if (ddlaGetCommunication(h) != mode)
                 throw std::runtime_error("requested GPU transport was not selected");
@@ -284,10 +284,6 @@ template <DdlaBackend B, class T> void run_case(DdlaHandle_t h, Case c, bool rep
                           : 1,
                       0);
         arena.emplace(h, bb, hb);
-        const auto staging=ch::staging_bytes<T>(h,p);
-        detail::agree_local(h,"Chebyshev fixture transport reservation",[&] {
-            if(staging[0]||staging[1])h->host_buffers<std::byte>(staging[0],staging[1]);
-        });
     }
     const int runs = replay ? 3 : 1;
     for (int repetition = 0; repetition < runs; ++repetition)
@@ -637,8 +633,8 @@ int main(int argc, char **argv)
             else if (arg == "--transport" && i + 1 < argc)
             {
                 transport = argv[++i];
-                if (transport != "ccl" && transport != "staged" && transport != "mpi")
-                    throw std::invalid_argument("--transport requires ccl|staged|mpi");
+                if (transport != "ccl" && transport != "mpi")
+                    throw std::invalid_argument("--transport requires ccl|mpi");
             }
             else if (arg == "--grid" && i + 1 < argc)
             {
@@ -646,7 +642,7 @@ int main(int argc, char **argv)
                     throw std::invalid_argument("--grid must match the allocated MPI ranks");
             }
             else
-                throw std::invalid_argument("usage: test_chebyshev [--gpu] [--quick] [--grid RxC] [--transport ccl|staged|mpi]");
+                throw std::invalid_argument("usage: test_chebyshev [--gpu] [--quick] [--grid RxC] [--transport ccl|mpi]");
         }
         if (gpu)
         {
