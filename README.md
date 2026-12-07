@@ -415,6 +415,8 @@ does not support device buffers.
 | `DdlaCommunication::CCL` | NCCL/RCCL device communication, using communicators for the handle's grid |
 
 GPU `MPI` requires a compatible GPU-aware MPI installation and environment.
+For unexpectedly slow direct MPI on Hygon DCUs, see the
+[UCX memory-type cache workaround](docs/hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
 `ddlaCommunicationAvailable` reports library/handle capability; it does not
 probe device-pointer support, connectivity or performance. Select host-staged
 MPI if that support has not been established. CPU handles reject the two GPU
