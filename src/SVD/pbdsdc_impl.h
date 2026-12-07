@@ -61,7 +61,6 @@ void pbdsdc_workspace_size(const DdlaHandle_t&,const PbdsdcPlan&,
 // Reachable geometric supremum, NOT an exact data-dependent payload query:
 // deflation and zero off-diagonal splits can reduce K and therefore messages.
 // Uses each merge node's size and the existing panel/RowShare width bound.
-template<class R>std::array<std::size_t,2> pbdsdc_staging_bound(const DdlaHandle_t&,const PbdsdcPlan&);
 template<DdlaBackend B,class R>
 void pbdsdc_run(const DdlaHandle_t&,const PbdsdcPlan&,detail::DcHostTeam&,
     R* d,R* e,R* s,R* U,R* V,int& info,

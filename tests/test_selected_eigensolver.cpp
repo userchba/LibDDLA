@@ -17,16 +17,16 @@ template<DdlaBackend B> void select_transport(DdlaHandle_t h) {
     if constexpr (B == DdlaBackend::GPU) {
         if (transport != "default") {
             const auto mode = transport == "ccl" ? DdlaCommunication::CCL :
-                transport == "staged" ? DdlaCommunication::HostStagedMPI : DdlaCommunication::MPI;
+                DdlaCommunication::MPI;
             DDLA_CHECK(ddlaSetCommunication(h, mode));
             if (ddlaGetCommunication(h) != mode)
                 throw std::runtime_error("requested GPU transport was not selected");
         }
     }
 }
-template<class S> bool no_alloc(const S& s,bool warm=false) {
+template<class S> bool no_alloc(const S& s) {
     return !s.ddla_alloc && !s.ddla_free && !s.pinned_alloc && !s.raw_gpu_alloc &&
-        (warm || !s.host_new) && !s.resource_setup;
+        !s.host_new && !s.resource_setup;
 }
 class Arena {
     static constexpr std::size_t fence=256;
@@ -296,8 +296,7 @@ void solve_case(DdlaHandle_t h,spectral_impl::Phb2stTopology& topology,int n,int
         else spectral_impl::pheevd_run<B,T>(h,p,resources,A.ptr,w.data()+4,nev?Z:nullptr,info,
             arena.backend(),backend_bytes,arena.host(),host_bytes);
         const auto t=trace.finish();
-        const bool warm=B==DdlaBackend::GPU && ddlaGetCommunication(h)==DdlaCommunication::HostStagedMPI && repeat==0;
-        require_close(h,"selected raw run has no algorithm allocation/query",no_alloc(t,warm) && !t.vendor_query?0:1,0);
+        require_close(h,"selected raw run has no algorithm allocation/query",no_alloc(t) && !t.vendor_query?0:1,0);
         require_close(h,"selected raw info",info,0);
         const double eps=std::numeric_limits<R>::epsilon();
         double values=0;
@@ -401,8 +400,7 @@ template<DdlaBackend B,class T> void compact_scatter(DdlaHandle_t h,bool transpo
     matrix_impl::scatter_rows_run<B,T>(h,n,Y.ptr,ld,transpose,m,cols,Z.ptr,desc,
         arena.backend(),bb,arena.host(),hb,k);
     const auto t=trace.finish();
-    const bool warm=B==DdlaBackend::GPU && ddlaGetCommunication(h)==DdlaCommunication::HostStagedMPI;
-    require_close(h,"compact transfer uses borrowed arena",no_alloc(t,warm) && !t.vendor_query?0:1,0);
+    require_close(h,"compact transfer uses borrowed arena",no_alloc(t) && !t.vendor_query?0:1,0);
     const auto after=download(h,Z.ptr,Z.count); bool okay=true;
     for (int j=0;j<ddla_test::n_loc(h,desc);++j) for (int i=0;i<desc[DDLA_LLD_];++i) {
         const int gi=indx_l2g_r(desc,h,i),gj=indx_l2g_c(desc,h,j); const auto at=std::size_t(j)*desc[DDLA_LLD_]+i;
@@ -561,10 +559,10 @@ int main(int argc,char** argv) {
         else if (!std::strcmp(argv[i],"--scaling-baseline-negative")) scaling_baseline_negative=true;
         else if (!std::strcmp(argv[i],"--large")) large=true;
         else if (!std::strcmp(argv[i],"--transport")) {
-            if (i+1>=argc) { std::cerr << "--transport requires ccl|staged|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2); }
+            if (i+1>=argc) { std::cerr << "--transport requires ccl|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2); }
             transport=argv[++i];
-            if (transport!="ccl" && transport!="staged" && transport!="mpi") {
-                std::cerr << "--transport requires ccl|staged|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2);
+            if (transport!="ccl" && transport!="mpi") {
+                std::cerr << "--transport requires ccl|mpi" << std::endl; MPI_Abort(MPI_COMM_WORLD,2);
             }
         } else argv[kept++]=argv[i];
     }

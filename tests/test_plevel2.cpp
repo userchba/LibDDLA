@@ -268,19 +268,18 @@ void suite(DdlaHandle_t h, int m, int n)
 int main(int argc, char** argv)
 {
     auto backend = ddla::DdlaBackend::CPU;
-    bool staged = false;
+    bool device_mpi = false;
     int arguments = 1;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--gpu") backend = ddla::DdlaBackend::GPU;
-        else if (std::string(argv[i]) == "--staged") staged = true;
+        else if (std::string(argv[i]) == "--gpu-aware-mpi") device_mpi = true;
         else argv[arguments++] = argv[i];
     }
     argc = arguments;
     return api_grid_test::run_grid_test(argc, argv, "PBLAS level 2",
-        [staged](ddla::DdlaHandle_t h, const api_grid_test::Shape& shape) {
-            if (ddlaGetBackend(h) == DdlaBackend::GPU &&
-                (staged || !ddlaCommunicationAvailable(h, DdlaCommunication::CCL))) {
-                DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::HostStagedMPI));
+        [device_mpi](ddla::DdlaHandle_t h, const api_grid_test::Shape& shape) {
+            if (ddlaGetBackend(h) == DdlaBackend::GPU && device_mpi) {
+                DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::MPI));
             }
             argument_checks(h);
             suite<float>(h,shape.m,shape.n);

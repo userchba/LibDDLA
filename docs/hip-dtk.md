@@ -1,5 +1,35 @@
 # HIP / DTK compatibility notes
 
+## Practical tip for slow direct MPI on Hygon DCUs
+
+If PGEMM is unexpectedly slow with `DdlaCommunication::MPI` on a HIP build
+using GPU-aware Open MPI with UCX, try disabling the UCX memory-type cache
+for that job. Export the setting before launching MPI and make sure every
+rank inherits it.
+
+```bash
+export UCX_MEMTYPE_CACHE=n
+```
+
+Check that the handle is using `DdlaCommunication::MPI`, then compare the same
+LibDDLA workload with and without the setting. Keep the executable, process
+grid, device mapping and other UCX settings fixed. Check the numerical result
+and time the full operation through device synchronization. A small
+device-buffer MPI probe can pass and run quickly while PGEMM is still slow.
+
+In the December 7, 2026 single-node test on `df_dcu`, four Hygon gfx906 DCUs
+ran real FP64 PGEMM on a 2 × 2 grid with block width 128. The stack used
+DTK 25.04.3, Open MPI 4.1.5a1 and ROCm-enabled UCX 1.14.0. At order 10,000,
+the median of ten calls dropped from **99.48 s to 137.10 ms** with the same
+executable and LibDDLA binary. Full-matrix checks passed in both runs
+(Slurm jobs 23586522 and 23587016). With the cache disabled, replacing
+broadcasts with sends and receives in the two-rank grid communicators
+changed the median by at most 0.022 ms in a separate test (job 23587040).
+
+The workaround was verified on this stack. The underlying cache behavior
+and performance on other MPI/UCX builds or multi-node runs require separate
+validation.
+
 ## POTRF and the unused triangle
 
 On df_dcu gfx906 DCUs, DTK hipSOLVER POTRF can modify entries in the strict

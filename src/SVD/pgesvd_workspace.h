@@ -45,7 +45,6 @@ template<class T>
 void pgesvd_workspace_size(const DdlaHandle_t&,const PgesvdPlan&,std::size_t* backend_bytes,std::size_t* host_bytes);
 // Pure slot maxima, exact for fixed schedules; PBDSDC contributes its reachable
 // data-dependent supremum. Owning preparation must reserve before raw writes.
-template<class T>std::array<std::size_t,2> pgesvd_staging_bytes(const DdlaHandle_t&,const PgesvdPlan&);
 template<DdlaBackend B,class T>
 void pgesvd_run(const DdlaHandle_t&,const PgesvdPlan&,detail::DcHostTeam*,T* A,
     typename real_type<T>::type* s,T* U,T* VT,int& info,

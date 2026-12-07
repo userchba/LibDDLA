@@ -95,10 +95,9 @@ void exercise(const DdlaHandle_t& h,int n,int block,char uplo)
     require_close(h,"dense congruence pure root/all-rank query",root_pure&&query_pure(query_scope.finish())?0:1,0);
     const bool leaf=n>0 && n<=block;
     if(leaf)require_close(h,"single-block congruence has zero arenas/cache on every rank",
-        !q.backend_bytes&&!q.host_bytes&&!q.staging_bytes[0]&&!q.staging_bytes[1]?0:1,0);
+        !q.backend_bytes&&!q.host_bytes?0:1,0);
     RawArena arena(h,q.backend_bytes,q.host_bytes);
     detail::agree_local(h,"phegst test transport reservation",[&]{
-        if(q.staging_bytes[0]||q.staging_bytes[1])h->host_buffers<std::byte>(q.staging_bytes[0],q.staging_bytes[1]);
     });
     const auto raw_run=[&](const hegst_impl::Plan& selected){
         if(ddlaGetBackend(h)==DdlaBackend::CPU)
@@ -156,7 +155,7 @@ void exercise(const DdlaHandle_t& h,int n,int block,char uplo)
         const auto before_a=download(h,a.ptr,a.count),before_f=download(h,factor.ptr,factor.count);
         for(int mode=0;mode<3;++mode){
             auto stale=plan;
-            if(mode==0)stale.transport=plan.transport==DdlaCommunication::MPI?DdlaCommunication::HostStagedMPI:DdlaCommunication::MPI;
+            if(mode==0)stale.transport=plan.transport==DdlaCommunication::MPI?DdlaCommunication::CCL:DdlaCommunication::MPI;
             if(mode==1)++stale.completion.pr;
             if(mode==2)++stale.completion.threads;
             bool query_rejected=false,run_rejected=false;
@@ -181,7 +180,7 @@ void exercise(const DdlaHandle_t& h,int n,int block,char uplo)
     }
     if(!ddlaGetRank(h))std::cout<<"PHEGST_DENSE_RAW_PASS n="<<n<<" block="<<block<<" uplo="<<uplo
         <<" type_bytes="<<sizeof(T)<<" query_pure=1 raw_no_alloc=1 guards=1 repeats=2"
-        <<" backend_bytes="<<q.backend_bytes<<" host_bytes="<<q.host_bytes<<" staging="<<q.staging_bytes[0]<<','<<q.staging_bytes[1]<<std::endl;
+        <<" backend_bytes="<<q.backend_bytes<<" host_bytes="<<q.host_bytes<<std::endl;
 }
 template<class T>void leaf_query(const DdlaHandle_t& h,char uplo)
 {
@@ -204,16 +203,14 @@ template<class T>void leaf_query(const DdlaHandle_t& h,char uplo)
             const auto q=hegst_impl::workspace_size<T>(h,p);
             std::size_t bb=17,hb=19;
             hegst_impl::congruence_solve_workspace_size<T>(h,uplo,n,da,df,&bb,&hb);
-            const auto staging=hegst_impl::congruence_staging_bytes<T>(h,p.completion,da,df);
             const auto trace=scope.finish();
-            okay=query_pure(trace)&&!bb&&!hb&&!q.backend_bytes&&!q.host_bytes&&
-                !q.staging_bytes[0]&&!q.staging_bytes[1]&&!staging[0]&&!staging[1];
+            okay=query_pure(trace)&&!bb&&!hb&&!q.backend_bytes&&!q.host_bytes;
         }
         MPI_Barrier(h->comm);
         require_close(h,"single-block 1024 pure root/all-rank zero query with valid owners",okay?0:1,0);
     }
     if(!h->myid)std::cout<<"PHEGST_LEAF_QUERY_PASS n="<<n<<" block="<<n<<" uplo="<<uplo
-        <<" type_bytes="<<sizeof(T)<<" backend_bytes=0 host_bytes=0 staging=0,0 root_and_all=1 valid_input_owners=1"<<std::endl;
+        <<" type_bytes="<<sizeof(T)<<" backend_bytes=0 host_bytes=0 root_and_all=1 valid_input_owners=1"<<std::endl;
 }
 template<class T>void cases(const DdlaHandle_t& h)
 {
@@ -242,11 +239,11 @@ int main(int argc,char** argv)
                 if(!parse_grid_spec(argv[++i],rows,columns))throw std::invalid_argument("invalid grid");
             } else if(arg=="--major" && i+1<argc)major=argv[++i][0];
             else if(arg=="--transport" && i+1<argc)transport=argv[++i];
-            else throw std::invalid_argument("usage: test_phegst [--cpu|--gpu] [--grid RxC] [--major R|C] [--transport default|mpi|staged|ccl]");
+            else throw std::invalid_argument("usage: test_phegst [--cpu|--gpu] [--grid RxC] [--major R|C] [--transport default|mpi|ccl]");
         }
         if(rows<1 || rows>ranks || ranks%rows || columns!=ranks/rows || (major!='R' && major!='C'))
             throw std::invalid_argument("invalid process grid");
-        if(transport!="default" && transport!="mpi" && transport!="staged" && transport!="ccl")
+        if(transport!="default" && transport!="mpi" && transport!="ccl")
             throw std::invalid_argument("invalid transport");
         if(backend==DdlaBackend::CPU && transport!="default" && transport!="mpi")
             throw std::invalid_argument("CPU handles require MPI transport");
@@ -254,7 +251,7 @@ int main(int argc,char** argv)
         DDLA_CHECK(ddlaInit(h,backend));
         if(backend==DdlaBackend::GPU && transport!="default")
             DDLA_CHECK(ddlaSetCommunication(h,transport=="mpi"?DdlaCommunication::MPI:
-                transport=="staged"?DdlaCommunication::HostStagedMPI:DdlaCommunication::CCL));
+                DdlaCommunication::CCL));
         DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,rows,columns,major));
         cases<float>(h);cases<double>(h);
         cases<std::complex<float>>(h);cases<std::complex<double>>(h);

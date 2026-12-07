@@ -91,18 +91,6 @@ PheevdDriverWorkspace pheevd_driver_workspace_size(const DdlaHandle_t& h,const P
 }
 // No native workspace query, allocation or communication. Resources must be
 // prepared first (TwoStage's GPU halo uses its frozen local geometry).
-template<class T>
-std::array<std::size_t,2> pheevd_driver_staging_bytes(const DdlaHandle_t& h,const PheevdDriverPlan& p,
-    const PheevdDriverResources<T>& resources)
-{
-    pheevd_driver_transport(h,p);
-    if(p.one)return one_stage_staging_bytes<T>(h,*p.one);
-    if(p.two){
-        if(!resources.two)throw std::invalid_argument("pheevd: missing prepared two-stage resources");
-        return pheevd_staging_bytes<T>(h,*p.two,*resources.two);
-    }
-    return {}; // The Local route never communicates backend matrices.
-}
 template<DdlaBackend B,class T>
 void pheevd_driver_run(const DdlaHandle_t& h,const PheevdDriverPlan& p,PheevdDriverResources<T>& r,
     const PheevdDriverWorkspace& q,T* a,typename real_type<T>::type* w,T* z,int& info,

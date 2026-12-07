@@ -89,7 +89,6 @@ struct Workspace
 {
     std::size_t saved_count = 0, kernel_bytes = 0, kernel_host = 0;
     std::size_t pivot_count = 0, pivot_block = 0;
-    std::array<std::size_t, 2> staging{};
     std::vector<Strip> strips;
     bool short_update = false;
 };
@@ -117,7 +116,6 @@ Workspace workspace_size(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, 
     // Use the same whole-matrix CPU policy as PTRTRI and PPOTRI.
     work.short_update = inverse_impl::short_cpu_matrix(h, n, nb);
     const int rows = num_loc(n, nb, h->myprow_, d[DDLA_RSRC_], h->nprows_);
-    const int columns = num_loc(n, nb, h->mypcol_, d[DDLA_CSRC_], h->npcols_);
     if (pivoting != Pivoting::None)
         work.kernel_host = std::max(work.kernel_host, detail::padded_bytes<T>(n));
     for (int end = n; end > 0;)
@@ -132,11 +130,6 @@ Workspace workspace_size(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, 
                 detail::padded_bytes<T>(std::size_t(s.width) * s.width) +
                 detail::padded_bytes<T>(std::size_t(s.block_end - end) * s.width);
             work.kernel_bytes = std::max(work.kernel_bytes, finish_bytes);
-            const auto diagonal =
-                pblas::communication_bytes(std::size_t(s.width) * s.width, sizeof(T));
-            const auto near =
-                pblas::communication_bytes(std::size_t(s.block_end - end) * s.width, sizeof(T));
-            pblas::staging_max(work.staging, {std::max(diagonal, near), 0});
             if (h->backend == DdlaBackend::GPU && h->myprow_ != s.owner_row)
             {
                 const int first = num_loc(s.first, nb, h->myprow_, d[DDLA_RSRC_], h->nprows_);
@@ -157,10 +150,6 @@ Workspace workspace_size(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, 
                     &bytes, &host);
                 work.kernel_bytes = std::max(work.kernel_bytes, bytes);
                 work.kernel_host = std::max(work.kernel_host, host);
-                pblas::staging_max(work.staging, pgemm_impl::pgemm_staging_bytes(
-                    h, pgemm_impl::Algorithm::BC, true, 'N', 'N', n, s.width,
-                    n - s.block_end, true, right, s.lower, current,
-                    sizeof(T), sizeof(T), sizeof(T)));
             }
             else
             {
@@ -171,12 +160,6 @@ Workspace workspace_size(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, 
                                    detail::padded_bytes<T>(s.panel_count) + s.add_bytes;
                 work.kernel_bytes = std::max(work.kernel_bytes, bytes);
                 work.kernel_host = std::max(work.kernel_host, s.add_host);
-                pblas::staging_max(work.staging, pgeadd_impl::pgeadd_staging_bytes(
-                    h, 'T', 'N', true, false, s.width, n - s.block_end,
-                    s.lower, 1, 1, s.transposed, 1, 1, s.transposed, 1, 1, sizeof(T)));
-                const auto panel = pblas::communication_bytes(s.panel_count, sizeof(T));
-                const auto partial = pblas::communication_bytes(s.partial_count, sizeof(T));
-                pblas::staging_max(work.staging, {std::max(panel, partial), 0});
             }
         }
         work.strips.push_back(s);
@@ -191,12 +174,7 @@ Workspace workspace_size(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, 
         std::size_t swaps = 0;
         plapiv_impl::plapiv_workspace_size<T>(h, n, d, &swaps);
         work.kernel_bytes = std::max(work.kernel_bytes, swaps);
-        const auto payload =
-            pblas::communication_bytes(std::size_t(std::max(rows, columns)), sizeof(T));
-        pblas::staging_max(work.staging, {payload, payload});
     }
-    pblas::staging_max(work.staging,
-                       ptrtri_impl::ptrtri_staging_bytes(h, 'U', 'N', n, d, sizeof(T)));
     return work;
 }
 
@@ -580,9 +558,6 @@ void invert(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, const int *d,
                 host_bytes = detail::padded_bytes<int>(layout.pivot_count) + layout.kernel_host;
                 backend.resize(backend_bytes);
                 host.resize(host_bytes);
-                if constexpr (B == DdlaBackend::GPU)
-                    if (h->communication() == DdlaCommunication::HostStagedMPI)
-                        h->host_buffers<std::byte>(layout.staging[0], layout.staging[1]);
             });
         if constexpr (B == DdlaBackend::GPU)
         {

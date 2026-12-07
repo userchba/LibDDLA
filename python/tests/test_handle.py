@@ -8,7 +8,7 @@ class TestHandle(unittest.TestCase):
         with ddla.Handle(backend=ddla.Backend.CPU) as h:
             self.assertEqual(h.communication, ddla.Communication.MPI)
             self.assertTrue(h.is_communication_available(ddla.Communication.MPI))
-            self.assertFalse(h.is_communication_available(ddla.Communication.HOST_STAGED_MPI))
+            self.assertFalse(h.is_communication_available(1))
             self.assertFalse(h.is_communication_available(ddla.Communication.CCL))
             h.set_communication(ddla.Communication.MPI)
             with self.assertRaises(ddla.DdlaBackendUnavailableError):
@@ -32,9 +32,11 @@ class TestHandle(unittest.TestCase):
         with ddla.Handle(backend=ddla.Backend.GPU) as h:
             original = h.communication
             self.assertTrue(h.is_communication_available(ddla.Communication.MPI))
-            self.assertTrue(h.is_communication_available(ddla.Communication.HOST_STAGED_MPI))
-            h.set_communication(ddla.Communication.HOST_STAGED_MPI)
-            self.assertEqual(h.communication, ddla.Communication.HOST_STAGED_MPI)
+            self.assertFalse(h.is_communication_available(1))
+            with self.assertRaises(ddla.DdlaInvalidValueError):
+                h.set_communication(1)
+            h.set_communication(ddla.Communication.MPI)
+            self.assertEqual(h.communication, ddla.Communication.MPI)
             if h.is_communication_available(ddla.Communication.CCL):
                 h.set_communication(ddla.Communication.CCL)
                 self.assertEqual(h.communication, ddla.Communication.CCL)

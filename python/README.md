@@ -117,14 +117,14 @@ argument lists changed as well.
 ## Per-handle communication
 
 `handle.communication` reports the current `ddla.Communication` value. CPU
-handles support `MPI`; GPU handles support `MPI` and `HOST_STAGED_MPI`, plus
-`CCL` if the native library includes NCCL/RCCL. The initial GPU policy is
-CCL when built, otherwise MPI. Host staging is always selectable at runtime. Communication is independent of the matrix backend.
+handles use `MPI`. GPU handles support `MPI` and, when the native library
+includes NCCL/RCCL, `CCL`. GPU handles default to `CCL` when built and to `MPI`
+otherwise.
 
 ```python
 # All ranks using this GPU handle call the setter together after construction.
-if handle.is_communication_available(ddla.Communication.HOST_STAGED_MPI):
-    handle.set_communication(ddla.Communication.HOST_STAGED_MPI)
+if handle.is_communication_available(ddla.Communication.CCL):
+    handle.set_communication(ddla.Communication.CCL)
 print(handle.communication)
 ```
 
@@ -135,7 +135,7 @@ requests raise the mapped DDLA exception and preserve the previous policy.
 The choice persists across grid reconfiguration. Queries are local. On GPU,
 `MPI` means device pointers are sent to MPI:
 availability does not probe GPU-aware MPI support or guarantee its performance.
-Use host staging when device-pointer MPI support has not been verified.
+Choose CCL for GPU communication on an MPI stack that accepts only host pointers.
 
 The Python communication tests default to CPU coverage. Set
 `DDLA_TEST_GPU_COMMUNICATION=1` only in an allocation with one assigned GPU per

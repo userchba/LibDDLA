@@ -41,10 +41,9 @@ module ddla
      ddla_grid_coords, ddla_rank, ddla_size, ddla_descinit, ddla_numloc, ddla_malloc, ddla_free, &
      ddla_memcpy, ddla_memcpy2d, ddla_memset, ddla_synchronize, ddla_error_string, ddla_error_text, &
      ddla_check, ddla_complex_float, ddla_complex_double, DDLA_BACKEND_CPU, DDLA_BACKEND_GPU, &
-     DDLA_COMMUNICATION_MPI, DDLA_COMMUNICATION_HOST_STAGED_MPI, DDLA_COMMUNICATION_CCL, &
-     DDLA_STATUS_SUCCESS, DDLA_STATUS_INVALID_HANDLE, DDLA_STATUS_INVALID_VALUE, &
-     DDLA_STATUS_ALLOC_FAILED, DDLA_STATUS_BACKEND_UNAVAILABLE, DDLA_STATUS_INTERNAL_ERROR, &
-     DDLA_STATUS_EXCEPTION
+     DDLA_COMMUNICATION_MPI, DDLA_COMMUNICATION_CCL, DDLA_STATUS_SUCCESS, &
+     DDLA_STATUS_INVALID_HANDLE, DDLA_STATUS_INVALID_VALUE, DDLA_STATUS_ALLOC_FAILED, &
+     DDLA_STATUS_BACKEND_UNAVAILABLE, DDLA_STATUS_INTERNAL_ERROR, DDLA_STATUS_EXCEPTION
   public :: ddla_s_trtri, ddla_d_trtri, ddla_c_trtri, ddla_z_trtri, ddla_s_potri, ddla_d_potri, &
      ddla_c_potri, ddla_z_potri, ddla_s_ptrtri, ddla_d_ptrtri, ddla_c_ptrtri, ddla_z_ptrtri, &
      ddla_s_ppotri, ddla_d_ppotri, ddla_c_ppotri, ddla_z_ppotri, ddla_s_pgetri, ddla_d_pgetri, &
@@ -123,7 +122,6 @@ module ddla
 
   ! Per-handle communication ids. MPI on GPU requires a compatible GPU-aware MPI.
   integer(c_int), parameter :: DDLA_COMMUNICATION_MPI = 0_c_int
-  integer(c_int), parameter :: DDLA_COMMUNICATION_HOST_STAGED_MPI = 1_c_int
   integer(c_int), parameter :: DDLA_COMMUNICATION_CCL = 2_c_int
 
   ! Status codes returned by every binding (mirror ddlaStatus_t plus one).

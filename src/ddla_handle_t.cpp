@@ -49,8 +49,7 @@ DdlaCommunication ddlaGetCommunication(const DdlaHandle_t& handle)
 static ddlaStatus_t validate_communication(const DdlaHandle_t& handle, DdlaCommunication mode,
                                          MPI_Comm comm)
 {
-    const bool valid = mode == DdlaCommunication::MPI || mode == DdlaCommunication::HostStagedMPI ||
-                       mode == DdlaCommunication::CCL;
+    const bool valid = mode == DdlaCommunication::MPI || mode == DdlaCommunication::CCL;
     const int choice = valid ? static_cast<int>(mode) : 3;
     int state[] = {choice, -choice, valid ? 0 : 1,
                    valid && !ddlaCommunicationAvailable(handle, mode) ? 1 : 0,

@@ -251,9 +251,6 @@ void pswap(const DdlaHandle_t& handle, int N, T* A, int ia, int ja, const int* a
         detail::agree_local(handle, "pswap aligned workspace preparation", [&] {
             pswap_impl::pswap_workspace_size<T>(handle, array_descA, &backend_bytes);
             work.resize(backend_bytes);
-            if constexpr (Backend == DdlaBackend::GPU)
-                if (handle->communication() == DdlaCommunication::HostStagedMPI)
-                    handle->host_buffers<T>(std::max(x.count, y.count), std::max(x.count, y.count));
         });
         level1_impl::run<Backend>(handle, "pswap aligned exchange", [&] {
             pswap_impl::pswap_run<Backend, T>(handle, N, A, ia, ja, array_descA, inca, B, ib, jb,

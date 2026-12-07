@@ -98,15 +98,6 @@ void ppotri(const DdlaHandle_t &h, char u, int n, T *a, const int *d, int &info)
               detail::padded_bytes<char>(native);
         work.resize(std::max(tri_bytes, own));
         host.resize(std::max(tri_host, native_host));
-        if constexpr (B == DdlaBackend::GPU) {
-            if (h->communication() == DdlaCommunication::HostStagedMPI) {
-                auto staging = ptrtri_impl::ptrtri_staging_bytes(h, u, 'N', n, d, sizeof(T));
-                staging[0] = std::max(staging[0], std::max(std::size_t(std::max(rows, cols)) * ib,
-                                                           std::size_t(ib) * ib) *
-                                                      sizeof(T));
-                h->host_buffers<std::byte>(staging[0], staging[1]);
-            }
-        }
     });
     ptrtri_impl::ptrtri_run<B, T>(h, u, 'N', n, a, d, info, work.data(), work.size(), host.data(),
                                   host.size());

@@ -533,7 +533,7 @@ void Hb2stHouseholderCpu<T>::reduce_run(const T* A,const int* desc,R* d,R* e,T* 
                     // Each peer sends only its owned columns intersecting this
                     // rank's halo. No halo result is ever used as a send source.
                     // Grouped NCCL/RCCL stays on the handle stream; the existing
-                    // Sendrecv primitive supplies the host-staged MPI fallback.
+                    // Sendrecv primitive exchanges device buffers directly when using MPI.
                     commGroupStart<DdlaBackend::GPU>(s.handle);
                     for(int peer=0;peer<s.ranks;++peer) {
                         if(peer==s.rank)continue;

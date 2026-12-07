@@ -458,8 +458,8 @@ int main(int argc, char **argv)
             {
                 DdlaHandle_t h = nullptr;
                 DDLA_CHECK(ddlaInit(h, ddla_test::execution_backend));
-                if (DDLA_HAS_GPU && std::getenv("DDLA_INVERSE_HOST_STAGED"))
-                    DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::HostStagedMPI));
+                if (DDLA_HAS_GPU && std::getenv("DDLA_INVERSE_GPU_AWARE_MPI"))
+                    DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::MPI));
                 DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, rows, cols, major));
                 if (!rank)
                     std::cout << "INVERSE_GRID " << rows << 'x' << cols << " major=" << major

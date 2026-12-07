@@ -12,9 +12,7 @@ namespace ddla { namespace pgeadd_impl {
 // size, run.  Library-internal callers (ptrmm, phemm, pgemmt, pgemm's
 // stationary branches) size the scratch once for the largest panel they will
 // add and call pgeadd_run for every panel, with no argument check and no
-// allocation of their explicit scratch. GPU HostStagedMPI borrowers must
-// additionally reserve pgeadd_staging_bytes in their owning preparation, or
-// accept the legacy handle cache's on-demand allocation at communication.
+// allocation of their explicit scratch.
 
 // Component 1: validate every argument exactly like the public entry.  A
 // null or mismatched handle throws std::runtime_error, everything else
@@ -52,17 +50,8 @@ void pgeadd_workspace_size(const DdlaHandle_t& h, char ta, char tb, bool use_a, 
 // or N owners may differ. Omitted descriptors retain the aligned-panel sizing
 // contract used by existing internal callers. Bounds cover every start offset.
 
-// Exact high-water bytes of the handle's two HostStagedMPI communication
-// slots for this checked call. Geometry only: no allocation, MPI, or snapshot.
-// Local alias snapshots already belong to backend_work and are not MPI payload.
-// CPU and other transports return zero. Coordinates are one-based.
-std::array<std::size_t,2> pgeadd_staging_bytes(const DdlaHandle_t& h,
-    char ta, char tb, bool use_a, bool use_b, int m, int n,
-    const int* da, int ia, int ja, const int* db, int ib, int jb,
-    const int* dc, int ic, int jc, std::size_t element_bytes);
-
 // Component 3: C := alpha*op(A) + beta*op(B). No validation or explicit scratch
-// allocation; HostStagedMPI is allocation-free only after staging reservation.
+// allocation.
 // ta/tb are the normalized flags of pgeadd_check.  The host scratch holds
 // schedule records uploaded to the device. A prepared handle event explicitly
 // retires every host read before return or reuse for the second operand.

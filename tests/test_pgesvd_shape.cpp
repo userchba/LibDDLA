@@ -455,7 +455,7 @@ template<DdlaBackend B>void run(int pr,int pc) {
         DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,B));
         if constexpr(B==DdlaBackend::GPU)if(transport!="default")
             DDLA_CHECK(ddlaSetCommunication(h,transport=="ccl"?DdlaCommunication::CCL:
-                transport=="staged"?DdlaCommunication::HostStagedMPI:DdlaCommunication::MPI));
+                DdlaCommunication::MPI));
         DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,pr,pc,major));
         shape_policy<B,float>(h);shape_policy<B,double>(h);
         shape_policy<B,std::complex<float>>(h);shape_policy<B,std::complex<double>>(h);
@@ -476,7 +476,7 @@ int main(int argc,char** argv) {
             else if(arg=="--cpu")gpu=false;
             else if(arg=="--transport"&&i+1<argc) {
                 transport=argv[++i];
-                if(transport!="default"&&transport!="mpi"&&transport!="staged"&&transport!="ccl")
+                if(transport!="default"&&transport!="mpi"&&transport!="ccl")
                     throw std::invalid_argument("invalid transport");
             }
             else if(arg=="--grid"&&i+1<argc) {

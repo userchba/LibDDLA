@@ -490,8 +490,8 @@ void pgemr2d(const DdlaHandle_t& handle, int m, int n,
  * rules of the one-grid overload. Local data may be null when no selected
  * entries belong to the rank. The routine completes the required transfers
  * before returning. Additional storage is O(local selected source + local
- * selected destination), plus local transfer metadata and O(P) rank maps;
- * host staging uses the same local-payload bound. The algorithm uses no extra
+ * selected destination), plus local transfer metadata and O(P) rank maps.
+ * The algorithm uses no extra
  * global-matrix gather or replication; the requested layouts can inherently
  * make ownership uneven. Each rank's total selected source and destination
  * payload must fit an int MPI count/displacement (INT_MAX elements each);

@@ -572,8 +572,7 @@ void allocation_checks(DdlaHandle_t h, bool memory, int order)
         require_close(h, "workspace bounded by local vector size", peak <= limit ? 0 : 1, 0);
         std::cout << "LEVEL1_MEMORY rank=" << h->myid << " ranks=" << h->nprocs << " n=" << order
                   << " nx=" << nx << " ny=" << ny << " managed_peak=" << peak
-                  << " largest=" << largest << " staging_a=" << h->host_buffer_capacities()[0]
-                  << " staging_b=" << h->host_buffer_capacities()[1] << std::endl;
+                  << " largest=" << largest << std::endl;
     }
     else
     {
@@ -640,8 +639,8 @@ int main(int argc, char **argv)
         {
             DdlaHandle_t h = nullptr;
             DDLA_CHECK(ddlaInit(h, ddla_test::execution_backend));
-            if (std::getenv("DDLA_LEVEL1_HOST_STAGED") && h->backend == DdlaBackend::GPU)
-                DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::HostStagedMPI));
+            if (std::getenv("DDLA_LEVEL1_GPU_AWARE_MPI") && h->backend == DdlaBackend::GPU)
+                DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::MPI));
             DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, 1, p));
             const bool memory = std::string(argv[1]) == "--memory";
             allocation_checks(h, memory, memory ? std::atoi(argv[2]) : 513);
@@ -665,8 +664,8 @@ int main(int argc, char **argv)
             {
                 DdlaHandle_t h = nullptr;
                 DDLA_CHECK(ddlaInit(h, ddla_test::execution_backend));
-                if (std::getenv("DDLA_LEVEL1_HOST_STAGED") && h->backend == DdlaBackend::GPU)
-                    DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::HostStagedMPI));
+                if (std::getenv("DDLA_LEVEL1_GPU_AWARE_MPI") && h->backend == DdlaBackend::GPU)
+                    DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::MPI));
                 DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, rows, cols, major));
                 if (!rank)
                     std::cout << "LEVEL1_GRID " << rows << 'x' << cols << " major=" << major

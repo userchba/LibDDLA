@@ -23,7 +23,6 @@ BACKEND_GPU = 1
 
 # Per-handle communication ids
 COMMUNICATION_MPI = 0
-COMMUNICATION_HOST_STAGED_MPI = 1
 COMMUNICATION_CCL = 2
 
 # ScaLAPACK descriptor constants

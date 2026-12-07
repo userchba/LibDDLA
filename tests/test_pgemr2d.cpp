@@ -132,7 +132,7 @@ int main(int argc,char**argv){
     ddla_test_mpi_init(&argc,&argv);int rank=0;MPI_Comm_rank(MPI_COMM_WORLD,&rank);
     try{
         DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,ddla_test::execution_backend));
-        if(std::getenv("DDLA_GEMR2D_HOST_STAGED")&&h->backend==DdlaBackend::GPU)DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::HostStagedMPI));
+        if(std::getenv("DDLA_GEMR2D_GPU_AWARE_MPI")&&h->backend==DdlaBackend::GPU)DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::MPI));
         int p;MPI_Comm_size(MPI_COMM_WORLD,&p);DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,1,p));
         const std::string mode=argc>1?argv[1]:"";
         if(mode=="--fault"){Grids g(h,1,'R');for(int skip:{0,1})one<double>(h,g,1,false,skip);}

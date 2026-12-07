@@ -3,31 +3,14 @@
 #include "Eigensolver/phegvd_workspace.h"
 #include "ddla_stream.h"
 #include "mpi_datatype.h"
-#include "staging_preparation_trace_api.h"
-#include <dlfcn.h>
 #include <array>
 #include <cstring>
 #include <memory>
 #include <optional>
 using namespace api_grid_test;
 namespace {
-DdlaCommunication requested_transport=DdlaCommunication::HostStagedMPI;
+std::optional<DdlaCommunication> requested_transport;
 char requested_major='R';
-struct PayloadObserver {
-    void(*begin)(void*,void*)=nullptr;
-    void(*end)(StagingPreparationTrace*)=nullptr;
-    PayloadObserver(){
-        auto a=dlsym(RTLD_DEFAULT,"staging_preparation_trace_begin");
-        auto b=dlsym(RTLD_DEFAULT,"staging_preparation_trace_end");
-        std::memcpy(&begin,&a,sizeof(begin));std::memcpy(&end,&b,sizeof(end));
-        if(!begin||!end){begin=nullptr;end=nullptr;}
-        if(begin){
-            auto a=dlsym(RTLD_DEFAULT,"pblas_alloc_failure_prewarm");int(*prewarm)()=nullptr;
-            std::memcpy(&prewarm,&a,sizeof(prewarm));
-            if(!prewarm||prewarm()!=1)throw std::runtime_error("PHEGVD payload observer prewarm failed");
-        }
-    }
-};
 struct Method {
     bool present=std::getenv("DDLA_EIGEN_METHOD")!=nullptr;
     std::string saved=present?std::getenv("DDLA_EIGEN_METHOD"):"";
@@ -193,30 +176,6 @@ void exercise_on(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const c
     require_close(h,"composite bytes are maximum, not sum",
         q.backend_bytes==std::max({q.factor_solve_backend,q.congruence_backend,q.eigen.backend_bytes}) &&
         q.host_bytes==std::max({q.factor_solve_host,q.congruence_host,q.eigen.host_bytes})?0:1,0);
-    // Staging is queried independently of vendor arena queries and on root
-    // alone as well as every rank. No matrix, native setup or MPI is permitted.
-    PayloadObserver payload;
-    bool staging_pure=true;
-    MPI_Barrier(h->comm);
-    if(!h->myid){
-        workspace_test::Scope scope(true);
-        if(payload.begin)payload.begin(nullptr,nullptr);
-        (void)phegvd_staging_bytes<T>(h,p,eig,resources);
-        StagingPreparationTrace native{};if(payload.end)payload.end(&native);
-        const auto seen=scope.finish();staging_pure=pure(seen)&&!seen.vendor_query&&!native.host_allocations&&!native.native_calls;
-    }
-    MPI_Barrier(h->comm);
-    require_close(h,"PHEGVD root-only staging query is pure",staging_pure?0:1,0);
-    workspace_test::Scope staging_scope(true);
-    if(payload.begin)payload.begin(nullptr,nullptr);
-    const auto staging=phegvd_staging_bytes<T>(h,p,eig,resources);
-    StagingPreparationTrace staging_native{};if(payload.end)payload.end(&staging_native);
-    const auto staging_seen=staging_scope.finish();
-    require_close(h,"PHEGVD all-rank staging query is pure",pure(staging_seen)&&!staging_seen.vendor_query&&!staging_native.host_allocations&&!staging_native.native_calls?0:1,0);
-    const auto cold=h->host_buffers<std::byte>(0,0);
-    require_close(h,"PHEGVD first prepared run uses a cold handle",!cold[0]&&!cold[1]?0:1,0);
-    phegvd_prepare_staging(h,staging);
-    const auto slots=h->host_buffers<std::byte>(0,0);
     Arena arena(h,q.backend_bytes,q.host_bytes);
     for (int pass=0;pass<2;++pass) {
         const T poison=T(std::numeric_limits<R>::quiet_NaN());
@@ -238,21 +197,9 @@ void exercise_on(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const c
         int info=-1;
         DDLA_CHECK(ddlaSynchronize(h));
         workspace_test::Scope scope;
-        if(payload.begin)payload.begin(slots[0],slots[1]);
         phegvd_run<B,T>(h,p,eig,resources,q,A.ptr,C.ptr,w.data()+2,vectors?output:nullptr,info,
             arena.backend(),q.backend_bytes,arena.host(),q.host_bytes);
-        StagingPreparationTrace observed{};
-        if(payload.end)payload.end(&observed);
-        const auto trace=scope.finish();
-        if(payload.end && (observed.host_allocations || observed.slot_bytes[0]!=staging[0] || observed.slot_bytes[1]!=staging[1]))
-            std::cerr<<"PHEGVD_STAGING_MISMATCH rank="<<h->myid<<" method="<<method<<" pass="<<pass
-                <<" requested="<<staging[0]<<','<<staging[1]<<" observed="<<observed.slot_bytes[0]<<','<<observed.slot_bytes[1]
-                <<" host_new="<<observed.host_allocations<<" native_calls="<<observed.native_calls<<std::endl;
-        require_close(h,"composite cold/repeat run has no algorithm allocation/query/setup",no_alloc(trace)&&!observed.host_allocations?0:1,0);
-        if(payload.end)require_close(h,"PHEGVD complete staging bound attained on successful input",
-            observed.slot_bytes[0]==staging[0]&&observed.slot_bytes[1]==staging[1]?0:1,0);
-        if(!h->myid)std::cout<<"PHEGVD_COLD_RESERVED method="<<method<<" major="<<h->major<<" pass="<<pass
-            <<" requested="<<staging[0]<<','<<staging[1]<<" payload_observer="<<bool(payload.end)<<" host_new=0"<<std::endl;
+        require_close(h,"composite run has no algorithm allocation/query/setup",no_alloc(scope.finish())?0:1,0);
         require_close(h,"composite info",info,0);
         require_close(h,"composite eigenvalue guards",w[0]==R(-9876) && w[1]==R(-9876) &&
             w[n+2]==R(-9876) && w[n+3]==R(-9876)?0:1,0);
@@ -289,15 +236,14 @@ void exercise_on(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const c
             <<" eigen_backend="<<q.eigen.backend_bytes<<" maximum_backend="<<q.backend_bytes
             <<" factor_host="<<q.factor_solve_host<<" congruence_host="<<q.congruence_host
             <<" eigen_host="<<q.eigen.host_bytes<<" maximum_host="<<q.host_bytes
-            <<" staging_required="<<staging[0]<<','<<staging[1]
-            <<" cache_capacity="<<h->host_buffer_capacities()[0]<<','<<h->host_buffer_capacities()[1]
             <<" local_query_resource_backend="<<resources.retained_backend_bytes()<<std::endl;
 }
 template<DdlaBackend B,class T>
 void exercise(const DdlaHandle_t& parent,int n,int nev,char uplo,int alias,const char* method,char job='V')
 {
     DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,B));
-    if constexpr(B==DdlaBackend::GPU)DDLA_CHECK(ddlaSetCommunication(h,requested_transport));
+    if constexpr(B==DdlaBackend::GPU)
+        if(requested_transport)DDLA_CHECK(ddlaSetCommunication(h,*requested_transport));
     DDLA_CHECK(ddlaSet(h,parent->comm,parent->nprows_,parent->npcols_,requested_major));
     exercise_on<B,T>(h,n,nev,uplo,alias,method,job);
     DDLA_CHECK(ddlaDestroy(h));
@@ -330,7 +276,8 @@ template<DdlaBackend B,class T>
 void public_failure_order(const DdlaHandle_t& parent)
 {
     DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,B));
-    if constexpr(B==DdlaBackend::GPU)DDLA_CHECK(ddlaSetCommunication(h,requested_transport));
+    if constexpr(B==DdlaBackend::GPU)
+        if(requested_transport)DDLA_CHECK(ddlaSetCommunication(h,*requested_transport));
     DDLA_CHECK(ddlaSet(h,parent->comm,parent->nprows_,parent->npcols_,requested_major));
     public_failure_order_on<B,T>(h);
     DDLA_CHECK(ddlaDestroy(h));
@@ -363,10 +310,9 @@ int main(int argc,char** argv)
         const std::string arg=argv[i];
         if(arg=="--transport"&&i+1<argc){
             const std::string value=argv[++i];
-            if(value=="staged")requested_transport=DdlaCommunication::HostStagedMPI;
-            else if(value=="ccl")requested_transport=DdlaCommunication::CCL;
+            if(value=="ccl")requested_transport=DdlaCommunication::CCL;
             else if(value=="mpi")requested_transport=DdlaCommunication::MPI;
-            else throw std::invalid_argument("--transport requires staged, ccl or mpi");
+            else throw std::invalid_argument("--transport requires ccl or mpi");
         }else if(arg=="--major"&&i+1<argc){
             const std::string value=argv[++i];
             if(value!="R"&&value!="C")throw std::invalid_argument("--major requires R or C");

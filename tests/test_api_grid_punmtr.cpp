@@ -109,7 +109,7 @@ template<DdlaBackend B,class T>void exercise(DdlaHandle_t h,char side,char uplo,
     T* work=nullptr;
     if(!empty)work=detail::take<T>(next,elements);
     require_close(h,"punmtr workspace carving matches size",std::size_t(next-reinterpret_cast<char*>(scratch.data()+canary))==bytes?0:1,0);
-    // Warm vendor and host-staged transport paths before measuring reusable run.
+    // Warm vendor resources before measuring the reusable run.
     detail::punmtr_run<B,T>(h,side,uplo,trans,rows,cols,active_k,ldv,ldt,dc[DDLA_LLD_],ldw,reduce,V.ptr,Tmat.ptr,C.ptr,work,work);check_ddla_sync(h);
     for(int pass=0;pass<2;++pass) {
         upload(h,C.ptr,original);check_ddla_sync(h);

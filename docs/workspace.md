@@ -164,25 +164,10 @@ The SVD checker freezes `DDLA_SVD_SHAPE`: unset, empty or `direct` selects direc
 bidiagonal reduction, while explicit `qr` permits the existing memory-eligible
 aspect-ratio-at-least-four route. Single-rank CPU and ineligible shapes remain
 direct. Invalid values and eligible route disagreements fail before native QR
-workspace preparation. The pure SVD size/staging queries and borrowed run use
+workspace preparation. The pure SVD workspace query and borrowed run use
 the checked route and never read this environment variable. QR workspace can
 be larger; callers must size and prepare the selected plan rather than assume
 the direct path bounds it.
-
-The runtime `HostStagedMPI` communication path uses the handle's reusable host
-staging vectors, regardless of its build-time default. They can grow on demand
-on a cold handle; this is distinct from caller-owned numerical scratch. Owning
-PGEADD, PGEMM, PTRTRS and PHEGST prepare the exact two-slot high waters under their
-existing allocation agreement before raw execution. Private raw borrowers must
-reserve their operation's staging query in the owning preparation as well.
-PHEGST includes initial/final completion and its two dense triangular solves;
-its private `Workspace::staging_bytes`
-reports these required host-cache bytes separately from arena bytes. CPU and
-nonstaged transports request zero staging bytes. Existing retained capacity is
-not shrunk, and a cache reservation does not establish vendor cold-allocation
-freedom or whole-call peak memory. Each tunnel wrapper completes its staged
-communication before reusing these buffers. Do not infer cold-path allocation
-freedom from allocation tests of the direct GPU collective path.
 
 Select communication with `ddlaSetCommunication` between top-level operations,
 before checking/sizing/preparing the next transport-dependent algorithm. After
@@ -208,31 +193,12 @@ same hardware, rank/thread placement, warm-ups and repetitions for timing.
 
 ### Prepared generalized eigensolver transport
 
-The private `PhegvdWorkspace` still reports the domain-wise maximum of the
-factor/solve, shared dense congruence and selected eigen arenas. It excludes retained
-transport cache storage. After all method/topology/resources are prepared,
-`phegvd_staging_bytes<T>(handle, plan, eigen_plan, eigen_resources)` is a pure,
-rank-local query of the two HostStagedMPI slot high waters; it can run on root
-alone. It reuses existing transfer, triangular-solve and OneStage geometry,
-plus the actual PPOTRF and TwoStage phase schedules. CPU, CCL and direct MPI
-request zero staging bytes. Host MPI band/history/tridiagonal arrays are not
-counted again as device staging.
-
-Call `phegvd_prepare_staging(handle, bytes)` outside the raw run. This reserves
-both slots under allocation agreement before factorization can modify B.
-There is no first-run host-allocation exemption. The public owner preserves
-its phased behavior: factor cache before B mutation; completion/congruence
-cache after successful B; selected eigen/backsolve cache after the existing
-method check and resource preparation. Failed B does not inspect future
-method settings. The pure complete query is intended for callers that have
-already prepared those future plans; it is not used to change public order.
-
-A successful solve attains the fixed transport geometry; non-positive B or
-other early numerical returns can use less. Report slot payload requirements,
-actual `host_buffer_capacities()`, retained route resources and numerical arena
-maxima separately. Standard-vector growth can retain more capacity than the
-most recent payload request. Native vendor first-use allocations and allocator
-overhead are outside the raw DDLA-allocation assertion.
+The private `PhegvdWorkspace` reports the domain-wise maximum of the
+factor/solve, dense congruence and selected eigen arenas. The public owner
+prepares the factorization first, completion and congruence after a successful
+factorization, and the selected eigen route and backsolve last. Fully
+prepared callers provide all checked plans and route resources on entry.
+Measure retained route resources and numerical arena maxima separately.
 
 ### Shared fixed-factor dense congruence
 
@@ -246,11 +212,9 @@ its borrowed workspace may be reused or released.
 `congruence_solve_workspace_size` sizes only the two solves, so PHEGVD can
 prepare factor/solve scratch before B succeeds without reading a future
 completion/eigen plan. After successful B, `congruence_workspace_size` composes
-completion and both solves by independent backend/host maxima, and
-`congruence_staging_bytes` reports the per-slot payload maxima. Initial/final
-completion use the same sequential scratch and communication geometry. The
-PHEGST workspace retains only `backend_bytes`, `host_bytes`, `staging_bytes`;
-PHEGVD's phase reporting calls this phase `congruence_backend/host`.
+completion and both solves by independent backend and host maxima. Initial
+and final completion share the same sequential scratch. PHEGVD reports this
+phase as `congruence_backend` and `congruence_host`.
 
 Prepared PHEGST identity checks retain backend/transport, communicator,
 compute/data streams, process-grid coordinates/rank order and host-thread

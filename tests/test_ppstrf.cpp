@@ -223,7 +223,7 @@ void special_cases(const DdlaHandle_t& handle, char uplo)
 
 struct Options {
     DdlaBackend backend = ddla_test::execution_backend;
-    bool staged = false;
+    bool device_mpi = false;
     int n = 0;
     int cap = 0;
     int block = 64;
@@ -257,10 +257,10 @@ Options parse(int argc, char** argv, int size)
                 throw std::invalid_argument("Grid must match MPI size");
         } else if (arg == "--cpu") {
             opts.backend = DdlaBackend::CPU;
-        } else if (arg == "--gpu" || arg == "--staged") {
+        } else if (arg == "--gpu" || arg == "--gpu-aware-mpi") {
             if (!DDLA_HAS_GPU) throw std::invalid_argument("This is a CPU-only build");
             opts.backend = DdlaBackend::GPU;
-            opts.staged |= arg == "--staged";
+            opts.device_mpi |= arg == "--gpu-aware-mpi";
         } else {
             throw std::invalid_argument("Unknown option " + arg);
         }
@@ -344,7 +344,7 @@ void run(MPI_Comm comm, int pr, int pc, char major, const Options& opts)
 {
     DdlaHandle_t handle = nullptr;
     DDLA_CHECK(ddlaInit(handle, opts.backend));
-    if (opts.staged) DDLA_CHECK(ddlaSetCommunication(handle, DdlaCommunication::HostStagedMPI));
+    if (opts.device_mpi && opts.backend == DdlaBackend::GPU) DDLA_CHECK(ddlaSetCommunication(handle, DdlaCommunication::MPI));
     DDLA_CHECK(ddlaSet(handle, comm, pr, pc, major));
     if (opts.n > 0) {
         benchmark(handle, opts, pr * pc);
@@ -395,7 +395,7 @@ int main(int argc, char** argv)
         }
     } catch (const std::exception& e) {
         std::cerr << "FAIL ppstrf: " << e.what()
-                  << "\nusage: test_ppstrf [--cpu|--gpu|--staged] [--grid RxC]"
+                  << "\nusage: test_ppstrf [--cpu|--gpu|--gpu-aware-mpi] [--grid RxC]"
                      " [--bench N MAX_RANK [--block N] [--repeats N]]\n";
         MPI_Abort(MPI_COMM_WORLD, 1);
     }

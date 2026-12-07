@@ -163,19 +163,6 @@ void preduce_add_vectors_workspace_size(const DdlaHandle_t& handle,int n,int nvc
         detail::padded_bytes<T>(std::max(packed_storage,ptranspose_vectors_work_elems(handle,n,nvc,nb)));
 }
 
-std::array<std::size_t,2> ptranspose_vectors_staging_bytes(const DdlaHandle_t& h,
-    const VectorRedistPlan& p,std::size_t width)
-{
-    std::array<std::size_t,2> high{};
-    if(p.backend!=DdlaBackend::GPU || h->communication()!=DdlaCommunication::HostStagedMPI || !p.n||!p.nvc)return high;
-    for(int round=0;round<p.lcm;++round) {
-        if(p.mypcol!=round%p.npcols)continue;
-        const int count=round_block_count(round,p.nblks,p.lcm);
-        high[0]=std::max(high[0],pblas::communication_bytes(std::size_t(p.nb)*count*p.nvc,width));
-    }
-    return high;
-}
-
 template <DdlaBackend Backend, typename T>
 void ptranspose_vectors_run(const DdlaHandle_t& handle,const VectorRedistPlan& p,const T* src,T* dst,
     void* backend_work,std::size_t backend_bytes)

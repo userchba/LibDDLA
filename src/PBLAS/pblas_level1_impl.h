@@ -202,9 +202,6 @@ template <DdlaBackend B, class T> struct Exchange {
             send.resize(plan.send_total);
             receive.resize(plan.recv_total);
             aligned.resize(y.count);
-            if constexpr (B == DdlaBackend::GPU)
-                if (h->communication() == DdlaCommunication::HostStagedMPI)
-                    h->host_buffers<T>(send.size(), receive.size());
         });
     }
     void execute(const DdlaHandle_t& h, const T* x, bool packed = false)

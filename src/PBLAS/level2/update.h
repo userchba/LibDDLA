@@ -18,7 +18,7 @@ bool combine_update_vectors(const DdlaHandle_t& h, int m, int n)
     if constexpr (B == DdlaBackend::CPU)
         return std::size_t(m) + n < small || std::max(m, n) >= small;
     // Small CCL messages benefit from a single launch. Keep the two existing
-    // calls for larger payloads and the per-vector buffer bound for host staging.
+    // calls for larger payloads and when GPU communication uses MPI.
     return h->communication() == DdlaCommunication::CCL && std::max(m, n) < small;
 }
 
