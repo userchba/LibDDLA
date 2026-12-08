@@ -45,134 +45,171 @@ public:
     HostPanelThreads(const HostPanelThreads&) = delete;
     HostPanelThreads& operator=(const HostPanelThreads&) = delete;
 };
+// One SUMMA call, borrowing its scratch and the handle's streams and events.
 template <DdlaBackend Backend, typename T, typename TA, typename TB>
-void ab_run(
-    const DdlaHandle_t& handle, char transa, char transb,
-    int m, int n, int k,
-    const T& alpha,
-    const TA* A, const int* descA,
-    const TB* B, const int* descB,
-    const T& beta,
-    T* C, const int* descC, int panel_width,
-    void* backend_work, [[maybe_unused]] std::size_t backend_bytes,
-    void* host_work, [[maybe_unused]] std::size_t host_bytes)
-{
-    const DdlaHandle_t h = handle;
-    int nprows, npcols, myprow, mypcol;
-    ddlaGetGridDims(h, nprows, npcols);
-    ddlaGetGridCoords(h, myprow, mypcol);
-    const int nb = ab_block(transa, descA);
-    const int m_loc_C = num_loc(m, descC[DDLA_MB_], myprow, descC[DDLA_RSRC_], nprows);
-    const int n_loc_C = num_loc(n, descC[DDLA_NB_], mypcol, descC[DDLA_CSRC_], npcols);
-    const int lldC = descC[DDLA_LLD_];
-    const int bpg = ab_blocks_per_gemm(h, k, nb, panel_width);
-    const int stages = ab_stages(k, nb, bpg);
+class Summa {
+    static constexpr int slot_count = Backend == DdlaBackend::CPU ? 1 : 2;
 
-    // The scratch, in the order pgemm_workspace_size counts it.
-    std::size_t count[3], panel_a_bytes[2], panel_b_bytes[2];
-    ab_counts(h, transa, transb, m, n, k, descA, descB, descC, panel_width, count);
-    ab_panel_bytes<TA, TB>(h, transa, transb, m, n, nb, descA, descB, descC, panel_a_bytes, panel_b_bytes);
-    char* bw = static_cast<char*>(backend_work);
-    char* hw = static_cast<char*>(host_work);
-    constexpr int buffer_max = Backend == DdlaBackend::CPU ? 1 : 2;
-    TA* A_temp[2];
-    TB* B_temp[2];
-    for (int i = 0; i < buffer_max; ++i) {
-        A_temp[i] = detail::take<TA>(bw, count[0]);
-        B_temp[i] = detail::take<TB>(bw, count[1]);
-    }
-    TB* const B_blk = detail::take<TB>(bw, count[2]);
-    char* const tr_a = detail::take<char>(bw, panel_a_bytes[0]);
-    char* const tr_b = detail::take<char>(bw, panel_b_bytes[0]);
-    char* const tr_a_host = panel_a_bytes[1] ? detail::take<char>(hw, panel_a_bytes[1]) : nullptr;
-    char* const tr_b_host = panel_b_bytes[1] ? detail::take<char>(hw, panel_b_bytes[1]) : nullptr;
-    const std::size_t used = static_cast<std::size_t>(bw - static_cast<char*>(backend_work));
-    assert(used <= backend_bytes);
-    assert(host_bytes == 0 || static_cast<std::size_t>(hw - static_cast<char*>(host_work)) <= host_bytes);
-    // The rest is the local gemm's (a mixed product's) scratch.
-    void* const gemm_work = bw;
-    const std::size_t gemm_bytes = backend_bytes - used;
-
-    // stream_data is nonblocking. The input event covers preceding input
-    // uploads and async scratch allocations on the compute queue, including
-    // a caller-selected legacy default compute stream.
-    void* const queue = Backend == DdlaBackend::GPU ? h->stream_data : nullptr;
-    if constexpr (Backend == DdlaBackend::GPU) {
-        DDLA_CHECK(detail::event_record_on(h, h->summa_input, h->stream));
-        DDLA_CHECK(detail::event_wait_on(h, h->summa_input, queue));
-    }
-    bool reuse_pending[buffer_max] = {};
-
-    auto get_data = [&](int s, int slot) {
-        if (s >= stages) return;
-        if constexpr (Backend == DdlaBackend::GPU) {
-            if (reuse_pending[slot])
-                DDLA_CHECK(detail::event_wait_on(h, h->summa_reuse[slot], queue));
-        }
-        const KStage stage = ab_stage(s, k, nb, bpg);
-        const int ks = stage.start;
-        const int kk = stage.kk;
-
-        // Transport one descriptor block at a time so changing source owners
-        // and conjugation are resolved before concatenation. A is contiguous
-        // by logical k columns. B needs a pitched append because its block
-        // tile has leading dimension w, while the complete panel has ld=kk.
-        for (int b = 0; b < stage.cnt; ++b) {
-            const int g = ks + b * nb;
-            const int w = std::min(nb, k - g);
-            const std::size_t q = static_cast<std::size_t>(g - ks);
-            pblas::panel_run<Backend, TA>(h, true, transa,
-                transa == 'N' ? m : w, transa == 'N' ? w : m,
-                A, transa == 'N' ? 0 : g, transa == 'N' ? g : 0,
-                descA, descC, A_temp[slot] + q * m_loc_C,
-                tr_a, panel_a_bytes[0], tr_a_host, panel_a_bytes[1], queue,
-                Backend == DdlaBackend::GPU ? h->summa_metadata[0] : nullptr);
-            TB* const destination = stage.cnt == 1 ? B_temp[slot] : B_blk;
-            pblas::panel_run<Backend, TB>(h, false, transb,
-                transb == 'N' ? w : n, transb == 'N' ? n : w,
-                B, transb == 'N' ? g : 0, transb == 'N' ? 0 : g,
-                descB, descC, destination,
-                tr_b, panel_b_bytes[0], tr_b_host, panel_b_bytes[1], queue,
-                Backend == DdlaBackend::GPU ? h->summa_metadata[1] : nullptr);
-            if (stage.cnt != 1)
-                DDLA_CHECK(detail::memcpy2d_on(h, B_temp[slot] + q,
-                    std::size_t(kk) * sizeof(TB), B_blk, std::size_t(w) * sizeof(TB),
-                    std::size_t(w) * sizeof(TB), n_loc_C, queue));
-        }
-        if constexpr (Backend == DdlaBackend::GPU)
-            DDLA_CHECK(detail::event_record_on(h, h->summa_ready[slot], queue));
+    struct Slot {
+        TA* a;
+        TB* b;
+        bool reuse_pending;
     };
 
-    get_data(0, 0);
-    bool first_gemm = true;
-    for (int s = 0; s < stages; ++s) {
-        const int slot = s % buffer_max;
-        const int kb = ab_stage(s, k, nb, bpg).kk;
+    const DdlaHandle_t h_;
+    const char transa_, transb_;
+    const int m_, n_, k_;
+    const TA* const a_;
+    const int* const desc_a_;
+    const TB* const b_;
+    const int* const desc_b_;
+    const int* const desc_c_;
+    const int block_, blocks_per_gemm_, stages_;
+    const int local_rows_, local_cols_, lld_c_;
+    void* const data_queue_;
+    Slot slots_[slot_count] = {};
+    TB* b_block_;
+    char* a_transport_;
+    char* b_transport_;
+    char* a_host_transport_;
+    char* b_host_transport_;
+    std::size_t a_transport_bytes_[2], b_transport_bytes_[2];
+    void* gemm_work_;
+    std::size_t gemm_bytes_;
+
+public:
+    Summa(const DdlaHandle_t& h, char transa, char transb, int m, int n, int k,
+          const TA* a, const int* desc_a, const TB* b, const int* desc_b,
+          const int* desc_c, int panel_width, void* backend_work, std::size_t backend_bytes,
+          void* host_work, [[maybe_unused]] std::size_t host_bytes)
+        : h_(h), transa_(transa), transb_(transb), m_(m), n_(n), k_(k),
+          a_(a), desc_a_(desc_a), b_(b), desc_b_(desc_b), desc_c_(desc_c),
+          block_(ab_block(transa, desc_a)),
+          blocks_per_gemm_(ab_blocks_per_gemm(h, k, block_, panel_width)),
+          stages_(ab_stages(k, block_, blocks_per_gemm_)),
+          local_rows_(num_loc(m, desc_c[DDLA_MB_], h->myprow_, desc_c[DDLA_RSRC_], h->nprows_)),
+          local_cols_(num_loc(n, desc_c[DDLA_NB_], h->mypcol_, desc_c[DDLA_CSRC_], h->npcols_)),
+          lld_c_(desc_c[DDLA_LLD_]), data_queue_(Backend == DdlaBackend::GPU ? h->stream_data : nullptr)
+    {
+        // Carve scratch in the order pgemm_workspace_size counts it.
+        std::size_t count[3];
+        ab_counts(h, transa, transb, m, n, k, desc_a, desc_b, desc_c, panel_width, count);
+        ab_panel_bytes<TA, TB>(h, transa, transb, m, n, block_, desc_a, desc_b, desc_c,
+                               a_transport_bytes_, b_transport_bytes_);
+        char* bw = static_cast<char*>(backend_work);
+        char* hw = static_cast<char*>(host_work);
+        for (auto& slot : slots_) {
+            slot.a = detail::take<TA>(bw, count[0]);
+            slot.b = detail::take<TB>(bw, count[1]);
+        }
+        b_block_ = detail::take<TB>(bw, count[2]);
+        a_transport_ = detail::take<char>(bw, a_transport_bytes_[0]);
+        b_transport_ = detail::take<char>(bw, b_transport_bytes_[0]);
+        a_host_transport_ = a_transport_bytes_[1] ? detail::take<char>(hw, a_transport_bytes_[1]) : nullptr;
+        b_host_transport_ = b_transport_bytes_[1] ? detail::take<char>(hw, b_transport_bytes_[1]) : nullptr;
+        const auto used = static_cast<std::size_t>(bw - static_cast<char*>(backend_work));
+        assert(used <= backend_bytes);
+        assert(host_bytes == 0 || static_cast<std::size_t>(hw - static_cast<char*>(host_work)) <= host_bytes);
+        gemm_work_ = bw;
+        gemm_bytes_ = backend_bytes - used;
+    }
+
+    int stage_count() const { return stages_; }
+
+    void begin()
+    {
+        if constexpr (Backend == DdlaBackend::GPU) {
+            // The nonblocking data stream needs input uploads and scratch
+            // allocations from the compute stream, including a default stream.
+            DDLA_CHECK(detail::event_record_on(h_, h_->summa_input, h_->stream));
+            DDLA_CHECK(detail::event_wait_on(h_, h_->summa_input, data_queue_));
+        }
+    }
+
+    void broadcast_panels(int step)
+    {
+        const int index = step % slot_count;
+        const auto& slot = slots_[index];
+        if constexpr (Backend == DdlaBackend::GPU) {
+            if (slot.reuse_pending)
+                DDLA_CHECK(detail::event_wait_on(h_, h_->summa_reuse[index], data_queue_));
+        }
+
+        const KStage stage = ab_stage(step, k_, block_, blocks_per_gemm_);
+        // Resolve ownership and conjugation per descriptor block. A appends
+        // by columns; B appends through a pitched copy when blocks are grouped.
+        for (int b = 0; b < stage.cnt; ++b) {
+            const int g = stage.start + b * block_;
+            const int width = std::min(block_, k_ - g);
+            const auto offset = static_cast<std::size_t>(g - stage.start);
+            pblas::panel_run<Backend, TA>(h_, true, transa_,
+                transa_ == 'N' ? m_ : width, transa_ == 'N' ? width : m_,
+                a_, transa_ == 'N' ? 0 : g, transa_ == 'N' ? g : 0,
+                desc_a_, desc_c_, slot.a + offset * local_rows_,
+                a_transport_, a_transport_bytes_[0], a_host_transport_, a_transport_bytes_[1], data_queue_,
+                Backend == DdlaBackend::GPU ? h_->summa_metadata[0] : nullptr);
+            TB* const destination = stage.cnt == 1 ? slot.b : b_block_;
+            pblas::panel_run<Backend, TB>(h_, false, transb_,
+                transb_ == 'N' ? width : n_, transb_ == 'N' ? n_ : width,
+                b_, transb_ == 'N' ? g : 0, transb_ == 'N' ? 0 : g,
+                desc_b_, desc_c_, destination,
+                b_transport_, b_transport_bytes_[0], b_host_transport_, b_transport_bytes_[1], data_queue_,
+                Backend == DdlaBackend::GPU ? h_->summa_metadata[1] : nullptr);
+            if (stage.cnt != 1)
+                DDLA_CHECK(detail::memcpy2d_on(h_, slot.b + offset,
+                    std::size_t(stage.kk) * sizeof(TB), b_block_, std::size_t(width) * sizeof(TB),
+                    std::size_t(width) * sizeof(TB), local_cols_, data_queue_));
+        }
         if constexpr (Backend == DdlaBackend::GPU)
-            DDLA_CHECK(detail::event_wait_on(h, h->summa_ready[slot], h->stream));
-        if (m_loc_C > 0 && n_loc_C > 0) {
-            const T gemm_beta = first_gemm ? beta : static_cast<T>(1.0);
+            DDLA_CHECK(detail::event_record_on(h_, h_->summa_ready[index], data_queue_));
+    }
+
+    void local_gemm(int step, const T& alpha, const T& beta, T* c)
+    {
+        const int index = step % slot_count;
+        auto& slot = slots_[index];
+        const int width = ab_stage(step, k_, block_, blocks_per_gemm_).kk;
+        if constexpr (Backend == DdlaBackend::GPU)
+            DDLA_CHECK(detail::event_wait_on(h_, h_->summa_ready[index], h_->stream));
+        if (local_rows_ > 0 && local_cols_ > 0) {
             local_gemm_run<Backend, T, TA, TB>(
-                h, 'N', 'N', m_loc_C, n_loc_C, kb, alpha,
-                A_temp[slot], m_loc_C, B_temp[slot], kb, gemm_beta,
-                C, lldC, gemm_work, gemm_bytes);
-            first_gemm = false;
+                h_, 'N', 'N', local_rows_, local_cols_, width, alpha,
+                slot.a, local_rows_, slot.b, width, beta, c, lld_c_, gemm_work_, gemm_bytes_);
         }
         if constexpr (Backend == DdlaBackend::GPU) {
-            // Empty-output ranks still record retirement after their ready
-            // wait, so slot reuse never depends on an unrecorded event.
-            DDLA_CHECK(detail::event_record_on(h, h->summa_reuse[slot], h->stream));
-            reuse_pending[slot] = true;
+            // Empty-output ranks also retire the slot after waiting for it.
+            DDLA_CHECK(detail::event_record_on(h_, h_->summa_reuse[index], h_->stream));
+            slot.reuse_pending = true;
         }
-        get_data(s + 1, (slot + 1) % buffer_max);
     }
-    if constexpr (Backend == DdlaBackend::GPU) {
-        // The borrowed arenas and host metadata are reusable on return.
-        // No compute drain separates GEMMs; MPI and host-metadata contracts
-        // can still require a data-queue wait during panel preparation.
-        DDLA_CHECK(ddlaSynchronize(h));
-        DDLA_CHECK(detail::synchronize_on(h, queue));
+
+    void finish()
+    {
+        if constexpr (Backend == DdlaBackend::GPU) {
+            // Return with both scratch and host metadata safe to reuse.
+            DDLA_CHECK(ddlaSynchronize(h_));
+            DDLA_CHECK(detail::synchronize_on(h_, data_queue_));
+        }
     }
+};
+
+template <DdlaBackend Backend, typename T, typename TA, typename TB>
+void ab_run(
+    const DdlaHandle_t& h, char transa, char transb, int m, int n, int k,
+    const T& alpha, const TA* a, const int* desc_a, const TB* b, const int* desc_b,
+    const T& beta, T* c, const int* desc_c, int panel_width,
+    void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+{
+    Summa<Backend, T, TA, TB> summa(h, transa, transb, m, n, k, a, desc_a, b, desc_b, desc_c,
+                                    panel_width, backend_work, backend_bytes, host_work, host_bytes);
+    summa.begin();
+    summa.broadcast_panels(0);
+    for (int step = 0; step < summa.stage_count(); ++step) {
+        summa.local_gemm(step, alpha, step == 0 ? beta : T(1), c);
+        if (step + 1 < summa.stage_count())
+            summa.broadcast_panels(step + 1);
+    }
+    summa.finish();
 }
 
 } // namespace
