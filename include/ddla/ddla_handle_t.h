@@ -101,6 +101,22 @@ DdlaCommunication ddlaGetCommunication(const DdlaHandle_t& handle);
 /// accepts device pointers: choosing it is the caller's responsibility.
 bool ddlaCommunicationAvailable(const DdlaHandle_t& handle, DdlaCommunication mode);
 
+/// Rank numbering for grid-buffer communication. Row ranks are grid column
+/// coordinates, column ranks are grid row coordinates.
+enum class DdlaCommScope { Grid, Row, Col };
+
+/// Broadcast a contiguous buffer in the selected process group. All ranks in
+/// the group supply the same byte count and root. Buffers reside on the handle's
+/// backend. Operations are ordered on the handle's compute stream.
+ddlaStatus_t ddlaBroadcast(const DdlaHandle_t& handle, DdlaCommScope scope,
+                           void* buffer, std::size_t bytes, int root);
+
+/// Exchange equally sized contiguous buffers with one peer in the selected
+/// group. Both peers call with the same byte count and nonoverlapping send
+/// and receive buffers. Buffers and ordering follow ddlaBroadcast.
+ddlaStatus_t ddlaExchange(const DdlaHandle_t& handle, DdlaCommScope scope,
+                          const void* send, void* recv, std::size_t bytes, int peer);
+
 // ---------------------------------------------------------------------------
 // Memory, copies, events and queries (vendor-neutral)
 //
