@@ -193,6 +193,58 @@ public:
 
 } // namespace
 
+namespace {
+bool valid_buffer_rank(const DdlaHandle_t& h, CommScope scope, int rank)
+{
+    if (!h->initialized || rank < 0) return false;
+    switch (scope) {
+    case CommScope::Grid: return rank < h->nprocs;
+    case CommScope::Row: return rank < h->npcols_;
+    case CommScope::Col: return rank < h->nprows_;
+    }
+    return false;
+}
+
+std::size_t mpi_chunk(std::size_t bytes)
+{
+    return std::min(bytes, static_cast<std::size_t>(std::numeric_limits<int>::max()));
+}
+} // namespace
+
+ddlaStatus_t ddlaBroadcast(const DdlaHandle_t& h, DdlaCommScope scope,
+                           void* buffer, std::size_t bytes, int root)
+{
+    if (!h) return ddlaStatus_t::DDLA_STATUS_INVALID_HANDLE;
+    if (!valid_buffer_rank(h, scope, root) || (bytes && !buffer))
+        return ddlaStatus_t::DDLA_STATUS_INVALID_VALUE;
+
+    auto* data = static_cast<unsigned char*>(buffer);
+    for (std::size_t offset = 0; offset < bytes; ) {
+        const auto count = mpi_chunk(bytes - offset);
+        h->communicator->bcast(h, scope, data + offset, count, MPI_BYTE, 1, root);
+        offset += count;
+    }
+    return ddlaStatus_t::DDLA_STATUS_SUCCESS;
+}
+
+ddlaStatus_t ddlaExchange(const DdlaHandle_t& h, DdlaCommScope scope,
+                          const void* send, void* recv, std::size_t bytes, int peer)
+{
+    if (!h) return ddlaStatus_t::DDLA_STATUS_INVALID_HANDLE;
+    if (!valid_buffer_rank(h, scope, peer) || (bytes && (!send || !recv || send == recv)))
+        return ddlaStatus_t::DDLA_STATUS_INVALID_VALUE;
+
+    const auto* source = static_cast<const unsigned char*>(send);
+    auto* dest = static_cast<unsigned char*>(recv);
+    for (std::size_t offset = 0; offset < bytes; ) {
+        const auto count = mpi_chunk(bytes - offset);
+        h->communicator->sendrecv(h, scope, source + offset, count, peer,
+                                  dest + offset, count, peer, MPI_BYTE, 1);
+        offset += count;
+    }
+    return ddlaStatus_t::DDLA_STATUS_SUCCESS;
+}
+
 const Communicator* Communicator::get(DdlaBackend backend, DdlaCommunication mode) noexcept
 {
     if (backend == DdlaBackend::CPU)
