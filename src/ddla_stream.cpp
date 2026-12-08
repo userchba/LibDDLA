@@ -301,9 +301,15 @@ void DdlaStream::clean()
 {
     if (backend == DdlaBackend::CPU) clean_resources<DdlaBackend::CPU>(*this);
     else clean_resources<DdlaBackend::GPU>(*this);
-    if (row_comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&row_comm));
-    if (col_comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&col_comm));
-    if (comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&comm));
+    if (comm != MPI_COMM_NULL || row_comm != MPI_COMM_NULL || col_comm != MPI_COMM_NULL) {
+        int finalized = 0;
+        MPI_CHECK(MPI_Finalized(&finalized));
+        if (!finalized) {
+            if (row_comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&row_comm));
+            if (col_comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&col_comm));
+            if (comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&comm));
+        }
+    }
     row_comm = col_comm = comm = MPI_COMM_NULL;
     myid = -1;
     nprocs = 0;
