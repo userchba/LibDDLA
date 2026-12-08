@@ -273,117 +273,162 @@ void pgemm_run(
         throw;
     }
 }
+namespace {
+
 template <bool keep_a, DdlaBackend Backend, typename T, typename TA, typename TB>
-void stationary_run_fixed(const DdlaHandle_t& h, char ta, char tb,
-                    int m, int n, int k, const T& alpha,
-                    const TA* a, const int* da, const TB* b, const int* db,
-                    const T& beta, T* c, const int* dc,
-                    void* backend_work, [[maybe_unused]] std::size_t backend_bytes,
-                    void* host_work, [[maybe_unused]] std::size_t host_bytes)
-{
+class StationaryGemm {
     using TX = std::conditional_t<keep_a, TB, TA>;
 
-    // Mixed local GEMM owns an OpenMP team; do not suppress its handle budget.
-    HostPanelThreads<Backend> panel_threads(h, std::is_same_v<T,TA> && std::is_same_v<T,TB>);
-    const int r=h->myprow_,col=h->mypcol_;
-    const int* thin=keep_a?db:da;
+    const DdlaHandle_t h_;
+    const char ta_, tb_;
+    const int lda_, ldb_;
+    const StationaryGeometry geometry_;
+    T* partial_;
+    TX* panel_;
+    TX* aligned_;
+    T* temporary_;
+    char* add_in_;
+    char* add_out_;
+    char* add_in_host_;
+    char* add_out_host_;
+    std::size_t in_bytes_[2], out_bytes_[2];
+    void* gemm_work_;
+    std::size_t gemm_bytes_;
 
-    const TX* x = [&]() { if constexpr (keep_a) return b; else return a; }();
-    const char tx = keep_a ? tb : ta;
-    const CommScope reduction = (keep_a?ta!='N':tb=='N') ? CommScope::Col : CommScope::Row;
+public:
+    StationaryGemm(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
+        const int* da, const int* db, const int* dc, bool beta_is_nonzero,
+        void* backend_work, std::size_t backend_bytes,
+        void* host_work, [[maybe_unused]] std::size_t host_bytes)
+        : h_(h), ta_(ta), tb_(tb), lda_(da[DDLA_LLD_]), ldb_(db[DDLA_LLD_]),
+          geometry_(stationary_geometry(h, keep_a, ta, tb, m, n, k, da, db, dc))
+    {
+        // Carve scratch in the order stationary_workspace_size counts it.
+        std::size_t count[4];
+        panel_scratch<T, TX>(h, keep_a, geometry_, ta, tb, m, n, k, beta_is_nonzero,
+            da, db, dc, count, in_bytes_, out_bytes_);
+        char* w = static_cast<char*>(backend_work);
+        char* hw = static_cast<char*>(host_work);
+        partial_ = detail::take<T>(w, count[0]);
+        panel_ = detail::take<TX>(w, count[1]);
+        aligned_ = detail::take<TX>(w, count[2]);
+        temporary_ = detail::take<T>(w, count[3]);
+        add_in_ = detail::take<char>(w, in_bytes_[0]);
+        add_out_ = detail::take<char>(w, out_bytes_[0]);
+        add_in_host_ = detail::take<char>(hw, in_bytes_[1]);
+        add_out_host_ = detail::take<char>(hw, out_bytes_[1]);
+        const auto used = static_cast<std::size_t>(w - static_cast<char*>(backend_work));
+        assert(used <= backend_bytes);
+        assert(static_cast<std::size_t>(hw - static_cast<char*>(host_work)) <= host_bytes);
+        gemm_work_ = w;
+        gemm_bytes_ = backend_bytes - used;
+    }
 
-    // The scratch, in the order stationary_workspace_size counts it.
-    std::size_t count[4], in[2], out[2];
-    panel_scratch<T, TX>(h, keep_a, ta, tb, m, n, k, beta != T(0), da, db, dc, count, in, out);
-    char* w = static_cast<char*>(backend_work);
-    char* hw = static_cast<char*>(host_work);
-    T* const partial = detail::take<T>(w, count[0]);
-    TX* const panel = detail::take<TX>(w, count[1]);
-    TX* const aligned = detail::take<TX>(w, count[2]);
-    T* const temporary = detail::take<T>(w, count[3]);
-    char* const add_in = detail::take<char>(w, in[0]);
-    char* const add_out = detail::take<char>(w, out[0]);
-    char* const add_in_host = detail::take<char>(hw, in[1]);
-    char* const add_out_host = detail::take<char>(hw, out[1]);
-    const std::size_t used = static_cast<std::size_t>(w - static_cast<char*>(backend_work));
-    assert(used <= backend_bytes);
-    assert(static_cast<std::size_t>(hw - static_cast<char*>(host_work)) <= host_bytes);
-    // The rest is the local gemm's (a mixed product's) scratch.
-    void* const gemm_work = w;
-    const std::size_t gemm_bytes = backend_bytes - used;
+    const StationaryGeometry& geometry() const { return geometry_; }
 
-    stationary_panels(h,keep_a,ta,tb,m,n,k,da,db,dc,[&](const StationaryGeometry& g,const StationaryPanel& p) {
-        const bool k_rows=g.k_rows,thin_k_rows=g.thin_k_rows,transpose_output=g.transpose_output;
-        const int kloc=g.kloc,floc=g.floc;
-        const int width=p.width,root=p.root,owner=p.input_owner,offset=p.input_offset;
-        const int* view=p.view;
-        const int* aligned_desc=p.aligned;
-        const int* temporary_desc=p.temporary;
-        const int* result_desc=p.result;
-        const TX* input = x;
-        if (input != nullptr && (thin_k_rows ? col : r) == owner)
-            input += thin_k_rows ? std::size_t(offset) * thin[DDLA_LLD_] : offset;
-        const int* input_desc = view;
-        char panel_op = tx;
-        if (thin_k_rows != k_rows) {
-            // The thin panel's k runs along the other process dimension. One
-            // transpose lays it out like the stationary k blocks (any source
-            // coordinates), so the broadcast below is always untransposed.
-            pgeadd_impl::pgeadd_run<Backend, TX>(h, tx=='C'?'C':'T', 'N',
-                aligned_desc[DDLA_M_], aligned_desc[DDLA_N_],
-                TX(1), input, 1, 1, view, TX(0), static_cast<const TX*>(nullptr), 1, 1, aligned_desc,
-                aligned, 1, 1, aligned_desc, add_in, in[0], add_in_host, in[1]);
-            input = aligned;
-            input_desc = aligned_desc;
-            panel_op = tx == 'N' ? 'T' : 'N';
+    char broadcast_panel(const StationaryPanel& p, const TA* a, const TB* b)
+    {
+        const char op = keep_a ? tb_ : ta_;
+        const TX* input;
+        if constexpr (keep_a) input = b;
+        else input = a;
+
+        const auto& g = geometry_;
+        const int coordinate = g.thin_k_rows ? h_->mypcol_ : h_->myprow_;
+        if (input != nullptr && coordinate == p.input_owner)
+            input += g.thin_k_rows ? std::size_t(p.input_offset) * p.view[DDLA_LLD_] : p.input_offset;
+
+        const int* desc = p.view;
+        char panel_op = op;
+        if (g.thin_k_rows != g.k_rows) {
+            // Align the thin panel's K blocks with those of the fixed input.
+            pgeadd_impl::pgeadd_run<Backend, TX>(h_, op == 'C' ? 'C' : 'T', 'N',
+                p.aligned[DDLA_M_], p.aligned[DDLA_N_],
+                TX(1), input, 1, 1, p.view, TX(0), static_cast<const TX*>(nullptr), 1, 1, p.aligned,
+                aligned_, 1, 1, p.aligned, add_in_, in_bytes_[0], add_in_host_, in_bytes_[1]);
+            input = aligned_;
+            desc = p.aligned;
+            panel_op = op == 'N' ? 'T' : 'N';
         }
-        // An untransposed transport stages nothing.
-        pblas::broadcast_panel<Backend, TX>(h, k_rows, input_desc[DDLA_M_], input_desc[DDLA_N_], input, 0, 0,
-            input_desc, panel);
-        const int panel_ld = k_rows ? std::max(1, kloc) : width;
 
-        if (floc > 0 && kloc > 0) {
+        pblas::broadcast_panel<Backend, TX>(h_, g.k_rows, desc[DDLA_M_], desc[DDLA_N_],
+            input, 0, 0, desc, panel_);
+        return panel_op;
+    }
+
+    void local_gemm(int width, char panel_op, const T& alpha, const TA* a, const TB* b)
+    {
+        const auto& g = geometry_;
+        const int panel_ld = g.k_rows ? std::max(1, g.kloc) : width;
+        if (g.floc > 0 && g.kloc > 0) {
             if constexpr (keep_a)
-                local_gemm_run<Backend, T, TA, TB>(h, ta, panel_op, floc, width, kloc, alpha, a, da[DDLA_LLD_],
-                              panel, panel_ld, T(0), partial, floc, gemm_work, gemm_bytes);
+                local_gemm_run<Backend, T, TA, TB>(h_, ta_, panel_op, g.floc, width, g.kloc,
+                    alpha, a, lda_, panel_, panel_ld, T(0), partial_, g.floc, gemm_work_, gemm_bytes_);
             else
-                local_gemm_run<Backend, T, TA, TB>(h, panel_op, tb, width, floc, kloc, alpha, panel, panel_ld,
-                              b, db[DDLA_LLD_], T(0), partial, width, gemm_work, gemm_bytes);
+                local_gemm_run<Backend, T, TA, TB>(h_, panel_op, tb_, width, g.floc, g.kloc,
+                    alpha, panel_, panel_ld, b, ldb_, T(0), partial_, width, gemm_work_, gemm_bytes_);
         } else {
-            DDLA_CHECK(ddlaMemset(h, partial, 0, std::size_t(floc)*width*sizeof(T)));
+            DDLA_CHECK(ddlaMemset(h_, partial_, 0, std::size_t(g.floc) * width * sizeof(T)));
         }
-        // In place: the root's partial becomes the reduced panel.
-        commReduceSum<Backend>(h, reduction, partial, partial, std::size_t(floc)*width, root);
+    }
 
-        const int* output=p.output;
-        const int cm=p.cm,cn=p.cn;
-        const T* result = partial;
-        const int* rdesc = result_desc;
+    void reduce_panel(const StationaryPanel& p)
+    {
+        const auto& g = geometry_;
+        const auto scope = g.k_rows ? CommScope::Col : CommScope::Row;
+        commReduceSum<Backend>(h_, scope, partial_, partial_, std::size_t(g.floc) * p.width, p.root);
+    }
+
+    void write_panel(const StationaryPanel& p, const T& beta, T* c)
+    {
+        const auto& g = geometry_;
+        const T* result = partial_;
+        const int* desc = p.result;
         char result_op = 'N';
-
-        if (transpose_output) {
-            // A transposed stationary input leaves the result distributed in
-            // the opposite direction. Transpose the local reduced slab; the
-            // final pgeadd redistributes it back into C's orientation.
-            if ((k_rows ? r : col) == root && floc > 0)
-                blas_impl::geam_run<Backend>(h, 'T', 'N', keep_a ? width : floc, keep_a ? floc : width,
-                    T(1), partial, keep_a ? floc : width, T(0), static_cast<const T*>(nullptr), 1,
-                    temporary, temporary_desc[DDLA_LLD_]);
-            result = temporary;
-            rdesc = temporary_desc;
+        if (g.transpose_output) {
+            // The fixed operand's transpose leaves the reduced slab on the
+            // other process axis. PGEADD restores C's layout.
+            const int coordinate = g.k_rows ? h_->myprow_ : h_->mypcol_;
+            if (coordinate == p.root && g.floc > 0)
+                blas_impl::geam_run<Backend>(h_, 'T', 'N',
+                    keep_a ? p.width : g.floc, keep_a ? g.floc : p.width,
+                    T(1), partial_, keep_a ? g.floc : p.width, T(0), static_cast<const T*>(nullptr), 1,
+                    temporary_, p.temporary[DDLA_LLD_]);
+            result = temporary_;
+            desc = p.temporary;
             result_op = 'T';
         }
 
-        // Every rank joins because a transposed result moves between ranks.
-        // Only C's owners hold part of this panel, so beta is applied once,
-        // and the descriptor view keeps the rest of C, including padding, untouched.
-        const int co=p.output_offset;
+        // Every rank joins the update. Each C panel receives beta once.
         T* dest = c;
-        if (dest != nullptr) dest += keep_a ? std::size_t(co)*dc[DDLA_LLD_] : co;
-        pgeadd_impl::pgeadd_run<Backend, T>(h, result_op, 'N', cm, cn, T(1), result, 1, 1, rdesc,
-                        beta, dest, 1, 1, output, dest, 1, 1, output, add_out, out[0], add_out_host, out[1]);
+        if (dest != nullptr)
+            dest += keep_a ? std::size_t(p.output_offset) * p.output[DDLA_LLD_] : p.output_offset;
+        pgeadd_impl::pgeadd_run<Backend, T>(h_, result_op, 'N', p.cm, p.cn,
+            T(1), result, 1, 1, desc, beta, dest, 1, 1, p.output,
+            dest, 1, 1, p.output, add_out_, out_bytes_[0], add_out_host_, out_bytes_[1]);
+    }
+};
+
+template <bool keep_a, DdlaBackend Backend, typename T, typename TA, typename TB>
+void stationary_run_fixed(const DdlaHandle_t& h, char ta, char tb,
+    int m, int n, int k, const T& alpha, const TA* a, const int* da,
+    const TB* b, const int* db, const T& beta, T* c, const int* dc,
+    void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+{
+    // Mixed local GEMM owns an OpenMP team and needs the handle's thread budget.
+    HostPanelThreads<Backend> panel_threads(h, std::is_same_v<T, TA> && std::is_same_v<T, TB>);
+    StationaryGemm<keep_a, Backend, T, TA, TB> gemm(h, ta, tb, m, n, k, da, db, dc, beta != T(0),
+        backend_work, backend_bytes, host_work, host_bytes);
+    stationary_panels(h, keep_a, gemm.geometry(), m, n, k, da, db, dc, [&](const StationaryPanel& p) {
+        const char panel_op = gemm.broadcast_panel(p, a, b);
+        gemm.local_gemm(p.width, panel_op, alpha, a, b);
+        gemm.reduce_panel(p);
+        gemm.write_panel(p, beta, c);
     });
 }
+
+} // namespace
+
 template <DdlaBackend Backend, typename T, typename TA, typename TB>
 void stationary_run(const DdlaHandle_t& h, bool keep_a, char ta,char tb,
                     int m,int n,int k,const T& alpha,const TA* a,const int* da,

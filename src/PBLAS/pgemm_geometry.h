@@ -123,10 +123,9 @@ struct StationaryPanel {
     int result[DDLA_DLEN_],temporary[DDLA_DLEN_];
 };
 template<class Visit>
-void stationary_panels(const DdlaHandle_t& h,bool keep_a,char ta,char tb,
-    int m,int n,int k,const int* da,const int* db,const int* dc,Visit visit)
+void stationary_panels(const DdlaHandle_t& h, bool keep_a, const StationaryGeometry& g,
+    int m, int n, int k, const int* da, const int* db, const int* dc, Visit visit)
 {
-    const auto g=stationary_geometry(h,keep_a,ta,tb,m,n,k,da,db,dc);
     const int* thin=keep_a?db:da;
     for(int p0=0;p0<g.panels;) {
         StationaryPanel p;
@@ -153,7 +152,7 @@ void stationary_panels(const DdlaHandle_t& h,bool keep_a,char ta,char tb,
                 g.k_rows?p.root:g.fs,g.k_rows?g.fs:p.root);
         p.output_offset=num_loc(p0,g.block,keep_a?h->mypcol_:h->myprow_,
             dc[keep_a?DDLA_CSRC_:DDLA_RSRC_],keep_a?h->npcols_:h->nprows_);
-        visit(g,p);
+        visit(p);
         p0+=p.width;
     }
 }
@@ -167,45 +166,34 @@ void stationary_panels(const DdlaHandle_t& h,bool keep_a,char ta,char tb,
 // out[] hold the (backend, host) bytes of the two pgeadd calls of every panel:
 // the thin operand's transpose and the block of C, alpha*op(result) + beta*C.
 template <typename T, typename TX>
-void panel_scratch(const DdlaHandle_t& h, bool keep_a, char ta, char tb,
-                   int m, int n, int k, bool beta_is_nonzero, const int* da, const int* db, const int* dc,
+void panel_scratch(const DdlaHandle_t& h, bool keep_a, const StationaryGeometry& g,
+                   char ta, char tb, int m, int n, int k, bool beta_is_nonzero,
+                   const int* da, const int* db, const int* dc,
                    std::size_t (&count)[4], std::size_t (&in)[2], std::size_t (&out)[2])
 {
-    const int* fixed = keep_a ? da : db;
     const int* thin = keep_a ? db : da;
-    const bool k_rows = keep_a ? ta != 'N' : tb == 'N';
-    const bool thin_k_rows = keep_a ? tb == 'N' : ta != 'N';
-    const int kb = fixed[k_rows ? DDLA_MB_ : DDLA_NB_];
-    const int ks = fixed[k_rows ? DDLA_RSRC_ : DDLA_CSRC_];
-    const int fb = fixed[k_rows ? DDLA_NB_ : DDLA_MB_];
-    const int fs = fixed[k_rows ? DDLA_CSRC_ : DDLA_RSRC_];
-    const bool transpose_output = keep_a == k_rows;
-    const int kloc = num_loc(k, kb, k_rows ? h->myprow_ : h->mypcol_, ks, k_rows ? h->nprows_ : h->npcols_);
-    const int floc = num_loc(keep_a ? m : n, fb, k_rows ? h->mypcol_ : h->myprow_, fs, k_rows ? h->npcols_ : h->nprows_);
-    const int panels = keep_a ? n : m;
-    const int panel_block = dc[keep_a ? DDLA_NB_ : DDLA_MB_];
     const char tx = keep_a ? tb : ta;
-    const int width = std::min(panel_block, panels);
-    count[0] = std::max(std::size_t(1), std::size_t(floc) * width);
-    count[1] = std::max(std::size_t(1), std::size_t(kloc) * width);
+    const int width = std::min(g.block, g.panels);
+    count[0] = std::max(std::size_t(1), std::size_t(g.floc) * width);
+    count[1] = std::max(std::size_t(1), std::size_t(g.kloc) * width);
     count[2] = count[3] = 0;
     in[0] = in[1] = 0;
-    if (thin_k_rows != k_rows) {
-        const int view_m = thin_k_rows ? k : width;
-        const int view_n = thin_k_rows ? width : k;
+    if (g.thin_k_rows != g.k_rows) {
+        const int view_m = g.thin_k_rows ? k : width;
+        const int view_n = g.thin_k_rows ? width : k;
         int aligned_desc[DDLA_DLEN_];
         count[2] = described_size(h, aligned_desc, view_n, view_m,
-            thin[DDLA_NB_], thin[DDLA_MB_], k_rows ? ks : 0, k_rows ? 0 : ks);
+            thin[DDLA_NB_], thin[DDLA_MB_], g.k_rows ? g.ks : 0, g.k_rows ? 0 : g.ks);
         pgeadd_impl::pgeadd_workspace_size<TX>(h, tx == 'C' ? 'C' : 'T', 'N', true, false,
             aligned_desc[DDLA_M_], aligned_desc[DDLA_N_], aligned_desc, &in[0], &in[1]);
     }
     const int cm = keep_a ? m : width, cn = keep_a ? width : n;
-    if (transpose_output) {
+    if (g.transpose_output) {
         int temporary_desc[DDLA_DLEN_];
         count[3] = described_size(h, temporary_desc, cn, cm, dc[DDLA_NB_], dc[DDLA_MB_],
-            k_rows ? 0 : fs, k_rows ? fs : 0);
+            g.k_rows ? 0 : g.fs, g.k_rows ? g.fs : 0);
     }
-    pgeadd_impl::pgeadd_workspace_size<T>(h, transpose_output ? 'T' : 'N', 'N', true, beta_is_nonzero,
+    pgeadd_impl::pgeadd_workspace_size<T>(h, g.transpose_output ? 'T' : 'N', 'N', true, beta_is_nonzero,
                                           cm, cn, dc, &out[0], &out[1]);
 }
 
