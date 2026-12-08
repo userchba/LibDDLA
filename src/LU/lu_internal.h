@@ -17,7 +17,8 @@ namespace ddla {
  * must fit one descriptor block column; it may span block rows. Swaps affect only the selected
  * region. ipiv uses local descriptor row indices and absolute one-based global
  * pivot rows; entries outside the panel are untouched. Positive info is the
- * one-based failing position in the selected region. Empty panels access no data.
+ * one-based failing position in the selected region. Use the factors and
+ * pivots only when info is zero. Empty panels access no data.
  *
  * DDLA_LU_PANEL selects the method, agreed once per call by all handle ranks:
  * 'inplace' (default) factors every inner subpanel on the distributed A,

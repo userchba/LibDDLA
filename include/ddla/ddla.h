@@ -529,6 +529,9 @@ void pgemr2d(const DdlaHandle_t& handle, int m, int n,
  * this region is changed, including its previously computed L columns when
  * later pivots are applied. Empty regions access no data. All handle ranks
  * must provide consistent region and descriptor metadata.
+ * Check INFO before using A and IPIV. On a positive INFO, the selected region
+ * may be partially modified. Call PGETRS or PGETRI only after successful
+ * factorization.
  *
  * @tparam T   Scalar type.
  * @param m        Number of selected rows.
@@ -582,7 +585,7 @@ void pgetrf_nopiv(
 
 /**
  * @brief Distributed LU solve: solve op(A) * X = B (side='L') or
- *        X * op(A) = B (side='R') using the factors from pgetrf.
+ *        X * op(A) = B (side='R') using the factors from a successful pgetrf.
  *
  * Steps for side='L', trans='N': apply row pivots (plapiv), forward solve
  * L*Y=B (ptrtrs), backward solve U*X=Y (ptrtrs).  Other side/trans
@@ -3509,7 +3512,7 @@ void ppotri(const DdlaHandle_t& handle, char uplo, int n,
             T* A, const int* descA, int& info);
 
 /** @brief In-place inverse from distributed LU factors.
- * pgetri consumes the leading n-by-n factors produced by pgetrf. ipiv is
+ * pgetri consumes the leading n-by-n factors from a successful pgetrf. ipiv is
  * read-only backend storage with pgetrf's distributed one-based global row
  * indices, local-row ownership and process-column replication. pgetri_nopiv
  * consumes pgetrf_nopiv factors without pivots. pgetri_bpiv consumes the

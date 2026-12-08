@@ -404,7 +404,7 @@ template <class T> void exceptional_cases(DdlaHandle_t h)
     inverse_residual(identity, identity.data.data(), identity.original, "recovery");
 }
 
-template <class T> void singular_factor_pipeline(DdlaHandle_t h)
+template <class T> void singular_factor_and_inverse(DdlaHandle_t h)
 {
     constexpr int n = 35, block = 8;
     Matrix<T> a(h, n, block, [](int i, int j) { return T(i == j && i != 11 ? 3 : 0); });
@@ -421,15 +421,19 @@ template <class T> void singular_factor_pipeline(DdlaHandle_t h)
         else
             pgetrf_bpiv<T>(h, n, n, a.data.data(), a.desc, piv.data(), info);
         check(h, "early singular factor INFO", info == 12 ? 0 : 1, 0);
-        auto before = download(h, a.data.data(), a.original.size());
+        // Supply a separate singular diagonal factor to test the inverse's
+        // own check without consuming a failed factorization's outputs.
+        a.restore();
+        upload(h, piv.data(), poison);
+        info = -1;
         if (variant == 0)
             pgetri<T>(h, n, a.data.data(), a.desc, piv.data(), info);
         else
             pgetri_bpiv<T>(h, n, a.data.data(), a.desc, piv.data(), info);
-        check(h, "singular inverse ignores unwritten pivot suffix", info == 12 ? 0 : 1, 0);
+        check(h, "singular inverse reports its zero diagonal", info == 12 ? 0 : 1, 0);
         a.preserved(
-            before, [](int, int) { return false; },
-            "singular inverse preserves early-stopped factors");
+            a.original, [](int, int) { return false; },
+            "singular inverse preserves its input factors");
         ++cases_run;
     }
 }
@@ -500,7 +504,7 @@ int main(int argc, char **argv)
                             for (bool unit : {false, true})
                                 triangular_case<T>(h, 257, 192, uplo, unit);
                     exceptional_cases<T>(h);
-                    singular_factor_pipeline<T>(h);
+                    singular_factor_and_inverse<T>(h);
                 };
                 type(float{});
                 type(double{});

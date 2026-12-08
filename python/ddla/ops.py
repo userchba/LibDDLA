@@ -97,7 +97,11 @@ def _pivot_storage(A, ipiv):
 
 
 def pgetrf(A: DistributedMatrix, ipiv=None):
-    """Factor A in place; pivots are NumPy on CPU and PivotVector on GPU."""
+    """Factor A in place. Pivots are NumPy on CPU and PivotVector on GPU.
+
+    Check the returned info before using A or the pivots. Only info == 0
+    indicates that the factors and pivots can be used to solve or invert.
+    """
     ipiv, pivot_ptr = _pivot_storage(A, ipiv)
     info = ctypes.c_int(0)
     func = getattr(lib, f"ddla_{A.type_char}_pgetrf")
@@ -110,7 +114,7 @@ def pgetrf(A: DistributedMatrix, ipiv=None):
 
 
 def pgetrs(A: DistributedMatrix, B: DistributedMatrix, ipiv, trans: str = 'N') -> DistributedMatrix:
-    """Solve using the backend pivot vector returned by pgetrf."""
+    """Solve using the factors and pivots from a successful pgetrf."""
     _check_matrix_operands(A, B)
     return _solve_lu(A, B, ipiv, trans)
 

@@ -98,113 +98,172 @@ void check_solve(const char* name, char side, char trans, int n, int nrhs, const
 // ---------------------------------------------------------------------------
 // Component 2: the gathered method's scratch for one subpanel.
 // ---------------------------------------------------------------------------
+namespace {
+
+struct GatheredPanelGeometry {
+    const int m, width, ia, ja;
+    const int row_owner, col_owner, root_rank;
+    const bool owns_panel, is_root;
+    const int swap_begin, swap_end;
+
+    GatheredPanelGeometry(const DdlaHandle_t& h, int rows, int cols, int panel_width,
+        int first_row, int first_col, const int* desc, int swap_first_col)
+        : m(rows), width(panel_width), ia(first_row), ja(first_col),
+          row_owner(indxg2p(ia - 1, desc[DDLA_MB_], desc[DDLA_RSRC_], h->nprows_)),
+          col_owner(indxg2p(ja - 1, desc[DDLA_MB_], desc[DDLA_CSRC_], h->npcols_)),
+          root_rank(h->rc_to_rank(row_owner, col_owner)),
+          owns_panel(h->mypcol_ == col_owner), is_root(owns_panel && h->myprow_ == row_owner),
+          swap_begin(local_col_count(h, desc, swap_first_col - 1)),
+          swap_end(local_col_count(h, desc, ja - 1 + cols))
+    {}
+
+    static int local_col_count(const DdlaHandle_t& h, const int* desc, int end)
+    {
+        return num_loc(end, desc[DDLA_MB_], h->mypcol_, desc[DDLA_CSRC_], h->npcols_);
+    }
+
+    int swap_count() const { return swap_end - swap_begin; }
+    std::size_t swap_buffer_elements() const { return std::max(1, swap_count()); }
+    std::size_t window_elements() const { return is_root ? std::size_t(m) * width : 0; }
+    std::size_t metadata_elements() const { return std::size_t(width) + 1; }
+    std::size_t backend_metadata_elements() const { return is_root ? metadata_elements() : 0; }
+};
+
+} // namespace
+
 template <typename T>
 void gather_workspace_size(const DdlaHandle_t& h, int m, int n, int width, T* A, int ia, int ja,
                            const int* desc, int swap_ja, std::size_t* backend_bytes, std::size_t* host_bytes)
 {
-    ia--;
-    ja--;
-    int nprows, npcols, myprow, mypcol;
-    ddlaGetGridDims(h,nprows,npcols);
-    ddlaGetGridCoords(h,myprow,mypcol);
-    const int nb = desc[DDLA_MB_], cs = desc[DDLA_CSRC_];
-    const int pr = indxg2p(ia,nb,desc[DDLA_RSRC_],nprows);
-    const int pc = indxg2p(ja,nb,cs,npcols);
-    const int root_rank = h->rc_to_rank(pr,pc);
-    const bool root = myprow == pr && mypcol == pc;
-    const int local_cols = num_loc(ja+n,nb,mypcol,cs,npcols)
-                         - num_loc(swap_ja-1,nb,mypcol,cs,npcols);
-    const std::size_t w = std::size_t(width);
+    const GatheredPanelGeometry panel(h, m, n, width, ia, ja, desc, swap_ja);
     // The pool: the packing of the gather / scatter (and the root's peer list, host), the two swap row segments,
     // and the vendor workspace of the root's local getrf of the window (m x width, leading dimension m; a CPU
     // handle's LAPACK needs none).
-    std::size_t packed = 0, peers = 0, solver = 0, replay = 0;
-    matrix_impl::transfer_workspace_size<T>(h,m,width,ia+1,ja+1,desc,root_rank,&packed,&peers);
-    if (root) lapack_impl::getrf_workspace_size<T>(h,m,width,A,m,&solver);
-    const std::size_t rows = 2*std::size_t(std::max(1,local_cols))*sizeof(T);
-    inplace_workspace_size<T>(h,local_cols,&replay);
-    *backend_bytes = std::max(detail::padded_bytes<T>(root ? std::size_t(m)*w : 0)
-                              + detail::padded_bytes<int>(root ? w+1 : 0) + std::max({packed,rows,solver}),
-                              replay);
-    *host_bytes = detail::padded_bytes<int>(w+1) + peers;
+    std::size_t packed = 0, peers = 0, solver = 0;
+    matrix_impl::transfer_workspace_size<T>(h, m, width, ia, ja, desc, panel.root_rank, &packed, &peers);
+    if (panel.is_root) lapack_impl::getrf_workspace_size<T>(h, m, width, A, m, &solver);
+    const std::size_t rows = 2 * panel.swap_buffer_elements() * sizeof(T);
+    *backend_bytes = detail::padded_bytes<T>(panel.window_elements())
+        + detail::padded_bytes<int>(panel.backend_metadata_elements()) + std::max({packed, rows, solver});
+    *host_bytes = detail::padded_bytes<int>(panel.metadata_elements()) + peers;
 }
 
 // ---------------------------------------------------------------------------
 // Component 3: the gathered subpanel.
 // ---------------------------------------------------------------------------
+namespace {
+
 template <DdlaBackend Backend, typename T>
-void panel_gather(const DdlaHandle_t& h, int m, int n, int width, T* A, int ia, int ja,
-                  const int* desc, int* ipiv, int& info, int swap_ja,
-                  void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+class GatheredLuPanel {
+    const DdlaHandle_t h_;
+    const GatheredPanelGeometry& g_;
+    T* const a_;
+    const int* const desc_;
+    T* window_;
+    int* backend_meta_;
+    int* host_meta_;
+    char* pool_;
+    char* peers_;
+    std::size_t pool_bytes_, peer_bytes_;
+
+public:
+    GatheredLuPanel(const DdlaHandle_t& h, const GatheredPanelGeometry& geometry, T* a, const int* desc,
+        void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+        : h_(h), g_(geometry), a_(a), desc_(desc), pool_(static_cast<char*>(backend_work)),
+          peers_(static_cast<char*>(host_work))
+    {
+        window_ = detail::take<T>(pool_, g_.window_elements());
+        backend_meta_ = detail::take<int>(pool_, g_.backend_metadata_elements());
+        host_meta_ = detail::take<int>(peers_, g_.metadata_elements());
+        const std::size_t backend_used = pool_ - static_cast<char*>(backend_work);
+        const std::size_t host_used = peers_ - static_cast<char*>(host_work);
+        assert(backend_used <= backend_bytes);
+        assert(host_used <= host_bytes);
+        pool_bytes_ = backend_bytes - backend_used;
+        peer_bytes_ = host_bytes - host_used;
+    }
+
+    void gather_panel()
+    {
+        matrix_impl::gather_run<Backend, T>(h_, g_.m, g_.width, a_, g_.ia, g_.ja, desc_, g_.root_rank,
+            window_, g_.m, pool_, pool_bytes_, peers_, peer_bytes_);
+    }
+
+    void factor_on_root()
+    {
+        if (!g_.is_root) return;
+        lapack_impl::getrf_run<Backend, T>(h_, g_.m, g_.width, window_, g_.m,
+            backend_meta_ + 1, backend_meta_, pool_, pool_bytes_);
+        DDLA_CHECK(ddlaMemcpy(h_, host_meta_, backend_meta_, g_.metadata_elements() * sizeof(int)));
+        DDLA_CHECK(ddlaSynchronize(h_));
+        if (host_meta_[0] == 0)
+            for (int k = 1; k <= g_.width; ++k) host_meta_[k] += g_.ia - 1;
+    }
+
+    int broadcast_info_and_pivot_indices()
+    {
+        MPI_CHECK(MPI_Bcast(host_meta_, g_.width + 1, MPI_INT, g_.root_rank, h_->comm));
+        return host_meta_[0];
+    }
+
+    void apply_pivots(int* pivots)
+    {
+        const int panel_col = g_.owns_panel ? g_.local_col_count(h_, desc_, g_.ja - 1) : g_.swap_begin;
+        const int left = g_.owns_panel ? panel_col - g_.swap_begin : g_.swap_count();
+        const int right = g_.owns_panel ? panel_col + g_.width : g_.swap_end;
+        const std::size_t row_elements = g_.swap_buffer_elements();
+        assert(2 * row_elements * sizeof(T) <= pool_bytes_);
+        T* const rows = reinterpret_cast<T*>(pool_);
+        T* const recv = rows + row_elements;
+
+        const int first = indx_g2l_r(desc_, h_, g_.ia - 1);
+        if (first >= 0)
+            store_pivots<Backend>(h_, g_.width, host_meta_ + 1, pivots + first);
+        // The factored columns are written by scatter. Apply the swaps to the rest.
+        for (int k = 0; k < g_.width; ++k) {
+            const int row = g_.ia - 1 + k, pivot = host_meta_[k + 1] - 1;
+            detail::swap_rows<Backend, T>(h_, a_, desc_, row, g_.swap_begin,
+                a_, desc_, pivot, g_.swap_begin, left, rows, recv);
+            detail::swap_rows<Backend, T>(h_, a_, desc_, row, right,
+                a_, desc_, pivot, right, g_.swap_end - right, rows, recv);
+        }
+    }
+
+    void scatter_panel()
+    {
+        matrix_impl::scatter_run<Backend, T>(h_, g_.m, g_.width, a_, g_.ia, g_.ja, desc_, g_.root_rank,
+            window_, g_.m, true, pool_, pool_bytes_, peers_, peer_bytes_);
+    }
+};
+
+} // namespace
+
+template <DdlaBackend Backend, typename T>
+void factor_subpanel_via_gather(const DdlaHandle_t& h, int m, int n, int width, T* A, int ia, int ja,
+                                const int* desc, int* ipiv, int& info, int swap_ja,
+                                void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
 {
     info = 0;
     if (width == 0) return;
-    ia--;
-    ja--;
-    int nprows, npcols, myprow, mypcol;
-    ddlaGetGridDims(h,nprows,npcols);
-    ddlaGetGridCoords(h,myprow,mypcol);
-    const int nb = desc[DDLA_MB_], cs = desc[DDLA_CSRC_];
-    const int pr = indxg2p(ia,nb,desc[DDLA_RSRC_],nprows);
-    const int pc = indxg2p(ja,nb,cs,npcols);
-    const int root_rank = h->rc_to_rank(pr,pc);
-    const bool owner = mypcol == pc;
-    const bool root = owner && myprow == pr;
-    const int first_col = num_loc(swap_ja-1,nb,mypcol,cs,npcols);
-    const int last_col = num_loc(ja+n,nb,mypcol,cs,npcols);
-    const int local_cols = last_col-first_col;
-    const int lc = num_loc(ja,nb,mypcol,cs,npcols);
-    assert(width <= std::min({m,n,nb-ja%nb}));
-    const std::size_t w = std::size_t(width);
-    // The scratch, in the order gather_workspace_size counts it; the pool is the rest of the region.
-    char* pool = static_cast<char*>(backend_work);
-    T* const window = detail::take<T>(pool, root ? std::size_t(m)*w : 0);
-    int* const device_meta = detail::take<int>(pool, root ? w+1 : 0);
-    const std::size_t used = std::size_t(pool-static_cast<char*>(backend_work));
-    assert(used <= backend_bytes);
-    const std::size_t pool_bytes = backend_bytes-used;
-    char* peers = static_cast<char*>(host_work);
-    int* const meta = detail::take<int>(peers, w+1);
-    const std::size_t host_used = std::size_t(peers-static_cast<char*>(host_work));
-    assert(host_used <= host_bytes);
-    const std::size_t peer_bytes = host_bytes-host_used;
-    matrix_impl::gather_run<Backend,T>(h,m,width,A,ia+1,ja+1,desc,root_rank,window,m,
-                                       pool,pool_bytes,peers,peer_bytes);
-    if (root) {
-        lapack_impl::getrf_run<Backend,T>(h,m,width,window,m,device_meta+1,device_meta,pool,pool_bytes);
-        DDLA_CHECK(ddlaMemcpy(h,meta,device_meta,(w+1)*sizeof(int)));
-        DDLA_CHECK(ddlaSynchronize(h));
-        if (meta[0] == 0)
-            for (int k=1; k<=width; ++k) meta[k] += ia;
-    }
-    MPI_CHECK(MPI_Bcast(meta,width+1,MPI_INT,root_rank,h->comm));
-    if (meta[0] < 0) throw std::runtime_error("LU gathered panel: local getrf rejected its arguments");
-    if (meta[0] > 0) {
-        // The distributed input and user pivots are untouched. Replay the
-        // original early-stop algorithm on exactly this inner subpanel.
-        factor_inplace<Backend,T>(h,m,n,width,A,ia+1,ja+1,desc,ipiv,info,swap_ja,backend_work,backend_bytes);
+    assert(width <= std::min({m, n, desc[DDLA_MB_] - (ja - 1) % desc[DDLA_MB_]}));
+    const GatheredPanelGeometry geometry(h, m, n, width, ia, ja, desc, swap_ja);
+    GatheredLuPanel<Backend, T> panel(h, geometry, A, desc, backend_work, backend_bytes, host_work, host_bytes);
+    panel.gather_panel();
+    panel.factor_on_root();
+    const int root_info = panel.broadcast_info_and_pivot_indices();
+    if (root_info < 0) throw std::runtime_error("LU gathered panel: local getrf rejected its arguments");
+    if (root_info > 0) {
+        info = root_info;
+        // Finish device transfers before the caller reuses the gather workspace.
+        if constexpr (Backend == DdlaBackend::GPU)
+            DDLA_CHECK(ddlaSynchronize(h));
         return;
     }
-    const int left = owner ? lc-first_col : local_cols;
-    const int right = owner ? lc+width : last_col;
-    assert(std::size_t(2)*std::size_t(std::max(1,local_cols))*sizeof(T) <= pool_bytes);
-    T* const rows = reinterpret_cast<T*>(pool);
-    T* const recv = rows+std::max(1,local_cols);
-    const int first = indx_g2l_r(desc, h, ia);
-    if (first >= 0)
-        store_pivots<Backend>(h, width, meta + 1, ipiv + first);
-    for (int k=0; k<width; ++k) {
-        const int r = ia+k, pivot = meta[k+1]-1;
-        detail::swap_rows<Backend,T>(h, A, desc, r, first_col, A, desc, pivot, first_col,
-                                     left, rows, recv);
-        detail::swap_rows<Backend,T>(h, A, desc, r, right, A, desc, pivot, right,
-                                     last_col-right, rows, recv);
-    }
-    matrix_impl::scatter_run<Backend,T>(h,m,width,A,ia+1,ja+1,desc,root_rank,window,m,true,
-                                        pool,pool_bytes,peers,peer_bytes);
+    panel.apply_pivots(ipiv);
+    panel.scatter_panel();
 }
 
-#define INST(B,T) template void panel_gather<B,T>(const DdlaHandle_t&, int, int, int, T*, int, int, const int*, \
+#define INST(B,T) template void factor_subpanel_via_gather<B,T>(const DdlaHandle_t&, int, int, int, T*, int, int, const int*, \
     int*, int&, int, void*, std::size_t, void*, std::size_t)
 DDLA_FOR_EACH_BACKEND_TYPE(INST)
 #define INST_SIZE(T) template void gather_workspace_size<T>(const DdlaHandle_t&, int, int, int, T*, int, int, \

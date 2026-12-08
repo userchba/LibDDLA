@@ -74,9 +74,8 @@ inline int swap_columns(const DdlaHandle_t& h, const int* desc, int ja, int n, i
 }
 
 // ---------------------------------------------------------------------------
-// The two panel methods.  Their backend scratch is one region (device memory on GPU handles, host memory on CPU
-// handles) that both carve from its start: a gathered subpanel that turns out singular is replayed in place on the
-// same region.  Only the gathered method needs host memory.
+// The two panel methods carve scratch from the start of the caller's backend arena
+// (device memory on GPU handles, host memory on CPU handles). Only gather needs additional host memory.
 // ---------------------------------------------------------------------------
 
 // Size of the in-place method for a swap range of swap_count local columns: backend bytes of [ temp | peer ] (the
@@ -87,8 +86,8 @@ void inplace_workspace_size(const DdlaHandle_t& handle, int swap_count, std::siz
 
 // Size of the gathered method for the subpanel (m, n, width, ia, ja) whose swap range starts at swap_ja.  Backend:
 // [ window (the subpanel on the root, m x width) | device_meta (the root's getrf info and pivots, width + 1) | the
-// pool ], the pool holding in turn the transfer packing, the two swap row segments and the root's getrf workspace;
-// or the in-place method's bytes if they are more (the replay).  Host: [ meta (the pivots broadcast to every rank,
+// pool ], the pool holding in turn the transfer packing, the two swap row segments and the root's getrf workspace.
+// Host: [ meta (info and the pivots broadcast to every rank,
 // width + 1) | the root's peer list of the transfers ].  A is what the vendor query of the root's getrf is made with.
 template <typename T>
 void gather_workspace_size(const DdlaHandle_t& handle, int m, int n, int width, T* A, int ia, int ja,
@@ -100,10 +99,11 @@ void factor_inplace(const DdlaHandle_t& handle, int m, int n, int width, T* A, i
                     const int* desc, int* ipiv, int& info, int swap_ja,
                     void* backend_work, std::size_t backend_bytes);
 
+// A positive GETRF info is returned before writing pivots or modifying the distributed matrix.
 template <DdlaBackend Backend, typename T>
-void panel_gather(const DdlaHandle_t& handle, int m, int n, int width, T* A, int ia, int ja,
-                  const int* desc, int* ipiv, int& info, int swap_ja,
-                  void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes);
+void factor_subpanel_via_gather(const DdlaHandle_t& handle, int m, int n, int width, T* A, int ia, int ja,
+                                const int* desc, int* ipiv, int& info, int swap_ja,
+                                void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes);
 
 // ---------------------------------------------------------------------------
 // Local argument checks.  They throw on this rank only; the callers run them inside detail::agree_check

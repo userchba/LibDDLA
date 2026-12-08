@@ -286,9 +286,9 @@ void pgetf2_workspace_size(const DdlaHandle_t& handle, bool gather, int m, int n
     *backend_bytes = std::max(detail::padded_bytes<T>(std::size_t(width)*inner_width(nb)), method);
 }
 
-// Component 3: the blocked width factorization.  It dispatches each inner subpanel to panel_gather (gather) or
-// factor_inplace (in place) according to the agreed selector, with BLAS-3 trsm/bcast/gemm updates of the remaining
-// panel columns in between.  The subpanel width min(32, nb/2) bounds the root's serial work in the gather mode; a
+// Component 3: factor each inner subpanel via gather or in place according to the agreed selector,
+// with BLAS-3 trsm/bcast/gemm updates of the remaining panel columns in between.
+// The subpanel width min(32, nb/2) bounds the root's serial work in the gather mode; a
 // panel no wider than that degenerates to a single subpanel with no inner update.  The nb row-boundary term keeps
 // every subpanel's diagonal block inside one process row so the trsm below holds it on a single rank.  swap_ja
 // retains the first selected column of the enclosing call: a driver that factors later block columns still pivots
@@ -317,8 +317,8 @@ void pgetf2_run(const DdlaHandle_t& handle, bool gather, int m, int n, int width
             const int r = row0+k, c = col0+k;
             const int il = indx_g2l_r(desc, handle, r), jl = indx_g2l_c(desc, handle, c);
             if (gather)
-                panel_gather<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
-                                        backend_work, backend_bytes, host_work, host_bytes);
+                factor_subpanel_via_gather<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
+                                                      backend_work, backend_bytes, host_work, host_bytes);
             else
                 factor_inplace<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
                                           backend_work, backend_bytes);

@@ -98,7 +98,14 @@ void one(const DdlaHandle_t& h,int m,int n,int nb,int start,int width,int kind,i
     DDLA_CHECK(ddlaMemcpy(h, piv.data(), backend_piv.data(), piv.size() * sizeof(int)));
     check_ddla_sync(h);
     auto out=download(h,d.ptr,host.size());
-    hash_bytes(out.data(),out.size()*sizeof(T)); hash_bytes(piv.data(),piv.size()*sizeof(int));hash_bytes(&info,sizeof(info));
+    const char* mode=std::getenv("DDLA_LU_PANEL");
+    const bool gather=mode && std::strcmp(mode,"gather")==0;
+    const bool check_panel=routine==0 && (info==0 || !gather);
+    // Compare successful factors across libraries and keep the failure index in the fingerprint.
+    if(info==0) {
+        hash_bytes(out.data(),out.size()*sizeof(T)); hash_bytes(piv.data(),piv.size()*sizeof(int));
+    }
+    hash_bytes(&info,sizeof(info));
     const double tol=(std::is_same_v<T,float> || std::is_same_v<T,std::complex<float>>) ? 2e-4 : 2e-11;
     std::string label="LU mode="+std::string(std::getenv("DDLA_LU_PANEL")?std::getenv("DDLA_LU_PANEL"):"default")+
         " routine="+std::to_string(routine)+" kind="+std::to_string(kind)+" start="+std::to_string(start)+
@@ -115,30 +122,34 @@ void one(const DdlaHandle_t& h,int m,int n,int nb,int start,int width,int kind,i
             if(routine==0 && (gr<start || gc<start) && std::memcmp(&out[k],&host[k],sizeof(T)))pad=1;
             dense[gr+gc*m]=out[k];
             if(!std::isfinite(double(std::abs(out[k])))) err=std::numeric_limits<double>::infinity();
-            if(routine==0) {err=std::max(err,double(std::abs(out[k]-reference[gr+gc*m]))); scale=std::max(scale,double(std::abs(reference[gr+gc*m])));}
+            if(check_panel) {err=std::max(err,double(std::abs(out[k]-reference[gr+gc*m]))); scale=std::max(scale,double(std::abs(reference[gr+gc*m])));}
         }
     }
-    for(int i=0;i<m;++i) {int r=indx_g2l_r(desc,h,i+row_shift);if(r>=0) global_piv[i]=piv[r];}
-    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,global_piv.data(),m,MPI_INT,MPI_MAX,ddlaGetCommunicator(h)));
-    double pivot_layout=0;
-    for(int i=0;i<m;++i) {
-        const int r=indx_g2l_r(desc,h,i+row_shift);
-        if(r>=0) pivot_layout=std::max(pivot_layout,double(std::abs(piv[r]-global_piv[i])));
+    if(info==0 || check_panel) {
+        for(int i=0;i<m;++i) {int r=indx_g2l_r(desc,h,i+row_shift);if(r>=0) global_piv[i]=piv[r];}
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,global_piv.data(),m,MPI_INT,MPI_MAX,ddlaGetCommunicator(h)));
+        double pivot_layout=0;
+        for(int i=0;i<m;++i) {
+            const int r=indx_g2l_r(desc,h,i+row_shift);
+            if(r>=0) pivot_layout=std::max(pivot_layout,double(std::abs(piv[r]-global_piv[i])));
+        }
+        require_close(h,label+" pivots on every process column",pivot_layout,0);
     }
-    require_close(h,label+" pivots on every process column",pivot_layout,0);
     require_close(h,label+" padding",pad,0);
     double pivot_padding=0;
     for(int r=0;r<ddla_test::m_loc(h,desc);++r) {
         const int gr=indx_l2g_r(desc,h,r)-row_shift;
         const int begin=routine==1?0:start,end=routine==1?std::min(m,n):start+width;
-        if(gr<begin || gr>=end || (routine==1 && info>0 && gr>=info))
+        if(gr<begin || gr>=end)
             pivot_padding=std::max(pivot_padding,double(std::abs(piv[r]+1)));
     }
     require_close(h,label+" pivot sentinels",pivot_padding,0);
     if(routine==0) {
         require_close(h,label+" info",std::abs(info-refinfo),0);
-        require_close(h,label+" serial matrix",err/scale,tol);
-        for(int j=start;j<start+width;++j) require_close(h,label+" pivots",std::abs(global_piv[j]-(refpiv[j]>0?refpiv[j]+row_shift:-1)),0);
+        if(check_panel) {
+            require_close(h,label+" serial matrix",err/scale,tol);
+            for(int j=start;j<start+width;++j) require_close(h,label+" pivots",std::abs(global_piv[j]-(refpiv[j]>0?refpiv[j]+row_shift:-1)),0);
+        }
     } else if(info==0) {
         MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE,dense.data(),m*n,ddla::detail::mpi_datatype<T>(),MPI_SUM,ddlaGetCommunicator(h)));
         auto perm=original;
@@ -343,9 +354,62 @@ template<DdlaBackend B> void solve_checks(const DdlaHandle_t& h) {
     require_close(h,"empty solves leave B untouched",std::memcmp(download(h,b.ptr,b0.size()).data(),b0.data(),b0.size()*sizeof(double))?1:0,0);
     if(had)setenv("DDLA_LU_PANEL",saved.c_str(),1);else unsetenv("DDLA_LU_PANEL");
 }
+template <DdlaBackend B>
+void singular_gather_returns_info(const DdlaHandle_t& h)
+{
+    const char* mode = std::getenv("DDLA_LU_PANEL");
+    const bool had_mode = mode != nullptr;
+    const std::string saved = had_mode ? mode : "";
+    setenv("DDLA_LU_PANEL", "gather", 1);
+
+    // Both diagonals start nonzero. Eliminating row 13 creates a zero in row 14,
+    // in the second inner subpanel of the second outer panel.
+    constexpr int n = 24, nb = 8, first = 12, failing = first + 2;
+    int desc[DDLA_DLEN_], rhs_desc[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(desc, h, n, n, nb, nb, 0, 0));
+    DDLA_CHECK(ddlaDescInit(rhs_desc, h, n, 1, nb, nb, 0, 0));
+    const auto initial = make_local<double>(h, desc, [](int i, int j) {
+        const bool duplicate_block = first <= i && i <= first + 1 && first <= j && j <= first + 1;
+        return i == j || duplicate_block ? 1.0 : 0.0;
+    });
+    DeviceBuffer<double> a(h, initial.size());
+    upload(h, a.ptr, initial);
+    const std::vector<int> poison(std::max(1, ddla_test::m_loc(h, desc)), -919);
+    ddla::vector<int> piv(h, poison.size());
+    upload(h, piv.data(), poison);
+
+    int info = -1;
+    ddla::pgetf2<B>(h, n - first, n - first, nb / 2, a.ptr, first + 1, first + 1, desc, piv.data(), info);
+    require_close(h, "gather returns the subpanel INFO", std::abs(info - 2), 0);
+    require_close(h, "gather discards the singular window",
+        download(h, a.ptr, initial.size()) == initial ? 0 : 1, 0);
+    require_close(h, "gather leaves pivots unwritten for a singular subpanel",
+        download(h, piv.data(), poison.size()) == poison ? 0 : 1, 0);
+
+    ddla::pgetrf(h, n, n, a.ptr, 1, 1, desc, piv.data(), info);
+    require_close(h, "gather INFO includes both panel offsets", std::abs(info - failing), 0);
+
+    const auto rhs = make_local<double>(h, rhs_desc, [](int i, int) { return i + 1.0; });
+    DeviceBuffer<double> b(h, rhs.size());
+    upload(h, a.ptr, initial);
+    upload(h, b.ptr, rhs);
+    bool rejected = false;
+    try {
+        ddla::pgesv(h, 'L', 'N', n, 1, a.ptr, desc, b.ptr, rhs_desc);
+    } catch (const std::runtime_error& e) {
+        rejected = e.what() == std::string("pgesv: pgetrf returned info = ") + std::to_string(failing);
+    }
+    require_close(h, "gather solve reports the failing index", rejected ? 0 : 1, 0);
+    require_close(h, "gather solve leaves RHS untouched", download(h, b.ptr, rhs.size()) == rhs ? 0 : 1, 0);
+
+    if (had_mode) setenv("DDLA_LU_PANEL", saved.c_str(), 1);
+    else unsetenv("DDLA_LU_PANEL");
+}
+
 template<DdlaBackend B> void run(const DdlaHandle_t& h) {
     selector_checks<B>(h);
     solve_checks<B>(h);
+    singular_gather_returns_info<B>(h);
     scalar_cases<B,float>(h); scalar_cases<B,double>(h);
     scalar_cases<B,std::complex<float>>(h); scalar_cases<B,std::complex<double>>(h);
 }
