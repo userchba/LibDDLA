@@ -86,34 +86,22 @@ void stationary_workspace_size(const DdlaHandle_t& h, bool keep_a, char ta, char
                                const int* da, const int* db, const int* dc,
                                std::size_t* backend_bytes, std::size_t* host_bytes)
 {
-    const int* fixed = keep_a ? da : db;
-    const int* thin = keep_a ? db : da;
-    const bool k_rows = keep_a ? ta != 'N' : tb == 'N';
-    const bool thin_k_rows = keep_a ? tb == 'N' : ta != 'N';
-    const int kb = fixed[k_rows ? DDLA_MB_ : DDLA_NB_];
-    const int ks = fixed[k_rows ? DDLA_RSRC_ : DDLA_CSRC_];
-    const int fb = fixed[k_rows ? DDLA_NB_ : DDLA_MB_];
-    const int fs = fixed[k_rows ? DDLA_CSRC_ : DDLA_RSRC_];
-    const bool transpose_output = keep_a == k_rows;
-    const int kloc = num_loc(k, kb, k_rows ? h->myprow_ : h->mypcol_, ks, k_rows ? h->nprows_ : h->npcols_);
-    const int floc = num_loc(keep_a ? m : n, fb, k_rows ? h->mypcol_ : h->myprow_, fs, k_rows ? h->npcols_ : h->nprows_);
-    const int panels = keep_a ? n : m;
-    const int panel_block = dc[keep_a ? DDLA_NB_ : DDLA_MB_];
+    const auto g = stationary_geometry(h, keep_a, ta, tb, m, n, k, da, db, dc);
     std::size_t count[4], in[2], out[2], thin_bytes;
     if (keep_a) {
-        panel_scratch<T, TB>(h, keep_a, ta, tb, m, n, k, beta_is_nonzero, da, db, dc, count, in, out);
+        panel_scratch<T, TB>(h, keep_a, g, ta, tb, m, n, k, beta_is_nonzero, da, db, dc, count, in, out);
         thin_bytes = detail::padded_bytes<TB>(count[1]) + detail::padded_bytes<TB>(count[2]);
     } else {
-        panel_scratch<T, TA>(h, keep_a, ta, tb, m, n, k, beta_is_nonzero, da, db, dc, count, in, out);
+        panel_scratch<T, TA>(h, keep_a, g, ta, tb, m, n, k, beta_is_nonzero, da, db, dc, count, in, out);
         thin_bytes = detail::padded_bytes<TA>(count[1]) + detail::padded_bytes<TA>(count[2]);
     }
     const std::size_t bytes = detail::padded_bytes<T>(count[0]) + thin_bytes + detail::padded_bytes<T>(count[3])
                             + detail::padded_bytes<char>(in[0]) + detail::padded_bytes<char>(out[0]);
-    const int width = std::min(panel_block, panels), tail = panels % panel_block;
+    const int width = std::min(g.block, g.panels), tail = g.panels % g.block;
     std::size_t gemm_bytes = 0;
     for (const int w : {width, tail}) {
         std::size_t q = 0;
-        local_gemm_workspace_size<T, TA, TB>(h, keep_a ? floc : w, keep_a ? w : floc, kloc, &q);
+        local_gemm_workspace_size<T, TA, TB>(h, keep_a ? g.floc : w, keep_a ? w : g.floc, g.kloc, &q);
         gemm_bytes = std::max(gemm_bytes, q);
     }
     *backend_bytes = bytes + gemm_bytes;
