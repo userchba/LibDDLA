@@ -286,13 +286,101 @@ void pgetf2_workspace_size(const DdlaHandle_t& handle, bool gather, int m, int n
     *backend_bytes = std::max(detail::padded_bytes<T>(std::size_t(width)*inner_width(nb)), method);
 }
 
-// Component 3: factor each inner subpanel via gather or in place according to the agreed selector,
-// with BLAS-3 trsm/bcast/gemm updates of the remaining panel columns in between.
-// The subpanel width min(32, nb/2) bounds the root's serial work in the gather mode; a
-// panel no wider than that degenerates to a single subpanel with no inner update.  The nb row-boundary term keeps
-// every subpanel's diagonal block inside one process row so the trsm below holds it on a single rank.  swap_ja
-// retains the first selected column of the enclosing call: a driver that factors later block columns still pivots
-// the preceding L columns.  No validation, no environment reads, no allocation.
+namespace {
+
+struct SubpanelUpdate {
+    int width;
+    int diagonal_row, diagonal_col, row_root;
+    int row_after, col_after, remaining_rows, remaining_cols;
+};
+
+template <DdlaBackend Backend, typename T>
+class BlockedLuPanel {
+    const DdlaHandle_t h_;
+    const bool gather_;
+    const int m_, n_, width_, ia_, ja_, nb_, ld_;
+    T* const a_;
+    const int* const desc_;
+    int* const pivots_;
+    const int swap_ja_, row_end_, local_panel_col_;
+    T* const work_;
+    const std::size_t backend_bytes_;
+    void* const host_work_;
+    const std::size_t host_bytes_;
+
+    int row_count(int end) const
+    {
+        return num_loc(end, nb_, h_->myprow_, desc_[DDLA_RSRC_], h_->nprows_);
+    }
+
+public:
+    BlockedLuPanel(const DdlaHandle_t& handle, bool gather, int m, int n, int width, T* a,
+        int ia, int ja, const int* desc, int* pivots, int swap_ja,
+        void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+        : h_(handle), gather_(gather), m_(m), n_(n), width_(width), ia_(ia), ja_(ja),
+          nb_(desc[DDLA_MB_]), ld_(desc[DDLA_LLD_]), a_(a), desc_(desc), pivots_(pivots),
+          swap_ja_(swap_ja), row_end_(row_count(ia_ - 1 + m_)),
+          local_panel_col_(indx_g2l_c(desc_, h_, ja_ - 1)), work_(static_cast<T*>(backend_work)),
+          backend_bytes_(backend_bytes), host_work_(host_work), host_bytes_(host_bytes)
+    {
+        assert(std::size_t(width_) * inner_width(nb_) * sizeof(T) <= backend_bytes_);
+    }
+
+    int width_at(int offset) const { return subpanel_width(nb_, ia_ - 1, width_, offset); }
+
+    void factor_subpanel(int offset, int width, int& info)
+    {
+        // Swaps still apply from the first column of the enclosing factorization.
+        if (gather_)
+            factor_subpanel_via_gather<Backend, T>(h_, m_ - offset, n_ - offset, width, a_, ia_ + offset,
+                ja_ + offset, desc_, pivots_, info, swap_ja_, work_, backend_bytes_, host_work_, host_bytes_);
+        else
+            factor_inplace<Backend, T>(h_, m_ - offset, n_ - offset, width, a_, ia_ + offset,
+                ja_ + offset, desc_, pivots_, info, swap_ja_, work_, backend_bytes_);
+    }
+
+    bool has_remaining_columns(int next) const { return local_panel_col_ >= 0 && next < width_; }
+
+    SubpanelUpdate update_geometry(int offset, int width) const
+    {
+        const int row = ia_ - 1 + offset;
+        const int row_after = row_count(row + width);
+        // The entire panel fits within one descriptor column block.
+        const int local_col = local_panel_col_ + offset;
+        return {width, indx_g2l_r(desc_, h_, row), local_col,
+            indxg2p(row, nb_, desc_[DDLA_RSRC_], h_->nprows_),
+            row_after, local_col + width, row_end_ - row_after, width_ - offset - width};
+    }
+
+    void solve_upper_rows(const SubpanelUpdate& step)
+    {
+        if (step.diagonal_row < 0) return;
+        T* const upper = a_ + step.diagonal_row + std::size_t(step.col_after) * ld_;
+        blas_impl::trsm_run<Backend, T>(h_, 'L', 'L', 'N', 'U', step.width, step.remaining_cols, T(1),
+            a_ + step.diagonal_row + std::size_t(step.diagonal_col) * ld_, ld_, upper, ld_);
+        // U reuses the factorization's scratch at the start of the same arena.
+        DDLA_CHECK(ddlaMemcpy2D(h_, work_, std::size_t(step.width) * sizeof(T),
+            upper, std::size_t(ld_) * sizeof(T), std::size_t(step.width) * sizeof(T), step.remaining_cols));
+    }
+
+    void broadcast_upper_rows(const SubpanelUpdate& step)
+    {
+        commBcast<Backend>(h_, CommScope::Col, work_,
+            std::size_t(step.width) * step.remaining_cols, step.row_root);
+    }
+
+    void update_remaining_columns(const SubpanelUpdate& step)
+    {
+        if (step.remaining_rows <= 0) return;
+        blas_impl::gemm_run<Backend, T>(h_, 'N', 'N', step.remaining_rows, step.remaining_cols, step.width,
+            -1.0, a_ + step.row_after + std::size_t(step.diagonal_col) * ld_, ld_, work_, step.width,
+            1.0, a_ + step.row_after + std::size_t(step.col_after) * ld_, ld_);
+    }
+};
+
+} // namespace
+
+// Component 3: factor each subpanel, then update the remaining panel columns with BLAS-3.
 template <DdlaBackend Backend, typename T>
 void pgetf2_run(const DdlaHandle_t& handle, bool gather, int m, int n, int width, T* A, int ia, int ja,
                 const int* desc, int* ipiv, int& info, int swap_ja,
@@ -301,48 +389,21 @@ void pgetf2_run(const DdlaHandle_t& handle, bool gather, int m, int n, int width
     try {
         info = 0;
         if (width == 0) return;
-        int nprows, npcols, myprow, mypcol;
-        ddlaGetGridDims(handle, nprows, npcols);
-        ddlaGetGridCoords(handle, myprow, mypcol);
-        const int nb = desc[DDLA_MB_], ld = desc[DDLA_LLD_];
-        const int row0 = ia-1, col0 = ja-1;
-        const int row_end = num_loc(row0+m, nb, myprow, desc[DDLA_RSRC_], nprows);
-        const int col_end = num_loc(col0+width, nb, mypcol, desc[DDLA_CSRC_], npcols);
-        const int panel_col = indx_g2l_c(desc, handle, col0);
-        // The row of U starts the region the subpanels' method also starts from (pgetf2_workspace_size).
-        assert(std::size_t(width)*inner_width(nb)*sizeof(T) <= backend_bytes);
-        T* const temp_U = static_cast<T*>(backend_work);
+        BlockedLuPanel<Backend, T> panel(handle, gather, m, n, width, A, ia, ja, desc, ipiv, swap_ja,
+            backend_work, backend_bytes, host_work, host_bytes);
         for (int k = 0; k < width; ) {
-            const int b = subpanel_width(nb, row0, width, k);
-            const int r = row0+k, c = col0+k;
-            const int il = indx_g2l_r(desc, handle, r), jl = indx_g2l_c(desc, handle, c);
-            if (gather)
-                factor_subpanel_via_gather<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
-                                                      backend_work, backend_bytes, host_work, host_bytes);
-            else
-                factor_inplace<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
-                                          backend_work, backend_bytes);
+            const int b = panel.width_at(k);
+            panel.factor_subpanel(k, b, info);
             if (info != 0) {
                 if (info > 0) info += k;
                 return;
             }
-            const int row_after = num_loc(r+b, nb, myprow, desc[DDLA_RSRC_], nprows);
-            const int col_after = num_loc(c+b, nb, mypcol, desc[DDLA_CSRC_], npcols);
-            if (panel_col >= 0 && col_after < col_end) {
-                const int pr = indxg2p(r, nb, desc[DDLA_RSRC_], nprows);
-                if (il >= 0) {
-                    blas_impl::trsm_run<Backend,T>(handle, 'L', 'L', 'N', 'U', b, col_end-col_after, T(1),
-                        A+il+std::size_t(jl)*ld, ld, A+il+std::size_t(col_after)*ld, ld);
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_U, std::size_t(b)*sizeof(T),
-                        A+il+std::size_t(col_after)*ld, std::size_t(ld)*sizeof(T),
-                        std::size_t(b)*sizeof(T), col_end-col_after));
-                }
-                commBcast<Backend>(handle, CommScope::Col, temp_U, std::size_t(b)*(col_end-col_after), pr);
+            if (panel.has_remaining_columns(k + b)) {
+                const SubpanelUpdate step = panel.update_geometry(k, b);
+                panel.solve_upper_rows(step);
+                panel.broadcast_upper_rows(step);
+                panel.update_remaining_columns(step);
             }
-            if (panel_col >= 0 && row_after < row_end && col_after < col_end)
-                blas_impl::gemm_run<Backend,T>(handle, 'N', 'N', row_end-row_after, col_end-col_after, b,
-                    -1.0, A+row_after+std::size_t(jl)*ld, ld, temp_U, b, 1.0,
-                    A+row_after+std::size_t(col_after)*ld, ld);
             k += b;
         }
     } catch (...) {
