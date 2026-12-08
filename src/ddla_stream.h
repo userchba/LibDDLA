@@ -3,6 +3,7 @@
 
 #include <ddla/ddla_handle_t.h>
 #include "communicator.h"
+#include "mpi_broadcast_plan.h"
 #include <mpi.h>
 #include <array>
 #include <cstddef>
@@ -29,6 +30,7 @@ public:
     MPI_Comm col_comm  = MPI_COMM_NULL;
     int myid  = -1, nprocs = 0;
     int myprow_ = -1, nprows_ = 0, mypcol_ = -1, npcols_ = 0;
+    std::array<MpiBroadcastPlan, 3> buffer_broadcast_plans;
 
     void* nccl_comm     = nullptr;
     void* nccl_row_comm = nullptr;
