@@ -6,7 +6,7 @@
 
 namespace ddla {
 
-enum class CommScope { Grid, Row, Col };
+using CommScope = DdlaCommScope;
 
 // Private runtime interface. Scalar templates adapt to these typed-buffer
 // operations in comm_traits.h; implementations share the handle's resources.
