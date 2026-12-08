@@ -12,7 +12,6 @@
 #include "lu_panel.h"
 #include "pgetrs_impl.h"
 #include "PBLAS/plapiv_impl.h"
-#include "PBLAS/ptrtrs_impl.h"
 #include "instantiate.h"
 
 namespace ddla{
@@ -43,8 +42,8 @@ void pgetrs_workspace_size(const DdlaHandle_t& handle, char side, char trans, in
     *backend_bytes = *host_bytes = 0;
     if (n == 0 || nrhs == 0) return;
     std::size_t solve_bytes = 0, pivot_bytes = 0;
-    ptrtrs_impl::ptrtrs_workspace_size<T>(handle, side, trans, side == 'L' ? n : nrhs, side == 'L' ? nrhs : n,
-                                          array_descA, array_descB, &solve_bytes, host_bytes);
+    pgetrs_nopiv_workspace_size<T>(handle, side, trans, n, nrhs,
+        array_descA, array_descB, &solve_bytes, host_bytes);
     plapiv_impl::plapiv_workspace_size<T>(handle, nrhs, array_descB, &pivot_bytes);
     *backend_bytes = std::max(solve_bytes, pivot_bytes);
     *host_bytes += plapiv_impl::pivot_host_bytes(handle, n, array_descA);
@@ -59,63 +58,26 @@ void pgetrs_run(const DdlaHandle_t& handle, char side, char trans, int n, int nr
                 void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
 {
     try {
-        if(n==0 || nrhs==0)return;
+        if (n == 0 || nrhs == 0) return;
         const std::size_t pivot_bytes = plapiv_impl::pivot_host_bytes(handle, n, array_descA);
         assert(pivot_bytes <= host_bytes);
         ipiv = plapiv_impl::stage_pivots(handle, n, array_descA, ipiv, host_work, pivot_bytes);
         if (pivot_bytes != 0) host_work = static_cast<char*>(host_work) + pivot_bytes;
         host_bytes -= pivot_bytes;
 
-        // Descriptors may describe matrices larger than the logical sub-matrix
-        // (leading-block); only the leading n columns of A and the corresponding
-        // leading block of B are referenced.
-        const int b_rows = (side == 'L') ? n : nrhs;
-        const int b_cols = (side == 'L') ? nrhs : n;
+        // For A = P*L*U, forward swaps apply P^T to rows before a left
+        // non-transposed solve, or P to columns before a right transposed solve.
+        const char pivot_axis = side == 'L' ? 'R' : 'C';
+        const bool pivot_before_solve = (side == 'L') == (trans == 'N');
+        const auto apply_pivots = [&](char direction) {
+            plapiv_impl::plapiv_run<Backend, T>(handle, direction, pivot_axis, n, nrhs, B, array_descB, ipiv,
+                array_descA, backend_work, backend_bytes);
+        };
 
-        // Apply the pgetrf pivot permutation to B via plapiv.  With
-        // A = P*L*U and P = P(0)*...*P(n-2), P(k) swapping rows k and
-        // ipiv(k)-1, forward application computes P^T*B (rows) or B*P (columns),
-        // backward application computes P*Z (rows) or Z*P^T (columns).  rowcol
-        // selects rows of B (side='L') or columns of B (side='R'); direc selects
-        // the application order.  The pivot vector follows array_descA's row
-        // distribution, so array_descIP is dA.
-        if(side == 'L'){
-            if(trans == 'N'){
-                // A = P*L*U => X = U^-1 * L^-1 * (P^T * B)
-                plapiv_impl::plapiv_run<Backend, T>(handle, 'F', 'R', n, nrhs, B, array_descB, ipiv, array_descA,
-                                                    backend_work, backend_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'L', 'N', 'U', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'U', 'N', 'N', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-            }else{
-                // op(A)^T = U^T * L^T * P^T => X = P * L^-T * U^-T * B
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'U', trans, 'N', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'L', trans, 'U', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-                plapiv_impl::plapiv_run<Backend, T>(handle, 'B', 'R', n, nrhs, B, array_descB, ipiv, array_descA,
-                                                    backend_work, backend_bytes);
-            }
-        }else{
-            if(trans == 'N'){
-                // X * P * L * U = B => X = B * U^-1 * L^-1 * P^T
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'U', 'N', 'N', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'L', 'N', 'U', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-                plapiv_impl::plapiv_run<Backend, T>(handle, 'B', 'C', n, nrhs, B, array_descB, ipiv, array_descA,
-                                                    backend_work, backend_bytes);
-            }else{
-                // X * U^T * L^T * P^T = B => X = B * P * L^-T * U^-T
-                plapiv_impl::plapiv_run<Backend, T>(handle, 'F', 'C', n, nrhs, B, array_descB, ipiv, array_descA,
-                                                    backend_work, backend_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'L', trans, 'U', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'U', trans, 'N', b_rows, b_cols, A, array_descA, B, array_descB,
-                                                    backend_work, backend_bytes, host_work, host_bytes);
-            }
-        }
+        if (pivot_before_solve) apply_pivots('F');
+        pgetrs_nopiv_run<Backend, T>(handle, side, trans, n, nrhs, A, array_descA, B, array_descB,
+            backend_work, backend_bytes, host_work, host_bytes);
+        if (!pivot_before_solve) apply_pivots('B');
     } catch (...) {
         // Retire queued host reads before the caller reuses or releases scratch.
         if (ddlaGetBackend(handle) == DdlaBackend::GPU)
