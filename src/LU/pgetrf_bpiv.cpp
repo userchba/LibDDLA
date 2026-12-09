@@ -80,13 +80,157 @@ void pgetrf_block_workspace_size(const DdlaHandle_t& handle, bool pivot, int m, 
                               + detail::padded_bytes<T>(std::size_t(nb) * n_loc), getrf_bytes);
 }
 
-// Component 3.  For each panel step (global column n_s):
-//   1) factor the diagonal block: P1 * A11 = L1 * U1 (getrf), or A11 = L1 * U1 (getrf_nopiv)
-//   2) broadcast the factored block along its process row and column
-//   3) pivoting only: apply the block's row swaps to the already-factored columns and to the right panel (laswp)
-//   4) U12 = L1^{-1} * B   (trsm LEFT/LOWER/UNIT)
-//   5) L21 = C * U1^{-1}   (trsm RIGHT/UPPER/NON-UNIT)
-//   6) broadcast the U panel down the column and the L panel across the row; D <- D - L21 * U12 (gemm)
+namespace {
+
+struct BlockLuStep {
+    int width;
+    int owner_row, owner_col;
+    bool on_row, on_col;
+    int row_after, col_after, trailing_rows, trailing_cols;
+};
+
+template <DdlaBackend Backend, typename T>
+class BlockLu {
+    const DdlaHandle_t& h_;
+    T* const a_;
+    int* const pivots_;
+    const bool pivot_;
+    const int nb_, ld_, row_source_, col_source_;
+    const int local_rows_, local_cols_;
+    void* const host_work_;
+    const std::size_t host_bytes_;
+    int* info_buffer_;
+    void* getrf_work_;
+    std::size_t getrf_bytes_;
+    T* diagonal_or_lower_;
+    T* upper_;
+    int row_start_ = 0, col_start_ = 0;
+
+    T* diagonal() const { return a_ + row_start_ + std::size_t(col_start_) * ld_; }
+    T* right_panel(const BlockLuStep& p) const { return a_ + row_start_ + std::size_t(p.col_after) * ld_; }
+
+    void swap_rows(const BlockLuStep& p, T* first, int columns)
+    {
+        lapack_impl::laswp_run<Backend, T>(h_, columns, first, ld_, 1, p.width,
+            pivots_ + row_start_, 1, host_work_, host_bytes_);
+    }
+
+public:
+    BlockLu(const DdlaHandle_t& h, bool pivot, int m, int n, T* a, const int* desc, int* pivots,
+        void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+        : h_(h), a_(a), pivots_(pivots), pivot_(pivot), nb_(desc[DDLA_MB_]), ld_(desc[DDLA_LLD_]),
+          row_source_(desc[DDLA_RSRC_]), col_source_(desc[DDLA_CSRC_]),
+          local_rows_(num_loc(m, nb_, h->myprow_, row_source_, h->nprows_)),
+          local_cols_(num_loc(n, nb_, h->mypcol_, col_source_, h->npcols_)),
+          host_work_(host_work), host_bytes_(host_bytes)
+    {
+        char* work = static_cast<char*>(backend_work);
+        info_buffer_ = detail::take<int>(work, 1);
+        // GETRF and the panel buffers share the arena after the status word.
+        getrf_work_ = work;
+        getrf_bytes_ = backend_bytes - std::size_t(work - static_cast<char*>(backend_work));
+        diagonal_or_lower_ = detail::take<T>(work, std::size_t(std::max(nb_, local_rows_)) * nb_);
+        upper_ = detail::take<T>(work, std::size_t(nb_) * local_cols_);
+        assert(std::size_t(work - static_cast<char*>(backend_work)) <= backend_bytes);
+    }
+
+    BlockLuStep step_at(int k, int remaining) const
+    {
+        const int width = std::min(nb_, remaining);
+        const int owner_row = indxg2p(k, nb_, row_source_, h_->nprows_);
+        const int owner_col = indxg2p(k, nb_, col_source_, h_->npcols_);
+        const bool on_row = h_->myprow_ == owner_row;
+        const bool on_col = h_->mypcol_ == owner_col;
+        const int row_after = row_start_ + (on_row ? width : 0);
+        const int col_after = col_start_ + (on_col ? width : 0);
+        return {width, owner_row, owner_col, on_row, on_col,
+            row_after, col_after, local_rows_ - row_after, local_cols_ - col_after};
+    }
+
+    void factor_diagonal(const BlockLuStep& p, int& info)
+    {
+        if (p.on_row && p.on_col) {
+            if (pivot_)
+                lapack_impl::getrf_run<Backend, T>(h_, p.width, p.width, diagonal(), ld_,
+                    pivots_ + row_start_, info_buffer_, getrf_work_, getrf_bytes_);
+            else
+                lapack_impl::getrf_nopiv_run<Backend, T>(h_, p.width, p.width, diagonal(), ld_, info_buffer_);
+            DDLA_CHECK(ddlaMemcpy(h_, &info, info_buffer_, sizeof(int)));
+            DDLA_CHECK(ddlaSynchronize(h_));
+        }
+        MPI_CHECK(MPI_Bcast(&info, 1, MPI_INT, h_->rc_to_rank(p.owner_row, p.owner_col), h_->comm));
+    }
+
+    void broadcast_diagonal(const BlockLuStep& p)
+    {
+        const std::size_t pitch = std::size_t(p.width) * sizeof(T);
+        const std::size_t count = std::size_t(p.width) * p.width;
+        if (p.on_row && p.on_col)
+            DDLA_CHECK(ddlaMemcpy2D(h_, diagonal_or_lower_, pitch, diagonal(), ld_ * sizeof(T), pitch, p.width));
+        if (p.on_row)
+            commBcast<Backend>(h_, CommScope::Row, diagonal_or_lower_, count, p.owner_col);
+        if (p.on_col)
+            commBcast<Backend>(h_, CommScope::Col, diagonal_or_lower_, count, p.owner_row);
+    }
+
+    void apply_row_swaps(const BlockLuStep& p)
+    {
+        if (!pivot_ || !p.on_row) return;
+        commBcast<Backend>(h_, CommScope::Row, pivots_ + row_start_, std::size_t(p.width), p.owner_col);
+        if (col_start_ > 0)
+            swap_rows(p, a_ + row_start_, col_start_);
+        if (p.trailing_cols > 0)
+            swap_rows(p, right_panel(p), p.trailing_cols);
+    }
+
+    void solve_upper_panel(const BlockLuStep& p)
+    {
+        if (!p.on_row || p.trailing_cols <= 0) return;
+        T* const panel = right_panel(p);
+        blas_impl::trsm_run<Backend, T>(h_, 'L', 'L', 'N', 'U', p.width, p.trailing_cols, T(1),
+            diagonal_or_lower_, p.width, panel, ld_);
+        const std::size_t pitch = std::size_t(p.width) * sizeof(T);
+        DDLA_CHECK(ddlaMemcpy2D(h_, upper_, pitch, panel, ld_ * sizeof(T), pitch, p.trailing_cols));
+    }
+
+    void solve_lower_panel(const BlockLuStep& p)
+    {
+        if (!p.on_col || p.trailing_rows <= 0) return;
+        T* const panel = a_ + p.row_after + std::size_t(col_start_) * ld_;
+        blas_impl::trsm_run<Backend, T>(h_, 'R', 'U', 'N', 'N', p.trailing_rows, p.width, T(1),
+            diagonal_or_lower_, p.width, panel, ld_);
+        // Both solves have read the diagonal. The L panel now reuses its buffer.
+        const std::size_t pitch = std::size_t(p.trailing_rows) * sizeof(T);
+        DDLA_CHECK(ddlaMemcpy2D(h_, diagonal_or_lower_, pitch, panel, ld_ * sizeof(T), pitch, p.width));
+    }
+
+    void broadcast_panels(const BlockLuStep& p)
+    {
+        if (p.trailing_cols > 0)
+            commBcast<Backend>(h_, CommScope::Col, upper_, std::size_t(p.width) * p.trailing_cols, p.owner_row);
+        if (p.trailing_rows > 0)
+            commBcast<Backend>(h_, CommScope::Row, diagonal_or_lower_,
+                std::size_t(p.trailing_rows) * p.width, p.owner_col);
+    }
+
+    void update_trailing_matrix(const BlockLuStep& p)
+    {
+        if (p.trailing_rows > 0 && p.trailing_cols > 0)
+            blas_impl::gemm_run<Backend, T>(h_, 'N', 'N', p.trailing_rows, p.trailing_cols, p.width, T(-1),
+                diagonal_or_lower_, p.trailing_rows, upper_, p.width, T(1),
+                a_ + p.row_after + std::size_t(p.col_after) * ld_, ld_);
+    }
+
+    void advance(const BlockLuStep& p)
+    {
+        row_start_ = p.row_after;
+        col_start_ = p.col_after;
+    }
+};
+
+} // namespace
+
+// Component 3.
 template <DdlaBackend Backend, typename T>
 void pgetrf_block_run(const DdlaHandle_t& handle, bool pivot, int m, int n, T* A,
                       const int* array_descA, int* pivots, // host for CPU, device for GPU; unused without pivoting
@@ -97,179 +241,31 @@ void pgetrf_block_run(const DdlaHandle_t& handle, bool pivot, int m, int n, T* A
         info = 0;
         if (m <= 0 || n <= 0) return;
 
-        int nprows = 0, npcols = 0, myprow = -1, mypcol = -1;
-        ddlaGetGridDims(handle, nprows, npcols);
-        ddlaGetGridCoords(handle, myprow, mypcol);
-
-        const int nb = array_descA[DDLA_MB_];
-        const int lld = array_descA[DDLA_LLD_];
-
-        const int m_loc = num_loc(m, array_descA[DDLA_MB_], myprow, array_descA[DDLA_RSRC_], nprows);
-        const int n_loc = num_loc(n, array_descA[DDLA_NB_], mypcol, array_descA[DDLA_CSRC_], npcols);
-
-        int mm_row_start = 0;  // local row start of trailing submatrix
-        int mm_col_start = 0;  // local col start of trailing submatrix
-
-        // The scratch, in the order pgetrf_block_workspace_size counts it; the getrf's vendor workspace is the
-        // region after the info word.
-        char* w = static_cast<char*>(backend_work);
-        int* const info_buffer = detail::take<int>(w, 1);
-        char* const getrf_work = w;
-        const std::size_t getrf_bytes = backend_bytes - std::size_t(getrf_work - static_cast<char*>(backend_work));
-        T* const temp_block = detail::take<T>(w, std::size_t(std::max(nb, m_loc)) * nb);
-        T* const temp_L = temp_block;
-        T* const temp_U = detail::take<T>(w, std::size_t(nb) * n_loc);
-        assert(std::size_t(w - static_cast<char*>(backend_work)) <= backend_bytes);
-
-        for (int n_s = 0; n_s < std::min(m, n); n_s += nb) {
-            const int nb_real = std::min(nb, std::min(m, n) - n_s);
-
-            const int i_loc = indx_g2l_r(array_descA, handle, n_s);
-            const int j_loc = indx_g2l_c(array_descA, handle, n_s);
-
-            const int owner_row = indxg2p(n_s, nb, array_descA[DDLA_RSRC_], nprows);
-            const int owner_col = indxg2p(n_s, nb, array_descA[DDLA_CSRC_], npcols);
-            const bool on_row = myprow == owner_row, on_col = mypcol == owner_col;
-
-            // The block's row swaps on `columns` local columns starting at `first` (the owner process row only).
-            // The pivoted rows are local to that process row, so this is a purely local laswp.
-            auto swap_rows = [&](T* first, int columns) {
-                if (columns > 0)
-                    lapack_impl::laswp_run<Backend, T>(handle, columns, first, lld, 1, nb_real,  // 1-based local rows
-                                                       pivots + mm_row_start, 1, host_work, host_bytes);
-            };
-            // Local columns of the already-factored part [0, n_s): for a standard A = P*L*U the swaps reach them too.
-            const int l_cols = pivot ? num_loc(n_s, nb, mypcol, array_descA[DDLA_CSRC_], npcols) : 0;
-
-            // ================================================================
-            // Step 1: factor the diagonal block in place
-            // ================================================================
-            // A11 lives entirely on process (owner_row, owner_col): a local factorization of the backend buffer.
-            if (on_row && on_col) {
-                T* const diagonal = A + i_loc + std::size_t(j_loc) * lld;
-                if (pivot)
-                    lapack_impl::getrf_run<Backend, T>(handle, nb_real, nb_real, diagonal, lld,
-                                                       pivots + mm_row_start, info_buffer, getrf_work, getrf_bytes);
-                else
-                    lapack_impl::getrf_nopiv_run<Backend, T>(handle, nb_real, nb_real, diagonal, lld, info_buffer);
-                DDLA_CHECK(ddlaMemcpy(handle, &info, info_buffer, sizeof(int)));
-                DDLA_CHECK(ddlaSynchronize(handle));
-            }
-
-            MPI_CHECK(MPI_Bcast(&info, 1, MPI_INT, handle->rc_to_rank(owner_row, owner_col), handle->comm));
+        BlockLu<Backend, T> lu(handle, pivot, m, n, A, array_descA, pivots,
+            backend_work, backend_bytes, host_work, host_bytes);
+        const int diagonal_length = std::min(m, n);
+        for (int k = 0; k < diagonal_length; ) {
+            const auto block = lu.step_at(k, diagonal_length - k);
+            lu.factor_diagonal(block, info);
             if (info != 0) {
-                // The local factorization returns a 1-based index within the diagonal block; shift it to the
-                // global position.
-                info += n_s;
-                break;
-            }
-            if (n_s + nb_real == n && m <= n) {
-                // Last block column with no rows below it: nothing left to solve.  (When m > n the rows below still
-                // need L21 = A21 * U1^{-1}, so the general path below runs; its right panel and update are empty.)
-                // The row swaps must still reach the already-factored columns; getrf wrote the pivots only on
-                // (owner_row, owner_col), so broadcast them first.
-                if (pivot && on_row) {
-                    commBcast<Backend>(handle, CommScope::Row, pivots + mm_row_start, (std::size_t)nb_real, owner_col);
-                    if (l_cols > 0) swap_rows(A + mm_row_start, l_cols);
-                }
+                if (info > 0) info += k;
                 break;
             }
 
-            // ================================================================
-            // Step 2: extract/broadcast the factored diagonal block (L1+U1)
-            // ================================================================
-            if (on_row && on_col) {
-                DDLA_CHECK(ddlaMemcpy2D(handle, temp_block, nb_real * sizeof(T), A + i_loc + std::size_t(j_loc) * lld,
-                                        lld * sizeof(T), nb_real * sizeof(T), nb_real));
-            }
-            if (on_row) {
-                commBcast<Backend>(handle, CommScope::Row, temp_block, (std::size_t)nb_real * nb_real, owner_col);
-            }
-            if (on_col) {
-                commBcast<Backend>(handle, CommScope::Col, temp_block, (std::size_t)nb_real * nb_real, owner_row);
-            }
+            // Even without either trailing panel, the swaps must reach the preceding L columns.
+            const bool last_diagonal_only = k + block.width == m && k + block.width == n;
+            if (!last_diagonal_only) lu.broadcast_diagonal(block);
+            lu.apply_row_swaps(block);
+            if (last_diagonal_only) break;
 
-            // ================================================================
-            // Steps 3 and 4: B <- P1 * B (pivoting), U12 = L1^{-1} * B  (trsm LEFT/LOWER/UNIT)
-            // ================================================================
-            // Only the owner process row holds the pivoted rows: one broadcast of the pivots along it and one
-            // laswp per panel instead of pairwise row exchanges.
-            const int right_panel_col_start = (j_loc >= 0) ? (j_loc + nb_real) : mm_col_start;
-            if (on_row) {
-                if (pivot) {
-                    commBcast<Backend>(handle, CommScope::Row, pivots + mm_row_start, (std::size_t)nb_real, owner_col);
-                    if (l_cols > 0) swap_rows(A + mm_row_start, l_cols);
-                }
-                if (n_loc > right_panel_col_start) {
-                    T* right_panel = A + std::size_t(right_panel_col_start) * lld + mm_row_start;
-                    if (pivot) swap_rows(right_panel, n_loc - right_panel_col_start);
-                    blas_impl::trsm_run<Backend, T>(
-                        handle,
-                        'L', 'L',
-                        'N', 'U',
-                        nb_real, n_loc - right_panel_col_start, T(1.0),
-                        temp_block, nb_real,
-                        right_panel, lld
-                    );
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_U, nb_real * sizeof(T), right_panel, lld * sizeof(T),
-                                            nb_real * sizeof(T), n_loc - right_panel_col_start));
-                }
-            }
-
-            // ================================================================
-            // Step 5: L21 = C * U1^{-1}  (trsm RIGHT/UPPER/NON-UNIT)
-            // ================================================================
-            const int left_panel_row_start = (i_loc >= 0) ? (i_loc + nb_real) : mm_row_start;
-            if (on_col) {
-                if (m_loc > left_panel_row_start) {
-                    T* left_panel = A + std::size_t(mm_col_start) * lld + left_panel_row_start;
-                    blas_impl::trsm_run<Backend, T>(
-                        handle,
-                        'R', 'U',
-                        'N', 'N',
-                        m_loc - left_panel_row_start, nb_real, T(1.0),
-                        temp_block, nb_real,
-                        left_panel, lld
-                    );
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_L, (m_loc - left_panel_row_start) * sizeof(T),
-                                            left_panel, lld * sizeof(T), (m_loc - left_panel_row_start) * sizeof(T),
-                                            nb_real));
-                }
-            }
-
-            // ================================================================
-            // Step 6: broadcast the U panel down the column and the L panel across the row;
-            //         Schur-complement update  D <- D - L21 * U12
-            // ================================================================
-            if (n_loc > right_panel_col_start) {
-                commBcast<Backend>(handle, CommScope::Col, temp_U, (std::size_t)nb_real * (n_loc - right_panel_col_start), owner_row);
-            }
-            if (m_loc > left_panel_row_start) {
-                commBcast<Backend>(handle, CommScope::Row, temp_L, (std::size_t)(m_loc - left_panel_row_start) * nb_real, owner_col);
-            }
-
-            const int trailing_m = m_loc - left_panel_row_start;
-            const int trailing_n = n_loc - right_panel_col_start;
-
-            if (trailing_m > 0 && trailing_n > 0) {
-                blas_impl::gemm_run<Backend, T>(handle, 'N', 'N',
-                    trailing_m, trailing_n, nb_real,
-                    T(-1.0),
-                    temp_L, trailing_m,
-                    temp_U, nb_real,
-                    T(1.0),
-                    A + left_panel_row_start + std::size_t(right_panel_col_start) * lld, lld);
-            }
-
+            lu.solve_upper_panel(block);
+            lu.solve_lower_panel(block);
+            lu.broadcast_panels(block);
+            lu.update_trailing_matrix(block);
             DDLA_CHECK(ddlaSynchronize(handle));
-
-            // Advance local pointers for next panel
-            if (i_loc >= 0)
-                mm_row_start += nb;
-            if (j_loc >= 0)
-                mm_col_start += nb;
+            lu.advance(block);
+            k += block.width;
         }
-
         DDLA_CHECK(ddlaSynchronize(handle));
     } catch (...) {
         // Retire queued host reads before the caller reuses or releases scratch.

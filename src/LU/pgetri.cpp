@@ -241,8 +241,7 @@ void collect_pivots(const DdlaHandle_t &h, Pivoting pivoting, int n, const int *
     if (pivoting == Pivoting::None || n <= 1)
         return;
     const int nb = d[DDLA_MB_];
-    // Read only the authoritative diagonal-block owner. Standard GETRF
-    // replicated these entries along its process row; BPIV's last block did not.
+    // Read the authoritative diagonal-block owner for either pivot layout.
     for (int first = 0; first < n - 1;)
     {
         const int count = std::min(nb, n - 1 - first);
@@ -455,81 +454,130 @@ void local_column_pivots(const DdlaHandle_t &h, int n, T *a, const int *d, const
 }
 
 template <DdlaBackend B, class T>
+class LuInverse
+{
+    const DdlaHandle_t &h_;
+    const int n_;
+    T *const a_;
+    const int *const d_;
+    const Workspace &work_;
+    T *saved_;
+    void *kernel_;
+    std::size_t kernel_bytes_;
+    int *pivots_;
+    void *kernel_host_;
+    std::size_t kernel_host_bytes_;
+
+public:
+    LuInverse(const DdlaHandle_t &h, int n, T *a, const int *d, const Workspace &work,
+              void *backend_work, std::size_t backend_bytes, void *host_work,
+              std::size_t host_bytes)
+        : h_(h), n_(n), a_(a), d_(d), work_(work)
+    {
+        const std::size_t saved_bytes = detail::padded_bytes<T>(work_.saved_count);
+        assert(saved_bytes <= backend_bytes);
+        saved_ = work_.saved_count ? static_cast<T *>(backend_work) : nullptr;
+        kernel_ = saved_bytes ? static_cast<char *>(backend_work) + saved_bytes : backend_work;
+        kernel_bytes_ = backend_bytes - saved_bytes;
+
+        const std::size_t pivot_bytes = detail::padded_bytes<int>(work_.pivot_count);
+        assert(pivot_bytes <= host_bytes);
+        pivots_ = work_.pivot_count ? static_cast<int *>(host_work) : nullptr;
+        kernel_host_ = pivot_bytes ? static_cast<char *>(host_work) + pivot_bytes : host_work;
+        kernel_host_bytes_ = host_bytes - pivot_bytes;
+    }
+
+    void invert_upper_factor(Pivoting pivoting, const int *input_pivots, int &info)
+    {
+        const bool checked_nonsingular = pivoting != Pivoting::None;
+        if (checked_nonsingular)
+        {
+            // GETRF may leave a singular factor's pivot suffix unwritten.
+            // Check the diagonal before reading any of the recorded swaps.
+            info = inverse_impl::first_zero_diagonal<B, T>(
+                h_, n_, a_, d_, static_cast<T *>(kernel_host_));
+            if (info != 0)
+                return;
+            collect_pivots<B>(h_, pivoting, n_, d_, input_pivots, pivots_,
+                              static_cast<int *>(kernel_host_));
+        }
+        ptrtri_impl::ptrtri_run<B, T>(h_, 'U', 'N', n_, a_, d_, info, kernel_, kernel_bytes_,
+                                     kernel_host_, kernel_host_bytes_, checked_nonsingular);
+    }
+
+    void solve_with_lower_factor()
+    {
+        // Solve X*L = U^{-1} in reverse column order. Each step saves
+        // the part of L that is about to be overwritten by X.
+        const bool reduce_update = h_->nprocs > 1 && !work_.short_update;
+        for (const auto &strip : work_.strips)
+        {
+            save_lower_strip<B>(h_, n_, a_, d_, strip, saved_, static_cast<T *>(kernel_));
+            T *partial = compute_far_update<B>(h_, n_, a_, d_, strip, work_.short_update, saved_,
+                                               kernel_, kernel_bytes_, kernel_host_, kernel_host_bytes_);
+            solve_strip(strip, partial, reduce_update);
+        }
+    }
+
+    void apply_backward_column_swaps(Pivoting pivoting)
+    {
+        if (pivoting == Pivoting::None || n_ <= 1)
+            return;
+        if (h_->npcols_ == 1)
+        {
+            // All columns are local and the pivots are already available.
+            local_column_pivots<B>(h_, n_, a_, d_, pivots_);
+            return;
+        }
+
+        int swap_descriptor[DDLA_DLEN_];
+        std::copy(d_, d_ + DDLA_DLEN_, swap_descriptor);
+        T *swap_a = a_;
+        const int rows = num_loc(n_, d_[DDLA_MB_], h_->myprow_, d_[DDLA_RSRC_], h_->nprows_);
+        if (rows == 0)
+        {
+            // PLAPIV still forms column pointers for zero-length swaps.
+            // Use a compact scratch view for ranks with no local rows.
+            swap_descriptor[DDLA_LLD_] = 1;
+            swap_a = static_cast<T *>(kernel_);
+        }
+        plapiv_impl::plapiv_run<B, T>(h_, 'B', 'C', n_, n_, swap_a, swap_descriptor, pivots_, d_,
+                                     kernel_, kernel_bytes_);
+    }
+
+private:
+    void solve_strip(const Strip &strip, T *partial, bool reduce_update)
+    {
+        T *diagonal = nullptr;
+        T *near = nullptr;
+        if (h_->mypcol_ == strip.owner_col)
+        {
+            char *temporary = static_cast<char *>(kernel_);
+            // The partial update must survive packing until its row reduction.
+            if (strip.block_end < n_ && reduce_update)
+                temporary += detail::padded_bytes<T>(strip.partial_count);
+            diagonal = detail::take<T>(temporary, std::size_t(strip.width) * strip.width);
+            near = detail::take<T>(temporary,
+                std::size_t(strip.block_end - strip.first - strip.width) * strip.width);
+            assert(std::size_t(temporary - static_cast<char *>(kernel_)) <= kernel_bytes_);
+        }
+        finish_strip<B>(h_, n_, a_, d_, strip, saved_, diagonal, near, partial, reduce_update);
+    }
+};
+
+template <DdlaBackend B, class T>
 void execute(const DdlaHandle_t &h, Pivoting pivoting, int n, T *a, const int *d, const int *pivots,
              int &info, const Workspace &work, void *backend_work, std::size_t backend_bytes,
              void *host_work, std::size_t host_bytes)
 {
-    const std::size_t saved_bytes = detail::padded_bytes<T>(work.saved_count);
-    assert(saved_bytes <= backend_bytes);
-    T *saved = work.saved_count ? static_cast<T *>(backend_work) : nullptr;
-    void *kernel = saved_bytes ? static_cast<char *>(backend_work) + saved_bytes : backend_work;
-    const std::size_t kernel_bytes = backend_bytes - saved_bytes;
-    const std::size_t pivot_bytes = detail::padded_bytes<int>(work.pivot_count);
-    assert(pivot_bytes <= host_bytes);
-    int *control = work.pivot_count ? static_cast<int *>(host_work) : nullptr;
-    void *kernel_host = pivot_bytes ? static_cast<char *>(host_work) + pivot_bytes : host_work;
-    const std::size_t kernel_host_bytes = host_bytes - pivot_bytes;
-    const bool checked_nonsingular = pivoting != Pivoting::None;
-    if (checked_nonsingular)
-    {
-        // GETRF may stop at a singular pivot and leave its pivot suffix
-        // unwritten. Detect that condition before reading any pivot entries.
-        info = inverse_impl::first_zero_diagonal<B, T>(h, n, a, d, static_cast<T *>(kernel_host));
-        if (info != 0)
-            return;
-    }
-    collect_pivots<B>(h, pivoting, n, d, pivots, control, static_cast<int *>(kernel_host));
-    ptrtri_impl::ptrtri_run<B, T>(h, 'U', 'N', n, a, d, info, kernel, kernel_bytes, kernel_host,
-                                  kernel_host_bytes, checked_nonsingular);
+    LuInverse<B, T> inverse(h, n, a, d, work, backend_work, backend_bytes, host_work, host_bytes);
+    inverse.invert_upper_factor(pivoting, pivots, info);
     if (info != 0)
         return;
-    const int rows = num_loc(n, d[DDLA_MB_], h->myprow_, d[DDLA_RSRC_], h->nprows_);
-    const bool reduce_update = h->nprocs > 1 && !work.short_update;
-    for (const auto &s : work.strips)
-    {
-        save_lower_strip<B>(h, n, a, d, s, saved, static_cast<T *>(kernel));
-        T *partial = compute_far_update<B>(h, n, a, d, s, work.short_update, saved,
-                                           kernel, kernel_bytes, kernel_host, kernel_host_bytes);
-        T *diagonal = nullptr;
-        T *near = nullptr;
-        if (h->mypcol_ == s.owner_col)
-        {
-            char *temporary = static_cast<char *>(kernel);
-            if (s.block_end < n && reduce_update)
-                temporary += detail::padded_bytes<T>(s.partial_count);
-            diagonal = detail::take<T>(temporary, std::size_t(s.width) * s.width);
-            near = detail::take<T>(temporary,
-                std::size_t(s.block_end - s.first - s.width) * s.width);
-            assert(std::size_t(temporary - static_cast<char *>(kernel)) <= kernel_bytes);
-        }
-        finish_strip<B>(h, n, a, d, s, saved, diagonal, near, partial, reduce_update);
-    }
-    if (pivoting != Pivoting::None && n > 1)
-    {
-        if (h->npcols_ == 1)
-        {
-            // Every process row already received these pivots while validating
-            // the factor. All columns are local, so no per-pivot broadcast is
-            // needed to apply the same backward swaps to each row partition.
-            local_column_pivots<B>(h, n, a, d, control);
-        }
-        else
-        {
-            int swap_descriptor[DDLA_DLEN_];
-            std::copy(d, d + DDLA_DLEN_, swap_descriptor);
-            T *swap_a = a;
-            if (rows == 0)
-            {
-                // Raw PLAPIV still forms column pointers for zero-length swaps.
-                // A compact dummy view keeps that arithmetic valid for null
-                // empty-rank matrix pointers without touching the parent matrix.
-                swap_descriptor[DDLA_LLD_] = 1;
-                swap_a = static_cast<T *>(kernel);
-            }
-            plapiv_impl::plapiv_run<B, T>(h, 'B', 'C', n, n, swap_a, swap_descriptor, control, d,
-                                          kernel, kernel_bytes);
-        }
-    }
+
+    inverse.solve_with_lower_factor();
+    // P*A = L*U, so the final inverse is (U^{-1}*L^{-1})*P.
+    inverse.apply_backward_column_swaps(pivoting);
     inverse_impl::local<B>(h, "pgetri completion", [] {});
 }
 

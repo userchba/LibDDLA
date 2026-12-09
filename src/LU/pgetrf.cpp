@@ -22,6 +22,127 @@ namespace ddla{
 
 namespace lu_impl {
 
+namespace {
+
+struct LuGeometry {
+    const int m, n, ia, ja, nb;
+    const int nprows, npcols, myprow, mypcol, row_source, col_source;
+    const int row_end, col_end, local_rows, local_cols;
+
+    LuGeometry(const DdlaHandle_t& h, int rows, int cols, int first_row, int first_col, const int* desc)
+        : m(rows), n(cols), ia(first_row), ja(first_col), nb(desc[DDLA_MB_]),
+          nprows(h->nprows_), npcols(h->npcols_), myprow(h->myprow_), mypcol(h->mypcol_),
+          row_source(desc[DDLA_RSRC_]), col_source(desc[DDLA_CSRC_]),
+          row_end(row_count(ia - 1 + m)), col_end(col_count(ja - 1 + n)),
+          local_rows(row_end - row_count(ia - 1)), local_cols(col_end - col_count(ja - 1))
+    {}
+
+    int row_count(int end) const { return num_loc(end, nb, myprow, row_source, nprows); }
+    int col_count(int end) const { return num_loc(end, nb, mypcol, col_source, npcols); }
+    int diagonal_length() const { return std::min(m, n); }
+    int width_at(int offset) const { return panel_width(nb, ia - 1, ja - 1, m, n, offset); }
+    std::size_t lower_elements() const { return std::size_t(local_rows) * nb; }
+    std::size_t diagonal_or_upper_elements() const { return std::size_t(nb) * std::max(nb, local_cols); }
+};
+
+struct LuUpdate {
+    int width;
+    int diagonal_row, diagonal_col, row_root, col_root;
+    int row_after, col_after, trailing_rows, trailing_cols;
+};
+
+template <DdlaBackend Backend, typename T>
+class DistributedLu {
+    const DdlaHandle_t h_;
+    const LuGeometry& g_;
+    T* const a_;
+    const int* const desc_;
+    const int ld_;
+    void* const backend_work_;
+    const std::size_t backend_bytes_;
+    void* const host_work_;
+    const std::size_t host_bytes_;
+    T* lower_;
+    T* diagonal_or_upper_;
+
+public:
+    DistributedLu(const DdlaHandle_t& h, const LuGeometry& geometry, T* a, const int* desc,
+        void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+        : h_(h), g_(geometry), a_(a), desc_(desc), ld_(desc[DDLA_LLD_]),
+          backend_work_(backend_work), backend_bytes_(backend_bytes),
+          host_work_(host_work), host_bytes_(host_bytes)
+    {
+        char* work = static_cast<char*>(backend_work_);
+        lower_ = detail::take<T>(work, g_.lower_elements());
+        diagonal_or_upper_ = detail::take<T>(work, g_.diagonal_or_upper_elements());
+        assert(std::size_t(work - static_cast<char*>(backend_work_)) <= backend_bytes_);
+    }
+
+    void factor_panel(bool gather, int offset, int width, int* pivots, int& info)
+    {
+        // PGETF2 uses the entire arena before the L and U views are populated.
+        pgetf2_run<Backend, T>(h_, gather, g_.m - offset, g_.n - offset, width,
+            a_, g_.ia + offset, g_.ja + offset, desc_, pivots, info, g_.ja,
+            backend_work_, backend_bytes_, host_work_, host_bytes_);
+    }
+
+    LuUpdate update_geometry(int offset, int width) const
+    {
+        const int row = g_.ia - 1 + offset, col = g_.ja - 1 + offset;
+        const int row_after = g_.row_count(row + width), col_after = g_.col_count(col + width);
+        return {width, indx_g2l_r(desc_, h_, row), indx_g2l_c(desc_, h_, col),
+            indxg2p(row, g_.nb, g_.row_source, g_.nprows),
+            indxg2p(col, g_.nb, g_.col_source, g_.npcols),
+            row_after, col_after, g_.row_end - row_after, g_.col_end - col_after};
+    }
+
+    void broadcast_lower_panel(const LuUpdate& p)
+    {
+        if (p.diagonal_col >= 0) {
+            if (p.diagonal_row >= 0)
+                DDLA_CHECK(ddlaMemcpy2D(h_, diagonal_or_upper_, std::size_t(p.width) * sizeof(T),
+                    a_ + p.diagonal_row + std::size_t(p.diagonal_col) * ld_, std::size_t(ld_) * sizeof(T),
+                    std::size_t(p.width) * sizeof(T), p.width));
+            if (p.trailing_rows > 0)
+                DDLA_CHECK(ddlaMemcpy2D(h_, lower_, std::size_t(p.trailing_rows) * sizeof(T),
+                    a_ + p.row_after + std::size_t(p.diagonal_col) * ld_, std::size_t(ld_) * sizeof(T),
+                    std::size_t(p.trailing_rows) * sizeof(T), p.width));
+        }
+        if (p.trailing_rows > 0)
+            commBcast<Backend>(h_, CommScope::Row, lower_, std::size_t(p.trailing_rows) * p.width, p.col_root);
+        if (p.diagonal_row >= 0)
+            commBcast<Backend>(h_, CommScope::Row, diagonal_or_upper_, std::size_t(p.width) * p.width, p.col_root);
+    }
+
+    void solve_upper_panel(const LuUpdate& p)
+    {
+        if (p.diagonal_row < 0 || p.trailing_cols <= 0) return;
+        T* const upper = a_ + p.diagonal_row + std::size_t(p.col_after) * ld_;
+        blas_impl::trsm_run<Backend, T>(h_, 'L', 'L', 'N', 'U', p.width, p.trailing_cols, T(1),
+            diagonal_or_upper_, p.width, upper, ld_);
+        // The upper panel reuses the diagonal block's buffer after TRSM.
+        DDLA_CHECK(ddlaMemcpy2D(h_, diagonal_or_upper_, std::size_t(p.width) * sizeof(T),
+            upper, std::size_t(ld_) * sizeof(T), std::size_t(p.width) * sizeof(T), p.trailing_cols));
+    }
+
+    void broadcast_upper_panel(const LuUpdate& p)
+    {
+        if (p.trailing_cols > 0)
+            commBcast<Backend>(h_, CommScope::Col, diagonal_or_upper_,
+                std::size_t(p.width) * p.trailing_cols, p.row_root);
+    }
+
+    void update_trailing_matrix(const LuUpdate& p)
+    {
+        if (p.trailing_rows > 0 && p.trailing_cols > 0)
+            blas_impl::gemm_run<Backend, T>(h_, 'N', 'N', p.trailing_rows, p.trailing_cols, p.width,
+                -1.0, lower_, p.trailing_rows, diagonal_or_upper_, p.width, 1.0,
+                a_ + p.row_after + std::size_t(p.col_after) * ld_, ld_);
+    }
+};
+
+} // namespace
+
 // Component 1.
 template <DdlaBackend Backend>
 bool pgetrf_check(const DdlaHandle_t& handle, int m, int n, const void* A, int ia, int ja,
@@ -56,19 +177,11 @@ void pgetrf_workspace_size(const DdlaHandle_t& handle, bool gather, int m, int n
             *backend_bytes += detail::padded_bytes<int>(1);
         return;
     }
-    int nprows, npcols, myprow, mypcol;
-    ddlaGetGridDims(handle, nprows, npcols);
-    ddlaGetGridCoords(handle, myprow, mypcol);
-    const int nb = desc[DDLA_MB_];
-    const int row0 = ia - 1, col0 = ja - 1;
-    const int local_rows = num_loc(row0 + m, nb, myprow, desc[DDLA_RSRC_], nprows)
-                         - num_loc(row0, nb, myprow, desc[DDLA_RSRC_], nprows);
-    const int local_cols = num_loc(col0 + n, nb, mypcol, desc[DDLA_CSRC_], npcols)
-                         - num_loc(col0, nb, mypcol, desc[DDLA_CSRC_], npcols);
-    std::size_t backend = detail::padded_bytes<T>(std::size_t(local_rows)*nb)
-                        + detail::padded_bytes<T>(std::size_t(nb)*std::max(nb, local_cols));
-    for (int k = 0; k < std::min(m,n); ) {
-        const int b = panel_width(nb, row0, col0, m, n, k);
+    const LuGeometry geometry(handle, m, n, ia, ja, desc);
+    std::size_t backend = detail::padded_bytes<T>(geometry.lower_elements())
+                        + detail::padded_bytes<T>(geometry.diagonal_or_upper_elements());
+    for (int k = 0; k < geometry.diagonal_length(); ) {
+        const int b = geometry.width_at(k);
         std::size_t panel_backend = 0, panel_host = 0;
         pgetf2_workspace_size<T>(handle, gather, m-k, n-k, b, A, ia+k, ja+k, desc, ja, &panel_backend, &panel_host);
         backend = std::max(backend, panel_backend);
@@ -117,66 +230,23 @@ void pgetrf_run(const DdlaHandle_t& handle, bool gather, int m, int n, T* A, int
             }
             return;
         }
-        int nprows, npcols, myprow, mypcol;
-        ddlaGetGridDims(handle, nprows, npcols);
-        ddlaGetGridCoords(handle, myprow, mypcol);
-        const int nb = desc[DDLA_MB_], ld = desc[DDLA_LLD_];
-        const int row0 = ia - 1, col0 = ja - 1;
-        const int row_end = num_loc(row0 + m, nb, myprow, desc[DDLA_RSRC_], nprows);
-        const int col_end = num_loc(col0 + n, nb, mypcol, desc[DDLA_CSRC_], npcols);
-        const int local_rows = row_end - num_loc(row0, nb, myprow, desc[DDLA_RSRC_], nprows);
-        const int local_cols = col_end - num_loc(col0, nb, mypcol, desc[DDLA_CSRC_], npcols);
-
-        // The scratch, in the order pgetrf_workspace_size counts it; the panel calls use the whole region.
-        char* w = static_cast<char*>(backend_work);
-        T* const temp_L = detail::take<T>(w, std::size_t(local_rows)*nb);
-        T* const temp_block = detail::take<T>(w, std::size_t(nb)*std::max(nb, local_cols));
-        T* const temp_U = temp_block;
-        assert(std::size_t(w - static_cast<char*>(backend_work)) <= backend_bytes);
-
-        for (int k = 0; k < std::min(m,n); ) {
-            const int r = row0 + k, c = col0 + k;
-            // Independent offsets can reach row and column block boundaries at
-            // different steps. Each diagonal block must fit both distributions.
-            const int b = panel_width(nb, row0, col0, m, n, k);
-            const int il = indx_g2l_r(desc, handle, r), jl = indx_g2l_c(desc, handle, c);
-            const int pr = indxg2p(r, nb, desc[DDLA_RSRC_], nprows);
-            const int pc = indxg2p(c, nb, desc[DDLA_CSRC_], npcols);
-
-            pgetf2_run<Backend,T>(handle, gather, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, ja,
-                                  backend_work, backend_bytes, host_work, host_bytes);
-            if (info != 0) { if (info > 0) info += k; break; }
-
-            const int row_after = num_loc(r+b, nb, myprow, desc[DDLA_RSRC_], nprows);
-            const int col_after = num_loc(c+b, nb, mypcol, desc[DDLA_CSRC_], npcols);
-            if (jl >= 0) {
-                if (il >= 0)
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_block, std::size_t(b)*sizeof(T),
-                        A+il+std::size_t(jl)*ld, std::size_t(ld)*sizeof(T), std::size_t(b)*sizeof(T), b));
-                if (row_after < row_end)
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_L, std::size_t(row_end-row_after)*sizeof(T),
-                        A+row_after+std::size_t(jl)*ld, std::size_t(ld)*sizeof(T),
-                        std::size_t(row_end-row_after)*sizeof(T), b));
+        const LuGeometry geometry(handle, m, n, ia, ja, desc);
+        DistributedLu<Backend, T> lu(handle, geometry, A, desc,
+            backend_work, backend_bytes, host_work, host_bytes);
+        for (int k = 0; k < geometry.diagonal_length(); ) {
+            const int width = geometry.width_at(k);
+            lu.factor_panel(gather, k, width, ipiv, info);
+            if (info != 0) {
+                if (info > 0) info += k;
+                break;
             }
-            if (row_after < row_end)
-                commBcast<Backend>(handle, CommScope::Row, temp_L, std::size_t(row_end-row_after)*b, pc);
-            if (il >= 0) {
-                commBcast<Backend>(handle, CommScope::Row, temp_block, std::size_t(b)*b, pc);
-                if (col_after < col_end) {
-                    blas_impl::trsm_run<Backend,T>(handle, 'L', 'L', 'N', 'U', b, col_end-col_after, T(1),
-                        temp_block, b, A+il+std::size_t(col_after)*ld, ld);
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_U, std::size_t(b)*sizeof(T),
-                        A+il+std::size_t(col_after)*ld, std::size_t(ld)*sizeof(T),
-                        std::size_t(b)*sizeof(T), col_end-col_after));
-                }
-            }
-            if (col_after < col_end)
-                commBcast<Backend>(handle, CommScope::Col, temp_U, std::size_t(b)*(col_end-col_after), pr);
-            if (row_after < row_end && col_after < col_end)
-                blas_impl::gemm_run<Backend,T>(handle, 'N', 'N', row_end-row_after, col_end-col_after, b,
-                    -1.0, temp_L, row_end-row_after, temp_U, b, 1.0,
-                    A+row_after+std::size_t(col_after)*ld, ld);
-            k += b;
+
+            const auto panel = lu.update_geometry(k, width);
+            lu.broadcast_lower_panel(panel);
+            lu.solve_upper_panel(panel);
+            lu.broadcast_upper_panel(panel);
+            lu.update_trailing_matrix(panel);
+            k += width;
         }
         DDLA_CHECK(ddlaSynchronize(handle));
     } catch (...) {

@@ -89,84 +89,156 @@ void lu_impl::inplace_workspace_size(const DdlaHandle_t& h, int swap_count, std:
 #endif
 }
 
+namespace {
+
+struct PivotColumn {
+    int global_row, local_row, local_col, owner_row, trailing_cols;
+};
+
+template <typename T>
+struct SelectedPivot {
+    int global_row = 0;
+    T value{};
+};
+
+template <DdlaBackend Backend, typename T>
+class InplaceLuPanel {
+    const DdlaHandle_t h_;
+    T* const a_;
+    const int* const desc_;
+    const int width_, nb_, ld_, row0_, row_end_, swap_begin_, swap_count_, local_col_, owner_col_;
+    T* temp_;
+    T* peer_;
+    void* pivot_workspace_;
+
+    int local_row_count(int end) const
+    {
+        return num_loc(end, nb_, h_->myprow_, desc_[DDLA_RSRC_], h_->nprows_);
+    }
+
+    int local_col_count(int end) const
+    {
+        return num_loc(end, nb_, h_->mypcol_, desc_[DDLA_CSRC_], h_->npcols_);
+    }
+
+    int row_owner(int row) const
+    {
+        return indxg2p(row, nb_, desc_[DDLA_RSRC_], h_->nprows_);
+    }
+
+public:
+    InplaceLuPanel(const DdlaHandle_t& h, int m, int n, int width, T* a, int ia, int ja, const int* desc,
+        int swap_ja, void* backend_work, [[maybe_unused]] std::size_t backend_bytes)
+        : h_(h), a_(a), desc_(desc), width_(width), nb_(desc[DDLA_MB_]), ld_(desc[DDLA_LLD_]), row0_(ia - 1),
+          row_end_(local_row_count(row0_ + m)), swap_begin_(local_col_count(swap_ja - 1)),
+          swap_count_(local_col_count(ja - 1 + n) - swap_begin_),
+          local_col_(indx_g2l_c(desc_, h_, ja - 1)),
+          owner_col_(indxg2p(ja - 1, nb_, desc_[DDLA_CSRC_], h_->npcols_))
+    {
+        assert(width_ <= std::min({m, n, nb_ - (ja - 1) % nb_}));
+        assert(width_ <= detail::kLuPivotBatch);
+        // Match inplace_workspace_size: swap buffers, then the pivot search result.
+        char* work = static_cast<char*>(backend_work);
+        const std::size_t swap_elements = std::max(1, swap_count_);
+        temp_ = detail::take<T>(work, swap_elements);
+        peer_ = detail::take<T>(work, swap_elements);
+        pivot_workspace_ = work;
+        assert(std::size_t(work - static_cast<char*>(backend_work)) <= backend_bytes);
+        assert(!owns_panel_column() || std::size_t(width_) <= swap_elements);
+    }
+
+    bool owns_panel_column() const { return local_col_ >= 0; }
+
+    PivotColumn column_at(int offset) const
+    {
+        const int row = row0_ + offset;
+        return {row, local_row_count(row), local_col_ + offset, row_owner(row), width_ - offset - 1};
+    }
+
+    SelectedPivot<T> select_pivot(const PivotColumn& column)
+    {
+        SelectedPivot<T> pivot;
+        std::array<unsigned char, sizeof(int) + sizeof(T)> message{};
+        if (owns_panel_column()) {
+            MaxLoc local{-1.0, -1}, global{-1.0, -1};
+            T local_value{};
+            if (column.local_row < row_end_) {
+                int index = 0;
+                find_local_pivot<Backend, T>(h_, a_ + column.local_row + std::size_t(column.local_col) * ld_,
+                    row_end_ - column.local_row, pivot_workspace_, local.value, index, local_value);
+                local.index = indx_l2g_r(desc_, h_, column.local_row + index);
+            }
+            MPI_CHECK(MPI_Allreduce(&local, &global, 1, MPI_DOUBLE_INT, MPI_MAXLOC, h_->col_comm));
+            pivot.global_row = global.index;
+            const int winner = row_owner(global.index);
+            if (h_->myprow_ == winner) pivot.value = local_value;
+            MPI_CHECK(MPI_Bcast(&pivot.value, static_cast<int>(sizeof(T)), MPI_BYTE, winner, h_->col_comm));
+            std::memcpy(message.data(), &pivot.global_row, sizeof(int));
+            std::memcpy(message.data() + sizeof(int), &pivot.value, sizeof(T));
+        }
+        // Share the selected row and value across every process row.
+        MPI_CHECK(MPI_Bcast(message.data(), static_cast<int>(message.size()), MPI_BYTE, owner_col_, h_->row_comm));
+        std::memcpy(&pivot.global_row, message.data(), sizeof(int));
+        std::memcpy(&pivot.value, message.data() + sizeof(int), sizeof(T));
+        return pivot;
+    }
+
+    void swap_pivot_row(const PivotColumn& column, int pivot_row)
+    {
+        if (swap_count_ > 0)
+            detail::swap_rows<Backend, T>(h_, a_, desc_, column.global_row, swap_begin_,
+                a_, desc_, pivot_row, swap_begin_, swap_count_, temp_, peer_);
+    }
+
+    void broadcast_pivot_row(const PivotColumn& column)
+    {
+        if (column.trailing_cols == 0) return;
+        // The pivot row reuses the swap buffer after the exchange.
+        if (h_->myprow_ == column.owner_row)
+            DDLA_CHECK(ddlaMemcpy2D(h_, temp_, sizeof(T),
+                a_ + column.local_row + std::size_t(column.local_col + 1) * ld_,
+                std::size_t(ld_) * sizeof(T), sizeof(T), column.trailing_cols));
+        commBcast<Backend>(h_, CommScope::Col, temp_, std::size_t(column.trailing_cols), column.owner_row);
+    }
+
+    void rscl_update(const PivotColumn& column, const T& pivot)
+    {
+        const int row_after = column.local_row + (h_->myprow_ == column.owner_row);
+        if (row_after < row_end_) {
+            T* const multipliers = a_ + row_after + std::size_t(column.local_col) * ld_;
+            divide_update<Backend, T>(h_, row_end_ - row_after, column.trailing_cols, pivot,
+                multipliers, temp_, column.trailing_cols > 0 ? multipliers + ld_ : multipliers, ld_);
+        }
+    }
+};
+
+} // namespace
+
 template <DdlaBackend Backend, typename T>
 void lu_impl::factor_inplace(const DdlaHandle_t& h, int m, int n, int width, T* A,
                              int ia, int ja, const int* desc, int* ipiv, int& info, int swap_ja,
-                             void* backend_work, [[maybe_unused]] std::size_t backend_bytes)
+                             void* backend_work, std::size_t backend_bytes)
 {
     info = 0;
     if (width == 0) return;
-    int nprows, npcols, myprow, mypcol;
-    ddlaGetGridDims(h, nprows, npcols);
-    ddlaGetGridCoords(h, myprow, mypcol);
-    const int nb = desc[DDLA_MB_], ld = desc[DDLA_LLD_];
-    const int row0 = ia-1, col0 = ja-1;
-    assert(width <= std::min({m,n,nb-col0%nb}));
-    const int row_end = num_loc(row0+m, nb, myprow, desc[DDLA_RSRC_], nprows);
-    const int swap_begin = num_loc(swap_ja-1, nb, mypcol, desc[DDLA_CSRC_], npcols);
-    const int swap_end = num_loc(col0+n, nb, mypcol, desc[DDLA_CSRC_], npcols);
-    const int swap_count = swap_end-swap_begin;
-    const int jl = indx_g2l_c(desc,h,col0);
-    const int owner_col = indxg2p(col0,nb,desc[DDLA_CSRC_],npcols);
-    // The scratch, in the order inplace_workspace_size counts it: the swap row segments (temp also carries the row
-    // of U broadcast below, at most width - 1 <= swap_count entries on the ranks of the panel's process column),
-    // then the pivot search's result slot, the rest.
-    char* w = static_cast<char*>(backend_work);
-    T* const temp = detail::take<T>(w, std::size_t(std::max(1,swap_count)));
-    T* const peer = detail::take<T>(w, std::size_t(std::max(1,swap_count)));
-    void* const pivot_workspace = w;
-    assert(std::size_t(w-static_cast<char*>(backend_work)) <= backend_bytes);
-    assert(jl < 0 || width <= std::max(1,swap_count));
-    assert(width <= detail::kLuPivotBatch);
+    InplaceLuPanel<Backend, T> panel(h, m, n, width, A, ia, ja, desc, swap_ja, backend_work, backend_bytes);
+
     std::array<int, detail::kLuPivotBatch> selected{};
-    for (int k=0; k<width; ++k) {
-        const int owner_row = indxg2p(row0+k,nb,desc[DDLA_RSRC_],nprows);
-        const int i = num_loc(row0+k,nb,myprow,desc[DDLA_RSRC_],nprows);
-        const int j = jl >= 0 ? jl+k : 0;
-        int max_row = 0;
-        T max_value{};
-        std::array<unsigned char, sizeof(int) + sizeof(T)> pivot_message{};
-        if (jl >= 0) {
-            MaxLoc local{-1.0,-1}, global{-1.0,-1};
-            T local_value{};
-            if (i < row_end) {
-                int index = 0;
-                find_local_pivot<Backend,T>(h,A+i+std::size_t(j)*ld,row_end-i,
-                    pivot_workspace,local.value,index,local_value);
-                local.index = indx_l2g_r(desc,h,i+index);
-            }
-            MPI_CHECK(MPI_Allreduce(&local,&global,1,MPI_DOUBLE_INT,MPI_MAXLOC,h->col_comm));
-            max_row = global.index;
-            const int max_prow = indxg2p(global.index,nb,desc[DDLA_RSRC_],nprows);
-            if (myprow == max_prow) max_value = local_value;
-            MPI_CHECK(MPI_Bcast(&max_value,static_cast<int>(sizeof(T)),MPI_BYTE,max_prow,h->col_comm));
-            std::memcpy(pivot_message.data(), &max_row, sizeof(max_row));
-            std::memcpy(pivot_message.data() + sizeof(max_row), &max_value, sizeof(max_value));
+    for (int k = 0; k < width; ++k) {
+        const PivotColumn column = panel.column_at(k);
+        const auto pivot = panel.select_pivot(column);
+        selected[k] = pivot.global_row + 1;
+        panel.swap_pivot_row(column, pivot.global_row);
+        if (std::abs(pivot.value) == 0.0) {
+            info = k + 1;
+            break;
         }
-        MPI_CHECK(MPI_Bcast(pivot_message.data(),static_cast<int>(pivot_message.size()),MPI_BYTE,owner_col,h->row_comm));
-        std::memcpy(&max_row, pivot_message.data(), sizeof(max_row));
-        std::memcpy(&max_value, pivot_message.data() + sizeof(max_row), sizeof(max_value));
-        selected[k] = max_row + 1;
-        if (swap_count > 0)
-            detail::swap_rows<Backend,T>(h, A, desc, row0+k, swap_begin,
-                                         A, desc, max_row, swap_begin,
-                                         swap_count, temp, peer);
-        if (std::abs(max_value) == 0.0) { info=k+1; break; }
-        if (jl >= 0) {
-            const int columns = width-k-1;
-            if (myprow == owner_row && columns > 0)
-                DDLA_CHECK(ddlaMemcpy2D(h,temp,sizeof(T),A+i+std::size_t(j+1)*ld,
-                    std::size_t(ld)*sizeof(T),sizeof(T),columns));
-            if (columns > 0) commBcast<Backend>(h,CommScope::Col,temp,std::size_t(columns),owner_row);
-            const int row_after = myprow == owner_row ? i+1 : i;
-            if (row_after < row_end) {
-                T* column = A+row_after+std::size_t(j)*ld;
-                divide_update<Backend,T>(h,row_end-row_after,columns,max_value,
-                    column,temp,columns > 0 ? column+ld : column,ld);
-            }
+        if (panel.owns_panel_column()) {
+            panel.broadcast_pivot_row(column);
+            panel.rscl_update(column, pivot.value);
         }
     }
-    const int first = indx_g2l_r(desc, h, row0);
+    const int first = indx_g2l_r(desc, h, ia - 1);
     if (first >= 0)
         store_pivots<Backend>(h, info > 0 ? info : width, selected.data(), ipiv + first);
     if (info != 0) DDLA_CHECK(ddlaSynchronize(h));
@@ -214,13 +286,101 @@ void pgetf2_workspace_size(const DdlaHandle_t& handle, bool gather, int m, int n
     *backend_bytes = std::max(detail::padded_bytes<T>(std::size_t(width)*inner_width(nb)), method);
 }
 
-// Component 3: the blocked width factorization.  It dispatches each inner subpanel to panel_gather (gather) or
-// factor_inplace (in place) according to the agreed selector, with BLAS-3 trsm/bcast/gemm updates of the remaining
-// panel columns in between.  The subpanel width min(32, nb/2) bounds the root's serial work in the gather mode; a
-// panel no wider than that degenerates to a single subpanel with no inner update.  The nb row-boundary term keeps
-// every subpanel's diagonal block inside one process row so the trsm below holds it on a single rank.  swap_ja
-// retains the first selected column of the enclosing call: a driver that factors later block columns still pivots
-// the preceding L columns.  No validation, no environment reads, no allocation.
+namespace {
+
+struct SubpanelUpdate {
+    int width;
+    int diagonal_row, diagonal_col, row_root;
+    int row_after, col_after, remaining_rows, remaining_cols;
+};
+
+template <DdlaBackend Backend, typename T>
+class BlockedLuPanel {
+    const DdlaHandle_t h_;
+    const bool gather_;
+    const int m_, n_, width_, ia_, ja_, nb_, ld_;
+    T* const a_;
+    const int* const desc_;
+    int* const pivots_;
+    const int swap_ja_, row_end_, local_panel_col_;
+    T* const work_;
+    const std::size_t backend_bytes_;
+    void* const host_work_;
+    const std::size_t host_bytes_;
+
+    int row_count(int end) const
+    {
+        return num_loc(end, nb_, h_->myprow_, desc_[DDLA_RSRC_], h_->nprows_);
+    }
+
+public:
+    BlockedLuPanel(const DdlaHandle_t& handle, bool gather, int m, int n, int width, T* a,
+        int ia, int ja, const int* desc, int* pivots, int swap_ja,
+        void* backend_work, std::size_t backend_bytes, void* host_work, std::size_t host_bytes)
+        : h_(handle), gather_(gather), m_(m), n_(n), width_(width), ia_(ia), ja_(ja),
+          nb_(desc[DDLA_MB_]), ld_(desc[DDLA_LLD_]), a_(a), desc_(desc), pivots_(pivots),
+          swap_ja_(swap_ja), row_end_(row_count(ia_ - 1 + m_)),
+          local_panel_col_(indx_g2l_c(desc_, h_, ja_ - 1)), work_(static_cast<T*>(backend_work)),
+          backend_bytes_(backend_bytes), host_work_(host_work), host_bytes_(host_bytes)
+    {
+        assert(std::size_t(width_) * inner_width(nb_) * sizeof(T) <= backend_bytes_);
+    }
+
+    int width_at(int offset) const { return subpanel_width(nb_, ia_ - 1, width_, offset); }
+
+    void factor_subpanel(int offset, int width, int& info)
+    {
+        // Swaps still apply from the first column of the enclosing factorization.
+        if (gather_)
+            factor_subpanel_via_gather<Backend, T>(h_, m_ - offset, n_ - offset, width, a_, ia_ + offset,
+                ja_ + offset, desc_, pivots_, info, swap_ja_, work_, backend_bytes_, host_work_, host_bytes_);
+        else
+            factor_inplace<Backend, T>(h_, m_ - offset, n_ - offset, width, a_, ia_ + offset,
+                ja_ + offset, desc_, pivots_, info, swap_ja_, work_, backend_bytes_);
+    }
+
+    bool has_remaining_columns(int next) const { return local_panel_col_ >= 0 && next < width_; }
+
+    SubpanelUpdate update_geometry(int offset, int width) const
+    {
+        const int row = ia_ - 1 + offset;
+        const int row_after = row_count(row + width);
+        // The entire panel fits within one descriptor column block.
+        const int local_col = local_panel_col_ + offset;
+        return {width, indx_g2l_r(desc_, h_, row), local_col,
+            indxg2p(row, nb_, desc_[DDLA_RSRC_], h_->nprows_),
+            row_after, local_col + width, row_end_ - row_after, width_ - offset - width};
+    }
+
+    void solve_upper_rows(const SubpanelUpdate& step)
+    {
+        if (step.diagonal_row < 0) return;
+        T* const upper = a_ + step.diagonal_row + std::size_t(step.col_after) * ld_;
+        blas_impl::trsm_run<Backend, T>(h_, 'L', 'L', 'N', 'U', step.width, step.remaining_cols, T(1),
+            a_ + step.diagonal_row + std::size_t(step.diagonal_col) * ld_, ld_, upper, ld_);
+        // U reuses the factorization's scratch at the start of the same arena.
+        DDLA_CHECK(ddlaMemcpy2D(h_, work_, std::size_t(step.width) * sizeof(T),
+            upper, std::size_t(ld_) * sizeof(T), std::size_t(step.width) * sizeof(T), step.remaining_cols));
+    }
+
+    void broadcast_upper_rows(const SubpanelUpdate& step)
+    {
+        commBcast<Backend>(h_, CommScope::Col, work_,
+            std::size_t(step.width) * step.remaining_cols, step.row_root);
+    }
+
+    void update_remaining_columns(const SubpanelUpdate& step)
+    {
+        if (step.remaining_rows <= 0) return;
+        blas_impl::gemm_run<Backend, T>(h_, 'N', 'N', step.remaining_rows, step.remaining_cols, step.width,
+            -1.0, a_ + step.row_after + std::size_t(step.diagonal_col) * ld_, ld_, work_, step.width,
+            1.0, a_ + step.row_after + std::size_t(step.col_after) * ld_, ld_);
+    }
+};
+
+} // namespace
+
+// Component 3: factor each subpanel, then update the remaining panel columns with BLAS-3.
 template <DdlaBackend Backend, typename T>
 void pgetf2_run(const DdlaHandle_t& handle, bool gather, int m, int n, int width, T* A, int ia, int ja,
                 const int* desc, int* ipiv, int& info, int swap_ja,
@@ -229,48 +389,21 @@ void pgetf2_run(const DdlaHandle_t& handle, bool gather, int m, int n, int width
     try {
         info = 0;
         if (width == 0) return;
-        int nprows, npcols, myprow, mypcol;
-        ddlaGetGridDims(handle, nprows, npcols);
-        ddlaGetGridCoords(handle, myprow, mypcol);
-        const int nb = desc[DDLA_MB_], ld = desc[DDLA_LLD_];
-        const int row0 = ia-1, col0 = ja-1;
-        const int row_end = num_loc(row0+m, nb, myprow, desc[DDLA_RSRC_], nprows);
-        const int col_end = num_loc(col0+width, nb, mypcol, desc[DDLA_CSRC_], npcols);
-        const int panel_col = indx_g2l_c(desc, handle, col0);
-        // The row of U starts the region the subpanels' method also starts from (pgetf2_workspace_size).
-        assert(std::size_t(width)*inner_width(nb)*sizeof(T) <= backend_bytes);
-        T* const temp_U = static_cast<T*>(backend_work);
+        BlockedLuPanel<Backend, T> panel(handle, gather, m, n, width, A, ia, ja, desc, ipiv, swap_ja,
+            backend_work, backend_bytes, host_work, host_bytes);
         for (int k = 0; k < width; ) {
-            const int b = subpanel_width(nb, row0, width, k);
-            const int r = row0+k, c = col0+k;
-            const int il = indx_g2l_r(desc, handle, r), jl = indx_g2l_c(desc, handle, c);
-            if (gather)
-                panel_gather<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
-                                        backend_work, backend_bytes, host_work, host_bytes);
-            else
-                factor_inplace<Backend,T>(handle, m-k, n-k, b, A, ia+k, ja+k, desc, ipiv, info, swap_ja,
-                                          backend_work, backend_bytes);
+            const int b = panel.width_at(k);
+            panel.factor_subpanel(k, b, info);
             if (info != 0) {
                 if (info > 0) info += k;
                 return;
             }
-            const int row_after = num_loc(r+b, nb, myprow, desc[DDLA_RSRC_], nprows);
-            const int col_after = num_loc(c+b, nb, mypcol, desc[DDLA_CSRC_], npcols);
-            if (panel_col >= 0 && col_after < col_end) {
-                const int pr = indxg2p(r, nb, desc[DDLA_RSRC_], nprows);
-                if (il >= 0) {
-                    blas_impl::trsm_run<Backend,T>(handle, 'L', 'L', 'N', 'U', b, col_end-col_after, T(1),
-                        A+il+std::size_t(jl)*ld, ld, A+il+std::size_t(col_after)*ld, ld);
-                    DDLA_CHECK(ddlaMemcpy2D(handle, temp_U, std::size_t(b)*sizeof(T),
-                        A+il+std::size_t(col_after)*ld, std::size_t(ld)*sizeof(T),
-                        std::size_t(b)*sizeof(T), col_end-col_after));
-                }
-                commBcast<Backend>(handle, CommScope::Col, temp_U, std::size_t(b)*(col_end-col_after), pr);
+            if (panel.has_remaining_columns(k + b)) {
+                const SubpanelUpdate step = panel.update_geometry(k, b);
+                panel.solve_upper_rows(step);
+                panel.broadcast_upper_rows(step);
+                panel.update_remaining_columns(step);
             }
-            if (panel_col >= 0 && row_after < row_end && col_after < col_end)
-                blas_impl::gemm_run<Backend,T>(handle, 'N', 'N', row_end-row_after, col_end-col_after, b,
-                    -1.0, A+row_after+std::size_t(jl)*ld, ld, temp_U, b, 1.0,
-                    A+row_after+std::size_t(col_after)*ld, ld);
             k += b;
         }
     } catch (...) {
