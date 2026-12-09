@@ -493,6 +493,12 @@ int main(int argc, char **argv)
                             cholesky_case<T>(h, n, block, uplo);
                         }
                     }
+                    // A tall grid bounds the pending row buffer and splits updates
+                    // across batches, including when some process rows own no data.
+                    if (major == 'R' && cols == 1 && rows > 2 && grids.back().second != 1)
+                        for (char uplo : {'L', 'U'})
+                            for (bool unit : {false, true})
+                                triangular_case<T>(h, 257, 192, uplo, unit);
                     exceptional_cases<T>(h);
                     singular_factor_pipeline<T>(h);
                 };
