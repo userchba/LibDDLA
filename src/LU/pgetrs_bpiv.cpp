@@ -3,6 +3,7 @@
 #include <ddla/ddla_vector.h>
 #include "ddla_connector.h"
 #include "ddla_desc.h"
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <vector>
@@ -13,7 +14,6 @@
 #include "plan_util.h"
 #include "lu_panel.h"
 #include "pgetrs_impl.h"
-#include "PBLAS/ptrtrs_impl.h"
 #include "instantiate.h"
 
 namespace ddla {
@@ -45,11 +45,83 @@ void pgetrs_bpiv_workspace_size(const DdlaHandle_t& handle, char side, char tran
     if (n == 0 || nrhs == 0) return;
     const int m_loc_A = num_loc(n, array_descA[DDLA_MB_], handle->myprow_, array_descA[DDLA_RSRC_], handle->nprows_);
     std::size_t solve_host = 0;
-    ptrtrs_impl::ptrtrs_workspace_size<T>(handle, side, trans, side == 'L' ? n : nrhs, side == 'L' ? nrhs : n,
-                                          array_descA, array_descB, backend_bytes, &solve_host);
+    pgetrs_nopiv_workspace_size<T>(handle, side, trans, n, nrhs, array_descA, array_descB,
+        backend_bytes, &solve_host);
     *host_bytes = detail::padded_bytes<int>(std::size_t(m_loc_A)) + detail::padded_bytes<int>(array_descA[DDLA_MB_])
                 + solve_host;
 }
+
+namespace {
+
+template <DdlaBackend Backend, typename T>
+class BlockPivotPermutation {
+    const DdlaHandle_t& h_;
+    const int* const desc_;
+    const int n_;
+    const int nb_;
+    int* const local_pivots_;
+    int* const block_pivots_;
+
+    void broadcast_block_pivots(int k, int width, int owner_row, int owner_col)
+    {
+        if (h_->myprow_ == owner_row && h_->mypcol_ == owner_col) {
+            const int first = indxg2l(k, nb_, h_->nprows_);
+            std::copy_n(local_pivots_ + first, width, block_pivots_);
+        }
+        // The diagonal owner supplies the same pivots for either solve orientation.
+        MPI_CHECK(MPI_Bcast(block_pivots_, width, MPI_INT, h_->rc_to_rank(owner_row, owner_col), h_->comm));
+    }
+
+public:
+    BlockPivotPermutation(const DdlaHandle_t& h, int n, const int* desc, int* local_pivots, int* block_pivots)
+        : h_(h), desc_(desc), n_(n), nb_(desc[DDLA_MB_]), local_pivots_(local_pivots), block_pivots_(block_pivots)
+    {}
+
+    void stage(const int* pivots, int count)
+    {
+        DDLA_CHECK(ddlaMemcpy(h_, local_pivots_, pivots, std::size_t(count) * sizeof(int)));
+        DDLA_CHECK(ddlaSynchronize(h_));
+    }
+
+    void apply_to_rhs(char side, bool forward, int nrhs, T* rhs, const int* desc_rhs)
+    {
+        const bool columns = side == 'R';
+        const int ld = desc_rhs[DDLA_LLD_];
+        const int vector_size = columns
+            ? num_loc(nrhs, desc_rhs[DDLA_MB_], h_->myprow_, desc_rhs[DDLA_RSRC_], h_->nprows_)
+            : num_loc(nrhs, desc_rhs[DDLA_NB_], h_->mypcol_, desc_rhs[DDLA_CSRC_], h_->npcols_);
+        const int pivot_procs = columns ? h_->npcols_ : h_->nprows_;
+        const std::size_t pivot_stride = columns ? ld : 1;
+        const int vector_increment = columns ? 1 : ld;
+        const int step = forward ? 1 : -1;
+
+        for (int k = 0; k < n_; ) {
+            const int width = std::min(nb_, n_ - k);
+            const int owner_row = indxg2p(k, nb_, desc_[DDLA_RSRC_], h_->nprows_);
+            const int owner_col = indxg2p(k, nb_, desc_[DDLA_CSRC_], h_->npcols_);
+            broadcast_block_pivots(k, width, owner_row, owner_col);
+
+            const bool owns_rhs = columns ? h_->mypcol_ == owner_col : h_->myprow_ == owner_row;
+            if (owns_rhs && vector_size > 0) {
+                // check_solve aligns the pivoted dimension of B with A.
+                const int first = indxg2l(k, nb_, pivot_procs);
+                T* const block = rhs + std::size_t(first) * pivot_stride;
+                const int begin = forward ? 0 : width - 1;
+                const int end = forward ? width : -1;
+                for (int i = begin; i != end; i += step) {
+                    const int target = block_pivots_[i] - 1;
+                    if (target != i)
+                        blas_impl::swap_run<Backend, T>(h_, vector_size,
+                            block + std::size_t(i) * pivot_stride, vector_increment,
+                            block + std::size_t(target) * pivot_stride, vector_increment);
+                }
+            }
+            k += width;
+        }
+    }
+};
+
+} // namespace
 
 // Component 3.
 template<DdlaBackend Backend,class T>
@@ -62,103 +134,25 @@ void pgetrs_bpiv_run(const DdlaHandle_t& handle, char side, char trans, int n, i
     try {
         if (n == 0 || nrhs == 0) return;
 
-        int nprows = 0, npcols = 0, myprow = -1, mypcol = -1;
-        ddlaGetGridDims(handle, nprows, npcols);
-        ddlaGetGridCoords(handle, myprow, mypcol);
-
         const int nb = array_descA[DDLA_MB_];
-        const int b_rows = (side == 'L') ? n : nrhs;
-        const int b_cols = (side == 'L') ? nrhs : n;
-        // Logical local extents of the leading-block sub-matrices.
-        const int m_loc_A = num_loc(n, array_descA[DDLA_MB_], myprow, array_descA[DDLA_RSRC_], nprows);
-        const int n_loc_B = num_loc(b_cols, array_descB[DDLA_NB_], mypcol, array_descB[DDLA_CSRC_], npcols);
-        const int m_loc_B = num_loc(b_rows, array_descB[DDLA_MB_], myprow, array_descB[DDLA_RSRC_], nprows);
-        // The scratch, in the order pgetrs_bpiv_workspace_size counts it; the triangular solves get the rest.
-        char* hw = static_cast<char*>(host_work);
-        int* const h_ipiv = detail::take<int>(hw, std::size_t(m_loc_A));
-        int* const piv = detail::take<int>(hw, std::size_t(nb));
-        const std::size_t host_used = std::size_t(hw - static_cast<char*>(host_work));
+        const int pivot_count = num_loc(n, nb, handle->myprow_, array_descA[DDLA_RSRC_], handle->nprows_);
+        char* work = static_cast<char*>(host_work);
+        int* const local_pivots = detail::take<int>(work, std::size_t(pivot_count));
+        int* const block_pivots = detail::take<int>(work, std::size_t(nb));
+        const std::size_t host_used = std::size_t(work - static_cast<char*>(host_work));
         assert(host_used <= host_bytes);
 
-        // Copy the local block pivots to host.  Valid entries live only on the
-        // (owner_row, owner_col) process of each block (pgetrf_bpiv broadcasts
-        // them along the process row for every block except the last, which
-        // breaks before the broadcast).  apply_pivots below re-broadcasts each
-        // block's pivots over the full grid from that single owner, so every
-        // process gets correct values regardless of block.
-        DDLA_CHECK(ddlaMemcpy(handle, h_ipiv, pivots, std::size_t(m_loc_A) * sizeof(int)));
-        DDLA_CHECK(ddlaSynchronize(handle));
+        BlockPivotPermutation<Backend, T> permutation(handle, n, array_descA, local_pivots, block_pivots);
+        permutation.stage(pivots, pivot_count);
 
-        // Apply the block-partial pivot permutation to B: rows of B for side='L',
-        // columns of B for side='R'.  Each block's swaps are local to the owning
-        // process row (columns) so no data movement is required.  `forward`
-        // applies each block's swaps in the same order laswp applied them,
-        // `backward` in reverse order.  Note the direction composes differently
-        // for rows and columns: forward rows compute P^T*X (left multiply),
-        // backward rows compute P*X, forward columns compute X*P (right
-        // multiply), backward columns compute X*P^T, where A = P*L*U.
-        //
-        // Valid block pivots live only on the (owner_row, owner_col) process:
-        // pgetrf_bpiv broadcasts them along the process row for every block
-        // *except* the last (the loop breaks before the broadcast), and the
-        // processes of the owning process column need them for a side='R' solve.
-        // A single broadcast over the full grid from rc_to_rank(owner_row,
-        // owner_col) gives every process the block pivots unconditionally.
-        auto apply_pivots = [&](bool columns, bool forward){
-            const int lldB = array_descB[DDLA_LLD_];
-            for(int n_s = 0; n_s < n; n_s += nb){
-                const int nb_real = std::min(nb, n - n_s);
-                const int owner_row = indxg2p(n_s, nb, array_descA[DDLA_RSRC_], nprows);
-                const int owner_col = indxg2p(n_s, nb, array_descA[DDLA_CSRC_], npcols);
-                if(myprow == owner_row && mypcol == owner_col){
-                    const int mm_row_start =
-                        num_loc(n_s, nb, myprow, array_descA[DDLA_RSRC_], nprows);
-                    for(int i = 0; i < nb_real; ++i)
-                        piv[i] = h_ipiv[mm_row_start + i];
-                }
-                MPI_CHECK(MPI_Bcast(piv, nb_real, MPI_INT,
-                                    handle->rc_to_rank(owner_row, owner_col), handle->comm));
-                const int begin = forward ? 1 : nb_real;
-                const int end   = forward ? nb_real + 1 : 0;
-                const int step  = forward ? 1 : -1;
-                for(int i = begin; i != end; i += step){
-                    const int t = piv[i - 1] - 1; // 0-based target inside the block
-                    if(t == i - 1)
-                        continue;
-                    if(columns){
-                        if(mypcol == owner_col){
-                            const int j1 = indx_g2l_c(array_descB, handle, n_s + i - 1);
-                            const int j2 = indx_g2l_c(array_descB, handle, n_s + t);
-                            blas_impl::swap_run<Backend, T>(handle,
-                                                      m_loc_B, B + std::size_t(j1) * lldB, 1,
-                                                      B + std::size_t(j2) * lldB, 1);
-                        }
-                    }else{
-                        if(myprow == owner_row){
-                            const int i1 = indx_g2l_r(array_descB, handle, n_s + i - 1);
-                            const int i2 = indx_g2l_r(array_descB, handle, n_s + t);
-                            blas_impl::swap_run<Backend, T>(handle,
-                                                      n_loc_B, B + i1, lldB,
-                                                      B + i2, lldB);
-                        }
-                    }
-                }
-            }
-        };
-
-        // The triangular solves are pgetrs_nopiv's; the permutation goes before them where it multiplies B first
-        // and after them otherwise (A = P*L*U):
-        //   side 'L', trans 'N':  X = U^-1 * L^-1 * (P^T * B)     rows, forward, before
-        //   side 'L', trans T/C:  X = P * L^-T * U^-T * B         rows, backward, after
-        //   side 'R', trans 'N':  X = B * U^-1 * L^-1 * P^T       columns, backward, after
-        //   side 'R', trans T/C:  X = (B * P) * L^-T * U^-T       columns, forward, before
-        // Columns compose opposite to rows: column swaps in the laswp order right-multiply by P, not P^T.
-        const bool columns = side != 'L';
-        const bool before = (side == 'L') == (trans == 'N');
-        if (before) apply_pivots(columns, /*forward=*/true);
+        // For P*A = L*U, P is the row permutation from the forward swaps.
+        // Forward swaps apply P*B for a left non-transposed solve, or B*P^T
+        // for a right transposed or conjugate-transposed solve.
+        const bool pivot_before_solve = (side == 'L') == (trans == 'N');
+        if (pivot_before_solve) permutation.apply_to_rhs(side, /*forward=*/true, nrhs, B, array_descB);
         pgetrs_nopiv_run<Backend, T>(handle, side, trans, n, nrhs, A, array_descA, B, array_descB,
-                                     backend_work, backend_bytes, hw, host_bytes - host_used);
-        if (!before) apply_pivots(columns, /*forward=*/false);
+            backend_work, backend_bytes, work, host_bytes - host_used);
+        if (!pivot_before_solve) permutation.apply_to_rhs(side, /*forward=*/false, nrhs, B, array_descB);
     } catch (...) {
         // Retire queued host reads before the caller reuses or releases scratch.
         if (ddlaGetBackend(handle) == DdlaBackend::GPU)
@@ -172,19 +166,14 @@ void pgetrs_bpiv_run(const DdlaHandle_t& handle, char side, char trans, int n, i
 /**
  * @brief Distributed solve using the block LU factors from pgetrf_bpiv.
  *
- * pgetrf_bpiv factors each nb x nb diagonal block with a local getrf and
- * applies each block's row permutation (block-partial pivoting) to the right
- * panel with laswp in forward order.  The stored pivots entries are 1-based
- * offsets *within* each diagonal block, kept in backend memory on the owning
- * process row only.  The block permutations act on disjoint row sets, so they
- * commute and each block's swaps are local to one process row (side='L') or
- * process column (side='R').
+ * The factors satisfy P*A = L*U, where P applies the recorded row swaps in
+ * forward order. The pivot entries are 1-based within each block. The solve
+ * broadcasts those pivots from the diagonal owner and applies each block's
+ * swaps to one process row (side='L') or process column (side='R').
  *
- * For a side='L', trans='N' solve the permutation Q (the composite of the
- * block swaps in the same forward order laswp applied them) must be applied
- * to B before the two triangular solves; the remaining side/trans
- * combinations mirror the trsm order and apply Q^T (backward block-local
- * order) on the opposite side.
+ * Forward swaps precede the triangular solves for left non-transposed and
+ * right transposed or conjugate-transposed solves. The other combinations
+ * apply the swaps in reverse order within each block after solving.
  *
  * @tparam T   Scalar type.
  * @param side    'L' -- solve op(A)*X = B (B is n x nrhs);
