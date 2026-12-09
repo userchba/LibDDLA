@@ -1,9 +1,13 @@
 #include "communicator.h"
+#include "check_agree.h"
 #include "ddla_connector.h"
 #include "ddla_stream.h"
 #include "mpi_communicator.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -193,6 +197,90 @@ public:
 
 } // namespace
 
+bool MpiBroadcastPlan::prepare(MPI_Comm group)
+{
+    if (prepared_) return lane_ != MPI_COMM_NULL;
+    int size = 0;
+    MPI_CHECK(MPI_Comm_size(group, &size));
+    if (size < 4) {
+        prepared_ = true;
+        return false;
+    }
+
+    int rank = 0;
+    MPI_CHECK(MPI_Comm_rank(group, &rank));
+    int enabled = 1;
+    if (rank == 0) {
+        const char* mode = std::getenv("DDLA_MPI_BCAST");
+        enabled = !mode || std::strcmp(mode, "flat") != 0;
+    }
+    MPI_CHECK(MPI_Bcast(&enabled, 1, MPI_INT, 0, group));
+    if (!enabled) {
+        prepared_ = true;
+        return false;
+    }
+
+    MPI_CHECK(MPI_Comm_split_type(group, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &node_));
+    int local_size = 0;
+    MPI_CHECK(MPI_Comm_rank(node_, &slot_));
+    MPI_CHECK(MPI_Comm_size(node_, &local_size));
+    int bounds[] = {local_size, -local_size};
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, bounds, 2, MPI_INT, MPI_MAX, group));
+    if (bounds[0] != -bounds[1] || bounds[0] == 1 || bounds[0] == size) {
+        MPI_CHECK(MPI_Comm_free(&node_));
+        prepared_ = true;
+        return false;
+    }
+
+    // The same node-local slot must exist on each node. Sorting lanes by
+    // node leader gives a common root numbering even on interleaved grids.
+    static_assert(sizeof(std::array<int, 2>) == 2 * sizeof(int));
+    std::vector<std::array<int, 2>> peers;
+    std::vector<int> lane_ranks;
+    try {
+        detail::agree_local(group, "ddla: MPI broadcast topology", [&] {
+            peers.resize(size);
+            roots_.resize(size);
+            lane_ranks.resize(size);
+        });
+    } catch (...) {
+        reset(false);
+        throw;
+    }
+    int leader = rank;
+    MPI_CHECK(MPI_Bcast(&leader, 1, MPI_INT, 0, node_));
+    const int location[] = {leader, slot_};
+    MPI_CHECK(MPI_Allgather(location, 2, MPI_INT, peers.data(), 2, MPI_INT, group));
+    int next = 0;
+    for (int i = 0; i < size; ++i) {
+        if (peers[i][0] == i) lane_ranks[i] = next++;
+    }
+    for (int i = 0; i < size; ++i)
+        roots_[i] = {peers[i][1], lane_ranks[peers[i][0]]};
+    MPI_CHECK(MPI_Comm_split(group, slot_, leader, &lane_));
+    prepared_ = true;
+    return true;
+}
+
+void MpiBroadcastPlan::broadcast(void* buffer, int bytes, int root) const
+{
+    const auto& source = roots_[root];
+    if (slot_ == source.slot)
+        MPI_CHECK(MPI_Bcast(buffer, bytes, MPI_BYTE, source.lane_rank, lane_));
+    MPI_CHECK(MPI_Bcast(buffer, bytes, MPI_BYTE, source.slot, node_));
+}
+
+void MpiBroadcastPlan::reset(bool mpi_finalized)
+{
+    if (!mpi_finalized) {
+        if (lane_ != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&lane_));
+        if (node_ != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&node_));
+    }
+    lane_ = node_ = MPI_COMM_NULL;
+    std::vector<Root>().swap(roots_);
+    prepared_ = false;
+}
+
 namespace {
 bool valid_buffer_rank(const DdlaHandle_t& h, CommScope scope, int rank)
 {
@@ -218,10 +306,21 @@ ddlaStatus_t ddlaBroadcast(const DdlaHandle_t& h, DdlaCommScope scope,
     if (!valid_buffer_rank(h, scope, root) || (bytes && !buffer))
         return ddlaStatus_t::DDLA_STATUS_INVALID_VALUE;
 
+    MpiBroadcastPlan* plan = nullptr;
+    if (h->backend == DdlaBackend::GPU && h->communication() == DdlaCommunication::MPI &&
+        bytes >= MpiBroadcastPlan::minimum_bytes) {
+        auto& candidate = h->buffer_broadcast_plans[static_cast<std::size_t>(scope)];
+        if (candidate.prepare(Communicator::mpi_comm(h, scope))) {
+            DDLA_CHECK(detail::synchronize_on(h, h->stream));
+            plan = &candidate;
+        }
+    }
+
     auto* data = static_cast<unsigned char*>(buffer);
     for (std::size_t offset = 0; offset < bytes; ) {
         const auto count = mpi_chunk(bytes - offset);
-        h->communicator->bcast(h, scope, data + offset, count, MPI_BYTE, 1, root);
+        if (plan) plan->broadcast(data + offset, static_cast<int>(count), root);
+        else h->communicator->bcast(h, scope, data + offset, count, MPI_BYTE, 1, root);
         offset += count;
     }
     return ddlaStatus_t::DDLA_STATUS_SUCCESS;

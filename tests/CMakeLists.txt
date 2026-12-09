@@ -241,6 +241,7 @@ endif()
 # Check/query/borrowed-execution tests use an optional executable-local
 # diagnostic preload; the numerical library has no tracing hooks.
 add_test_executable(test_comm)
+add_test_executable(test_buffer_broadcast)
 add_test_executable(test_runtime_communication)
 target_link_libraries(test_comm PRIVATE ${CMAKE_DL_LIBS})
 target_link_libraries(test_runtime_communication PRIVATE ${CMAKE_DL_LIBS})

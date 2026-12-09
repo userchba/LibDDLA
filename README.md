@@ -440,6 +440,14 @@ communicators. Switching back recreates them. Repeating the same mode validates
 collectively and reuses the resources. Different handles can retain
 different policies in the same library.
 
+With GPU-aware MPI, `ddlaBroadcast` uses two-level broadcasts for contiguous
+buffers of at least 1 MiB when the selected grid group spans multiple nodes
+with the same number of ranks per node (at least two). The root's local slot
+broadcasts across nodes, followed by a broadcast within each node. The buffer
+stays on the accelerator. The handle caches the topology for each group until
+the next `ddlaSet`. Set `DDLA_MPI_BCAST=flat` on the participating ranks before
+the first large broadcast to use a single MPI broadcast per chunk.
+
 The existing `src/comm_traits.h` primitives dispatch from the handle policy.
 The C/Fortran interfaces expose `ddla_set_communication`,
 `ddla_get_communication` and `ddla_communication_available` (C symbols have

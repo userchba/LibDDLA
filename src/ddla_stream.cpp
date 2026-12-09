@@ -326,6 +326,7 @@ void DdlaStream::clean()
     if (comm != MPI_COMM_NULL || row_comm != MPI_COMM_NULL || col_comm != MPI_COMM_NULL) {
         int finalized = 0;
         MPI_CHECK(MPI_Finalized(&finalized));
+        for (auto& plan : buffer_broadcast_plans) plan.reset(finalized);
         if (!finalized) {
             if (row_comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&row_comm));
             if (col_comm != MPI_COMM_NULL) MPI_CHECK(MPI_Comm_free(&col_comm));
