@@ -15,7 +15,7 @@ existing `sai-libddla` Environment review. It adds no schedule or PR trigger.
 Run `runner_check=true` first; that checks the native runner and SAI connection
 without submitting Slurm jobs. Run `runner_check=false` for the GPU suite.
 
-A full run resolves `userchba/LibDDLA:develop` once to a full commit SHA. It
+A full run resolves `userchba/LibDDLA:main` once to a full commit SHA. It
 retains the reference controller's build, 1/2/4/6-rank GPU groups, GPU mapping
 checks, deadlines, failure reporting, cancellation and remote cleanup. The
 only controller configuration changes are the SSH alias and project root:
