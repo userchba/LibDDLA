@@ -3,7 +3,7 @@
 The `KSSG validation` workflow is **manual only** (`workflow_dispatch`);
 pushes do not start it. Select **Actions → KSSG validation → Run workflow**
 when the cluster is available. It tests the requested `source_sha`, or
-`develop` when that input is omitted, and sends that checkout to the KSSG cluster
+`main` when that input is omitted, and sends that checkout to the KSSG cluster
 (`cancon.hpccube.com:65023`, login `ac5g1n561p`) over SSH, builds the
 HIP/DCU backend, runs the registered HIP GPU suite through Slurm, and
 publishes one table row per test in the GitHub job summary. Raw logs are

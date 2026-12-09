@@ -1,5 +1,5 @@
 name: Mac to SAI GPU validation
-run-name: Mac to SAI / upstream develop
+run-name: Mac to SAI / upstream main
 
 on:
   workflow_dispatch:
@@ -81,10 +81,10 @@ jobs:
               cfg.write(stream)
           output = subprocess.check_output(
               ['git', 'ls-remote', 'https://github.com/userchba/LibDDLA.git',
-               'refs/heads/develop'], text=True)
+               'refs/heads/main'], text=True)
           lines = output.splitlines()
-          if len(lines) != 1 or not re.fullmatch(r'[0-9a-f]{40}\trefs/heads/develop', lines[0]):
-              raise SystemExit('Cannot resolve the exact upstream develop SHA')
+          if len(lines) != 1 or not re.fullmatch(r'[0-9a-f]{40}\trefs/heads/main', lines[0]):
+              raise SystemExit('Cannot resolve the exact upstream main SHA')
           sha = lines[0].split()[0]
           (root / 'source-sha').write_text(sha + '\n')
           results = root / 'results'
@@ -92,12 +92,12 @@ jobs:
           (results / 'mac-adapter.json').write_text(json.dumps({
               'reference_controller_sha': os.environ['REFERENCE_SHA'],
               'mac_workflow_sha': os.environ['ADAPTER_SHA'],
-              'source_repository': 'userchba/LibDDLA', 'source_branch': 'develop',
+              'source_repository': 'userchba/LibDDLA', 'source_branch': 'main',
               'source_sha': sha, 'remote_host_alias': 'libddla-ci',
               'remote_project_root': cfg['remote']['project_root'],
               'configuration_changes': ['remote.host_alias', 'remote.project_root']
           }, indent=2) + '\n')
-          print('Pinned upstream develop:', sha)
+          print('Pinned upstream main:', sha)
           PY
 
       - name: Build and run the full SAI GPU arrays
