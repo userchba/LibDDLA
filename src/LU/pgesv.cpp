@@ -1,11 +1,9 @@
 #include <ddla/ddla.h>
-#include <ddla/ddla_vector.h>
 #include "ddla_desc.h"
 #include <algorithm>
 #include <cassert>
 #include <complex>
 #include <cstddef>
-#include <vector>
 #include "ddla_connector.h"
 #include <stdexcept>
 #include <string>
@@ -13,6 +11,7 @@
 #include "require_backend.h"
 #include "check_agree.h"
 #include "plan_util.h"
+#include "lu_driver_workspace.h"
 #include "lu_panel.h"
 #include "pgetrf_impl.h"
 #include "pgetrs_impl.h"
@@ -78,6 +77,7 @@ void pgesv_run(const DdlaHandle_t& handle, bool gather, char side, char trans, i
         assert(used <= backend_bytes);
         pgetrf_run<Backend, T>(handle, gather, n, n, A, 1, 1, array_descA, ipiv, info,
                                work, backend_bytes - used, host_work, host_bytes);
+        // A zero-RHS call still factors A. A failed factorization leaves B untouched.
         if (info != 0 || nrhs == 0) return;
         pgetrs_run<Backend, T>(handle, side, trans, n, nrhs, A, array_descA, ipiv, B, array_descB,
                                work, backend_bytes - used, host_work, host_bytes);
@@ -103,24 +103,16 @@ void pgesv(
     // No-op: an empty system.
     if (n == 0) return;
     // 2. the pivots and the scratch of the factorization and of the solve.
-    std::size_t backend_bytes = 0, host_bytes = 0;
-    vector<char> backend_work(handle);
-    std::vector<char> host_work;
-    auto prepare = [&] {
-        lu_impl::pgesv_workspace_size<T>(handle, gather, side, trans, n, nrhs, A, array_descA, array_descB,
-                                         &backend_bytes, &host_bytes);
-        backend_work.resize(backend_bytes);
-        host_work.resize(host_bytes);
-    };
-    if (handle->nprocs > 1)
-        detail::agree_local(handle, "pgesv workspace preparation", prepare);
-    else
-        prepare();
+    lu_impl::LuDriverWorkspace workspace(handle, "pgesv workspace preparation",
+        [&](std::size_t* backend_bytes, std::size_t* host_bytes) {
+            lu_impl::pgesv_workspace_size<T>(handle, gather, side, trans, n, nrhs, A, array_descA, array_descB,
+                backend_bytes, host_bytes);
+        });
     // 3. factor, then solve.
     int info = 0;
     lu_impl::pgesv_run<Backend, T>(handle, gather, side, trans, n, nrhs, A, array_descA, B, array_descB, info,
-                                   backend_work.data(), backend_bytes, host_work.data(), host_bytes);
-    if(info !=0){
+        workspace.backend.data(), workspace.backend.size(), workspace.host.data(), workspace.host.size());
+    if (info != 0) {
         throw std::runtime_error("pgesv: pgetrf returned info = " + std::to_string(info));
     }
 }
