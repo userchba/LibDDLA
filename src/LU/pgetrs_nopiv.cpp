@@ -52,38 +52,19 @@ void pgetrs_nopiv_run(const DdlaHandle_t& handle, char side, char trans, int n, 
         if (n == 0 || nrhs == 0) return;
         // Leading-block sub-matrix: descriptors may be larger than the logical
         // sub-matrix (anchored at global (0,0)).
-        const int b_rows = (side == 'L') ? n : nrhs;
-        const int b_cols = (side == 'L') ? nrhs : n;
-
-        if(side == 'L'){
-            if(trans == 'N'){
-                // A = L*U => X = U^-1 * L^-1 * B: solve L then U.
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'L', 'N', 'U', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'U', 'N', 'N', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-            }else{
-                // A^T = U^T * L^T => X = L^-T * U^-T * B: solve U^T then L^T.
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'U', trans, 'N', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'L', 'L', trans, 'U', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-            }
-        }else{
-            if(trans == 'N'){
-                // X * L * U = B => X = B * U^-1 * L^-1: solve U then L.
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'U', 'N', 'N', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'L', 'N', 'U', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-            }else{
-                // X * U^T * L^T = B => X = B * L^-T * U^-T: solve L^T then U^T.
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'L', trans, 'U', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-                ptrtrs_impl::ptrtrs_run<Backend, T>(handle, 'R', 'U', trans, 'N', b_rows, b_cols,
-                       A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
-            }
-        }
+        const bool left = side == 'L';
+        const int b_rows = left ? n : nrhs;
+        const int b_cols = left ? nrhs : n;
+        // For L*U, a left solve starts with L and a right solve with U.
+        // Transposing the product reverses that order.
+        const bool lower_first = left == (trans == 'N');
+        const auto solve_triangular = [&](char triangle) {
+            const char diagonal = triangle == 'L' ? 'U' : 'N';
+            ptrtrs_impl::ptrtrs_run<Backend, T>(handle, side, triangle, trans, diagonal, b_rows, b_cols,
+                A, array_descA, B, array_descB, backend_work, backend_bytes, host_work, host_bytes);
+        };
+        solve_triangular(lower_first ? 'L' : 'U');
+        solve_triangular(lower_first ? 'U' : 'L');
     } catch (...) {
         // Retire queued host reads before the caller reuses or releases scratch.
         if (ddlaGetBackend(handle) == DdlaBackend::GPU)
@@ -97,15 +78,13 @@ void pgetrs_nopiv_run(const DdlaHandle_t& handle, char side, char trans, int n, 
 /**
  * @brief Distributed LU solve without pivoting.
  *
- * Solves A * X = B using the factors from pgetrf_nopiv.  Because no
- * pivoting was performed, the solve is simply two triangular solves:
- *   1) L * Y = B  (forward, lower triangular, unit diagonal)
- *   2) U * X = Y  (backward, upper triangular, non-unit diagonal)
- *
- * Only trans='N' is supported.
+ * Solves op(A)*X = B or X*op(A) = B using A = L*U. The lower
+ * triangular factor has a unit diagonal. The upper factor uses its
+ * stored diagonal. The side and transpose determine their solve order.
  *
  * @tparam T   Scalar type.
- * @param trans   'N' -- no transpose (only 'N' supported).
+ * @param side    'L' or 'R' -- side on which op(A) multiplies X.
+ * @param trans   'N', 'T' or 'C' -- operation applied to A.
  * @param n       Order of matrix A.
  * @param nrhs    Number of right-hand sides.
  * @param A     Pointer in the selected backend to LU factors (from pgetrf_nopiv).
