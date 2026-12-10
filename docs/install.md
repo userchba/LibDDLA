@@ -1,0 +1,37 @@
+# Install LibDDLA
+
+[简体中文](install.zh-CN.md)
+
+## Dependencies for every build
+
+LibDDLA (Dense Distributed Linear Algebra) always includes the CPU backend. Install these dependencies for CPU-only, CUDA, and HIP builds.
+
+- **Build tools**. CMake 3.18 or newer and a C++17 compiler. The installed public C++ headers support C++11 or newer. HIP builds require CMake 3.21 or newer.
+- **MPI**. Install an implementation such as Open MPI or MPICH, including its development headers and runtime launcher. CMake links `MPI::MPI_CXX`. Use the same MPI installation for configuration and launching jobs. MPI is also required in NCCL/RCCL mode for the process grid, communicator setup, and host communication.
+- **Host BLAS, CBLAS, and LAPACK**. Use a build of OpenBLAS with LAPACK enabled or Intel oneMKL with the LP64 integer interface. The selected BLAS must export `cblas_cdotc_sub`, `cblas_zdotc_sub`, `cblas_cdotu_sub`, and `cblas_zdotu_sub`. CMake checks these complex dot-product symbols. Host LAPACK is used in GPU builds as well.
+- **Optional features**. OpenMP enables threading in the host eigensolver kernels. Building the Fortran bindings requires a Fortran compiler. Building the Python bindings requires a Python 3 interpreter.
+
+For example, the [Linux CPU CI configuration](../.github/workflows/ci.yml) installs `libopenmpi-dev`, `openmpi-bin`, `libopenblas-dev`, and `cmake` on top of a C++ toolchain.
+
+Load your MPI and math-library environment before configuring. To select a combined OpenBLAS library or an LP64 oneMKL runtime explicitly, set `DDLA_CPU_BLAS_LIBRARY` to its library file, such as `/path/to/libopenblas.so` or `/path/to/libmkl_rt.so`. If your BLAS lacks LAPACK, also set `DDLA_LAPACK_LIBRARY`. With the explicit BLAS option unset, CMake accepts an existing library file from the `OPENBLAS` environment variable, then falls back to standard BLAS/LAPACK discovery. See the [CPU-only build example with OpenBLAS](../README.md#cpu-only).
+
+## NVIDIA GPUs with CUDA
+
+Install a CUDA-compatible NVIDIA driver on the GPU nodes and load a CUDA development toolchain. The NVIDIA HPC SDK (NVHPC) is the toolchain used in the LibDDLA HPC3 GPU validation. A standalone CUDA Toolkit also works with CMake and a compatible host compiler. The CUDA build needs the toolkit compiler and development headers, the CUDA runtime, cuBLAS, cuBLASLt, cuSOLVER, and cuRAND. See the [NVIDIA HPC SDK guide](https://docs.nvidia.com/hpc-sdk/compilers/hpc-compilers-user-guide/index.html) and [HPC3 validation configuration](../.ci/hpc3/README.md).
+
+- Configure with `DDLA_USE_CUDA=ON`. Set `CMAKE_CUDA_ARCHITECTURES` to the target SM number, such as `70` for V100 or `80` for A100. See the [CUDA build example](../README.md#cpu--cuda).
+- If CMake needs help finding the intended toolkit, set `CUDAToolkit_ROOT`. For a split NVHPC layout, `DDLA_CUDA_MATH_LIBRARY_DIR` can point to the versioned `math_libs/<version>/lib64` directory. The configure output reports the selected CUDA library providers. Individual library paths can be set with `CUBLAS_LIBRARY`, `CUBLASLT_LIBRARY`, `CUSOLVER_LIBRARY`, `CURAND_LIBRARY`, and `CUDART_LIBRARY`.
+- **NCCL mode**. Install NCCL development headers and libraries and set `DDLA_USE_CCL=ON`. Make NCCL discoverable through its CMake package or the compiler and linker's normal search paths. LibDDLA uses MPI for the host-side work and NCCL for the CCL device communication path.
+- **Direct MPI mode**. Use an MPI stack that accepts CUDA device pointers, for example an Open MPI build with CUDA support and a compatible transport. Set `DDLA_USE_CCL=OFF` for a CUDA build without NCCL, or select the `DdlaCommunication::MPI` policy on a GPU handle in a build that also supports NCCL. See [CUDA-aware MPI](https://docs.open-mpi.org/en/main/tuning-apps/accelerators/cuda.html).
+
+## Hygon DCUs with HIP
+
+Load the Hygon DCU ToolKit (DTK) and driver appropriate for the node. The DTK development environment must supply the HIP compiler and runtime, hipBLAS, hipSOLVER, hipRAND, and the Thrust and CUB compatibility headers used by the HIP sources. AMD GPUs use the corresponding libraries from ROCm. See the [KSSG DTK validation configuration](../.ci/kssg/README.md).
+
+- Configure with `DDLA_USE_HIP=ON` and CMake 3.21 or newer. Let CMake find the HIP compiler in the loaded toolchain and pass `ROCM_PATH` as the DTK root if needed. Set `CMAKE_HIP_ARCHITECTURES` to the device target, such as `gfx906` for the DCUs used in KSSG validation. See the [HIP build example](../README.md#cpu--hip--rocm).
+- **RCCL mode**. Provide the RCCL development headers and library from the DTK/ROCm stack and set `DDLA_USE_CCL=ON`. Use `DdlaCommunication::CCL` for the RCCL device communication path.
+- **Direct MPI mode**. Use MPI and a transport that support HIP device pointers from the actual DTK installation. Select `DdlaCommunication::MPI`, or build with `DDLA_USE_CCL=OFF` to default to MPI. The HIP build still adds `librccl.so` to its link list when it finds the library under `ROCM_PATH/lib` or `ROCM_PATH/lib64`. Keep it available at runtime if the built library records it as a dependency. See the [DCU direct-MPI performance tip](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
+
+## Before running on GPUs
+
+Enable one of `DDLA_USE_CUDA` and `DDLA_USE_HIP` per build. A GPU handle defaults to CCL when built with `DDLA_USE_CCL=ON` and to MPI otherwise. For direct MPI, confirm that the launcher, loaded MPI library, and selected transport support device buffers for your GPU vendor. Check a small device-buffer collective with the same launcher and device mapping you plan to use. See [communication modes](../README.md#communication-modes) and the [installed-library smoke test](../README.md#testing).

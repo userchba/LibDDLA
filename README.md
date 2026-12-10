@@ -13,7 +13,7 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 
 ## Documentation
 
-- [Build and prerequisites](#prerequisites), [runtime backend selection](#runtime-backend-selection), and [communication modes](#communication-modes)
+- Installation and dependencies ([English](docs/install.md) · [简体中文](docs/install.zh-CN.md)), [runtime backend selection](#runtime-backend-selection), and [communication modes](#communication-modes)
 - [Data model and lifecycle](#data-model-and-lifecycle) and [API overview](#api-overview)
 - Distributed algorithm guide ([English](docs/algorithms/en/README.md) · [简体中文](docs/algorithms/README.md))
 - [Hermitian and tridiagonal eigensolvers](#hermitian-and-tridiagonal-eigensolvers), including partial and generalized problems
@@ -80,51 +80,27 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 
 ## Prerequisites
 
-- **CMake** ≥ 3.18 (the source lists use `TARGET_DIRECTORY` properties)
-- **C++17** compiler to build LibDDLA; **C++11** or newer for public-header consumers
-- **MPI** (Open MPI or MPICH)
-- **Every build:** a BLAS library (e.g. OpenBLAS) providing the standard
-  Fortran `?gemm`/`?scal`/`?axpy`/`i?amax`/`?ger`/`?geru`/`?swap` symbols,
-  the CBLAS `cblas_cdotc_sub` / `cblas_zdotc_sub` and corresponding `dotu_sub` complex-dot interfaces, and
-  the LAPACK `?getrf`/`?potrf`/`?laswp`/`?geqrf`/`?geqlf`/`?larft` ones. OpenBLAS
-  and MKL carry LAPACK in the same library. Point CMake at it with
-  `-DDDLA_CPU_BLAS_LIBRARY=/path/to/libopenblas.so`, or leave it unset to fall
-  back to `find_package(BLAS REQUIRED)`.
-  All builds require the CBLAS conjugated and unconjugated complex DOT interfaces at configuration time;
-  complex dot products always call the library, with no scalar fallback.
-- **CUDA backend:** CUDA Toolkit with cuBLAS, cuSOLVER, cuRAND
-- **HIP backend:** ROCm / DTK with hipBLAS, hipSOLVER, hipRAND, and a CMake
-  version ≥ 3.21 for first-class HIP language support
-- **Host LAPACK:** required by every source build.
-  Use `-DDDLA_LAPACK_LIBRARY=/path/to/libopenblas.so` when it is not already
-  supplied by `DDLA_CPU_BLAS_LIBRARY` or found by `find_package(LAPACK)`.
-  CMake also accepts an existing BLAS/LAPACK library path from the `OPENBLAS`
-  environment variable when `DDLA_CPU_BLAS_LIBRARY` is unset.
-- **CCL mode:** NCCL or RCCL for direct inter-GPU collectives (enable
-  `-DDDLA_USE_CCL=ON`)
+Every build requires CMake 3.18 or newer, a C++17 compiler, an MPI
+implementation with development headers and a launcher (such as Open MPI
+or MPICH), and host BLAS, CBLAS and LAPACK (such as OpenBLAS or Intel oneMKL).
+The GPU builds also include the CPU backend and use these same host dependencies.
 
-The current HIP link configuration includes RCCL in its backend library list,
-so RCCL must be available to HIP builds even when another communication mode is
-selected.
+| Build | Additional development dependencies | Device communication |
+|---|---|---|
+| CPU only | — | Host MPI |
+| NVIDIA CUDA | CUDA Toolkit from NVIDIA HPC SDK (NVHPC) or a standalone installation, with cuBLAS, cuBLASLt, cuSOLVER, cuRAND and the CUDA runtime | NCCL with `DDLA_USE_CCL=ON`, or CUDA-aware MPI |
+| Hygon DCU (HIP) | Hygon DTK with the HIP compiler, runtime and math libraries, and CMake 3.21 or newer | RCCL with `DDLA_USE_CCL=ON`, or MPI that accepts device buffers from the installed DTK |
 
-The build system does **not** enforce a minimum CUDA/ROCm/NCCL version; use
-toolchains that are compatible with C++17, the GPU hardware, and the required
-math/solver libraries.
-
-CUDA dependency discovery prefers `CUDA::cublas`, `CUDA::cublasLt`,
-`CUDA::curand`, `CUDA::cusolver` and `CUDA::cudart` from `FindCUDAToolkit`.
-Explicit `CUBLAS_LIBRARY`, `CUBLASLT_LIBRARY`, `CURAND_LIBRARY`,
-`CUSOLVER_LIBRARY` and `CUDART_LIBRARY` paths override those selections.
-For a split NVHPC layout, `DDLA_CUDA_MATH_LIBRARY_DIR` can supply a fallback
-math-library directory; standard CUDA searches remain enabled. Configuration
-reports `DDLA_CUDA_LIBRARY_PROVIDERS` for inspection.
+MPI is required in both GPU communication modes. See the installation guide
+for dependency discovery, the HIP link behavior, and toolchain checks.
+[English](docs/install.md) · [简体中文](docs/install.zh-CN.md)
 
 ## Quick build
 
-Architecture values (`CMAKE_CUDA_ARCHITECTURES`, `CMAKE_HIP_ARCHITECTURES`)
-are hardware-specific — use the SM number for your NVIDIA GPU (e.g. `"80"` for
-A100, `"70"` for V100) or the gfx target for your AMD GPU (e.g. `"gfx90a"` for
-MI200 series).
+Set `CMAKE_CUDA_ARCHITECTURES` to your NVIDIA GPU's SM number, such as `80`
+for A100 or `70` for V100. Set `CMAKE_HIP_ARCHITECTURES` to your device's
+gfx target, such as `gfx906` on the Hygon DCUs used in KSSG validation or
+`gfx90a` on AMD MI200 series GPUs.
 
 ### CPU-only
 
@@ -320,6 +296,9 @@ the reflectors needed by its final back-transform.
 
 ### CPU + CUDA
 
+This example enables NCCL. For a direct-MPI build, set `DDLA_USE_CCL=OFF`
+and load a CUDA-aware MPI stack.
+
 ```bash
 cmake -S . -B build-cuda                               \
   -DDDLA_USE_CUDA=ON                                   \
@@ -334,11 +313,16 @@ cmake --build build-cuda --target install
 
 ### CPU + HIP / ROCm
 
+This example enables RCCL and uses the Hygon DCU target from KSSG validation.
+Load DTK on Hygon DCUs or ROCm on AMD GPUs, and use your device's gfx target.
+For a direct-MPI build, set `DDLA_USE_CCL=OFF` and load a stack that supports
+HIP device buffers from the selected toolchain.
+
 ```bash
 cmake -S . -B build-hip                                \
   -DDDLA_USE_HIP=ON                                    \
   -DDDLA_CPU_BLAS_LIBRARY=/path/to/libopenblas.so       \
-  -DCMAKE_HIP_ARCHITECTURES="gfx90a"                   \
+  -DCMAKE_HIP_ARCHITECTURES="gfx906"                   \
   -DBUILD_TESTS=ON                                     \
   -DDDLA_USE_CCL=ON                                    \
   -DCMAKE_INSTALL_PREFIX="$PWD/install"
@@ -389,7 +373,7 @@ and rebuild native bindings together with their Fortran/Python consumers.
 |---------------------------|---------|-------------|
 | `BUILD_TESTS`             | OFF     | Build test executables |
 | `DDLA_USE_CUDA`           | OFF     | Add NVIDIA CUDA support to the CPU backend |
-| `DDLA_USE_HIP`            | OFF     | Add AMD HIP/ROCm support to the CPU backend |
+| `DDLA_USE_HIP`            | OFF     | Add HIP support using Hygon DTK or AMD ROCm |
 | `DDLA_CPU_BLAS_LIBRARY`   | (empty) | Path to a BLAS library for the CPU backend; falls back to `find_package(BLAS REQUIRED)` if unset |
 | `DDLA_USE_OPENMP`         | ON      | OpenMP threads for the host kernels of the CPU eigensolver (`src/Eigensolver/eig_cpu_kernels.cpp`, compiled with the host compiler in every build); OFF or no OpenMP: serial, same results |
 | `DDLA_LAPACK_LIBRARY`     | (empty) | Host LAPACK for all source builds; otherwise use `DDLA_CPU_BLAS_LIBRARY`, the `OPENBLAS` environment path, or LAPACK discovery |
