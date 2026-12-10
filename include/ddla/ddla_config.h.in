@@ -5,4 +5,8 @@
 
 #define DDLA_HAS_GPU @DDLA_HAS_GPU@
 
+/* 1 when the library was built with NCCL/RCCL: GPU handles then default to
+ * DdlaCommunication::CCL. 0 otherwise: GPU handles default to MPI. */
+#define DDLA_HAS_CCL @DDLA_HAS_CCL@
+
 #endif // DDLA_CONFIG_H
