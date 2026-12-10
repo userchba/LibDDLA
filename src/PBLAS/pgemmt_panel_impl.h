@@ -4,6 +4,7 @@
 #include <ddla/ddla_desc.h>
 #include "BLAS/blas_impl.h"
 #include "BLAS/gemmt_impl.h"
+#include "ddla_connector.h"
 #include "ddla_stream.h"
 #include "pblas_workspace.h"
 #include "plan_util.h"
@@ -98,27 +99,25 @@ void output_tiles(const DdlaHandle_t& h,char uplo,int n,
 
 // Count output tiles and pointer entries for full and tail contraction panels.
 inline void batch_counts(const DdlaHandle_t& h, char uplo, int n, int k, int full, const int* dc,
-                 std::size_t& tiles, std::size_t& pointers, std::size_t& diagonals)
+                 std::size_t& tiles, std::size_t& pointers, std::size_t& diagonals, int slots=1)
 {
     tiles=diagonals=0;
     output_tiles(h,uplo,n,dc,[&](int group,int,int,int,int) {
         ++tiles;
         if (group>=17) ++diagonals;
     });
-    const int tail=k%full;
-    const int pitches=tail>0 && tail!=full ? 2 : 1;
-    pointers=tiles*pitches;
+    pointers=tiles*(slots+(k%full!=0));
 }
 
-// Backend lists contain one pointer plane per full/tail pitch.
+// Backend lists contain one pointer plane per slot, plus one for a short tail.
 // Host storage contains positions and those lists, plus diagonal destinations
 // on GPU handles. Matrix temporaries remain in scratch()'s reusable tail.
 template <typename T,typename TA=T,typename TB=T>
 void batch_bytes(const DdlaHandle_t& h, char uplo, int n, int k, int full, const int* dc,
-                std::size_t& backend_bytes, std::size_t& host_bytes)
+                std::size_t& backend_bytes, std::size_t& host_bytes, int slots=1)
 {
     std::size_t tiles=0,pointers=0,diagonals=0;
-    batch_counts(h,uplo,n,k,full,dc,tiles,pointers,diagonals);
+    batch_counts(h,uplo,n,k,full,dc,tiles,pointers,diagonals,slots);
     backend_bytes=0;
     if (h->backend==DdlaBackend::GPU)
         backend_bytes+=2*detail::padded_bytes<const T*>(pointers)+detail::padded_bytes<T*>(pointers);
@@ -165,7 +164,9 @@ template <DdlaBackend Backend, typename T,typename TA=T,typename TB=T,typename L
 void run(const DdlaHandle_t& h, char uplo, int n, int k, int full,
     const T& alpha, const T& beta, T* C, const int* dc,
     const Load& load, TA* a, TB* b,
-    char* w, [[maybe_unused]] std::size_t backend_bytes, char* hw, [[maybe_unused]] std::size_t host_bytes,void* triangle_work,std::size_t triangle_bytes,bool cpu_batch=true)
+    char* w, [[maybe_unused]] std::size_t backend_bytes, char* hw, [[maybe_unused]] std::size_t host_bytes,
+    void* triangle_work,std::size_t triangle_bytes,bool cpu_batch=true,
+    TA* alternate_a=nullptr, TB* alternate_b=nullptr)
 {
     if constexpr (Backend==DdlaBackend::CPU) {
         if (!cpu_batch) {
@@ -183,11 +184,12 @@ void run(const DdlaHandle_t& h, char uplo, int n, int k, int full,
     const int mr=num_loc(n,nb,r,dc[DDLA_RSRC_],h->nprows_);
     const int ldc=dc[DDLA_LLD_];
     const int tail=k%full;
-    const int pitches=tail>0 && tail!=full ? 2 : 1;
+    const int slots=alternate_a && alternate_b ? 2 : 1;
+    const bool overlap=slots==2;
 
     // The lists, in the order batch_bytes counts them.
     std::size_t count_tiles=0,pointers=0,diagonals=0;
-    batch_counts(h,uplo,n,k,full,dc,count_tiles,pointers,diagonals);
+    batch_counts(h,uplo,n,k,full,dc,count_tiles,pointers,diagonals,slots);
     char* const w0=w;
     char* const hw0=hw;
     const TA** device_a=nullptr;
@@ -243,12 +245,13 @@ void run(const DdlaHandle_t& h, char uplo, int n, int k, int full,
         host_widths[index-diagonal_first]=positions[3*index+2];
     }
 
-    // Panel addresses stay fixed across k panels. C and every pointer table
-    // are rebuilt on each run, permitting reuse with another output buffer.
-    for (int pitch=0;pitch<pitches;++pitch) {
-        const int kw=pitch==0 ? full : tail;
-        const TA* pa=a;
-        const TB* pb=b;
+    // A full panel uses its slot's plane. The short tail has its own
+    // pointer plane, with its panel addresses in the next alternating slot.
+    for (int pitch=0;pitch<slots+(tail!=0);++pitch) {
+        const int kw=pitch<slots ? full : tail;
+        const int slot=pitch<slots ? pitch : (k/full)%slots;
+        const TA* pa=slot ? alternate_a : a;
+        const TB* pb=slot ? alternate_b : b;
         const std::size_t base=pitch*count_tiles;
         for (std::size_t index=0;index<count_tiles;++index) {
             const int row=positions[3*index],column=positions[3*index+1];
@@ -276,15 +279,28 @@ void run(const DdlaHandle_t& h, char uplo, int n, int k, int full,
         }
         ap=device_a; bp=device_b; cp=device_c;
     }
-    for (int g=0;g<k;) {
+    void* const queue=overlap ? h->stream_data : nullptr;
+    if constexpr (Backend==DdlaBackend::GPU) {
+        if (overlap) {
+            DDLA_CHECK(detail::event_record_on(h,h->summa_input,h->stream));
+            DDLA_CHECK(detail::event_wait_on(h,h->summa_input,queue));
+            load(0,std::min(full,k));
+            DDLA_CHECK(detail::event_record_on(h,h->summa_ready[0],queue));
+        }
+    }
+    for (int g=0,stage=0;g<k;++stage) {
         const int kw=std::min(full,k-g);
-        load(g,kw);
+        const int slot=stage%slots;
+        if (overlap)
+            DDLA_CHECK(detail::event_wait_on(h,h->summa_ready[slot],h->stream));
+        else
+            load(g,kw);
         const T scale=g==0 ? beta : T(1);
-        const int pitch=kw==full ? 0 : 1;
+        const int pitch=kw==full ? slot : slots;
         const std::size_t base=pitch*count_tiles;
         for (int group=0;group<20;++group) {
             const bool diagonal=group>=17;
-            const T output_beta=diagonal ? T(0) : scale;
+            const T output_beta=diagonal ? T(overlap && g!=0) : scale;
             for (std::size_t done=0;done<counts[group];) {
                 const int batch=static_cast<int>(std::min<std::size_t>(counts[group]-done,std::numeric_limits<int>::max()));
                 const std::size_t start=base+first[group]+done;
@@ -293,9 +309,22 @@ void run(const DdlaHandle_t& h, char uplo, int n, int k, int full,
                 done+=batch;
             }
         }
-        blas_impl::gemmt_copy_run<Backend,T>(h,uplo,leaf,int(diagonals),0,scale,
-            diagonal_work,static_cast<T*>(nullptr),ldc,diagonal_targets,diagonal_widths);
         g+=kw;
+        // With two panel slots, the diagonal leaves accumulate in scratch
+        // and only touch the caller's triangle after the last product.
+        if (!overlap || g==k)
+            blas_impl::gemmt_copy_run<Backend,T>(h,uplo,leaf,int(diagonals),0,overlap ? beta : scale,
+                diagonal_work,static_cast<T*>(nullptr),ldc,diagonal_targets,diagonal_widths);
+        if constexpr (Backend==DdlaBackend::GPU) {
+            if (overlap && g<k) {
+                const int next=1-slot;
+                DDLA_CHECK(detail::event_record_on(h,h->summa_reuse[slot],h->stream));
+                if (stage!=0)
+                    DDLA_CHECK(detail::event_wait_on(h,h->summa_reuse[next],queue));
+                load(g,std::min(full,k-g));
+                DDLA_CHECK(detail::event_record_on(h,h->summa_ready[next],queue));
+            }
+        }
     }
 }
 
