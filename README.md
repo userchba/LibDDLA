@@ -15,6 +15,7 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 
 - [Build and prerequisites](#prerequisites), [runtime backend selection](#runtime-backend-selection), and [communication modes](#communication-modes)
 - [Data model and lifecycle](#data-model-and-lifecycle) and [API overview](#api-overview)
+- Distributed algorithm guide ([English](docs/algorithms/en/README.md) · [简体中文](docs/algorithms/README.md))
 - [Hermitian and tridiagonal eigensolvers](#hermitian-and-tridiagonal-eigensolvers), including partial and generalized problems
 - [Internal workspace interfaces](docs/workspace.md) for library developers
 - [Testing](#testing) and [0.0.7 release checks](docs/releases/0.0.7.md#release-checklist)
