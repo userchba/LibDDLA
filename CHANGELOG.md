@@ -42,6 +42,7 @@ final contracts below supersede intermediate `develop` interfaces.
   building the implementation still requires C++17.
 - Public GPU capability is expressed by `DDLA_HAS_GPU`; obsolete CPU capability
   guards and private backend definitions are unnecessary for public consumers.
+  `DDLA_HAS_CCL` reports whether GPU handles default to NCCL/RCCL.
 - Distributed LU pivots use handle-selected memory, including GPU device memory.
 - `ppotrf` returns `void` and reports through `info`; obsolete head correction
   arguments and behavior are removed. Rectangular process grids are supported.

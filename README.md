@@ -386,7 +386,9 @@ and rebuild native bindings together with their Fortran/Python consumers.
 
 Each handle stores a `DdlaCommunication` policy independently of its compute
 backend. CPU handles use `MPI`. GPU handles default to `CCL` when built with
-NCCL/RCCL and to `MPI` otherwise.
+NCCL/RCCL and to `MPI` otherwise. `<ddla/ddla_config.h>` records this choice
+for consumers at compile time: `DDLA_HAS_CCL` is `1` when `DDLA_USE_CCL` was
+enabled in a CUDA/HIP build and `0` otherwise.
 
 | Policy | GPU behaviour |
 |---|---|

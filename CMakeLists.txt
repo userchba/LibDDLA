@@ -55,6 +55,11 @@ if(DDLA_USE_CUDA OR DDLA_USE_HIP)
 else()
     set(DDLA_HAS_GPU 0)
 endif()
+if(DDLA_HAS_GPU AND DDLA_USE_CCL)
+    set(DDLA_HAS_CCL 1)
+else()
+    set(DDLA_HAS_CCL 0)
+endif()
 configure_file(
     ${PROJECT_SOURCE_DIR}/include/ddla/ddla_config.h.in
     ${CMAKE_CURRENT_BINARY_DIR}/include/ddla/ddla_config.h
