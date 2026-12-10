@@ -75,7 +75,7 @@ bool input_padding(const DdlaHandle_t& h,const int* d,int n,const std::vector<T>
     return true;
 }
 template<DdlaBackend B,class T>
-void exercise_on(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const char* method,char job='V') {
+void exercise(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const char* method,char job='V') {
     using namespace spectral_impl;
     using R=typename real_type<T>::type;
     Method restore;
@@ -239,18 +239,7 @@ void exercise_on(const DdlaHandle_t& h,int n,int nev,char uplo,int alias,const c
             <<" local_query_resource_backend="<<resources.retained_backend_bytes()<<std::endl;
 }
 template<DdlaBackend B,class T>
-void exercise(const DdlaHandle_t& parent,int n,int nev,char uplo,int alias,const char* method,char job='V')
-{
-    DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,B));
-    if constexpr(B==DdlaBackend::GPU)
-        if(requested_transport)DDLA_CHECK(ddlaSetCommunication(h,*requested_transport));
-    DDLA_CHECK(ddlaSet(h,parent->comm,parent->nprows_,parent->npcols_,requested_major));
-    exercise_on<B,T>(h,n,nev,uplo,alias,method,job);
-    DDLA_CHECK(ddlaDestroy(h));
-}
-
-template<DdlaBackend B,class T>
-void public_failure_order_on(const DdlaHandle_t& h) {
+void public_failure_order(const DdlaHandle_t& h) {
     using R=typename real_type<T>::type;
     Method restore;
     setenv("DDLA_EIGEN_METHOD","invalid-must-not-be-read",1);
@@ -273,16 +262,6 @@ void public_failure_order_on(const DdlaHandle_t& h) {
     require_close(h,"public zero order precedes invalid method",info,0);
 }
 template<DdlaBackend B,class T>
-void public_failure_order(const DdlaHandle_t& parent)
-{
-    DdlaHandle_t h=nullptr;DDLA_CHECK(ddlaInit(h,B));
-    if constexpr(B==DdlaBackend::GPU)
-        if(requested_transport)DDLA_CHECK(ddlaSetCommunication(h,*requested_transport));
-    DDLA_CHECK(ddlaSet(h,parent->comm,parent->nprows_,parent->npcols_,requested_major));
-    public_failure_order_on<B,T>(h);
-    DDLA_CHECK(ddlaDestroy(h));
-}
-template<DdlaBackend B,class T>
 void cases(const DdlaHandle_t& h) {
     exercise<B,T>(h,0,0,'U',0,"auto");
     exercise<B,T>(h,1,1,'L',0,"auto");
@@ -295,10 +274,17 @@ void cases(const DdlaHandle_t& h) {
     }
     public_failure_order<B,T>(h);
 }
-void body(const DdlaHandle_t& h,const Shape&) {
-    constexpr auto B=ddla_test::execution_backend;
+void body(const DdlaHandle_t& parent,const Shape&) {
+    constexpr DdlaBackend B = ddla_test::execution_backend;
+    DdlaHandle_t h = nullptr;
+    DDLA_CHECK(ddlaInit(h,B));
+    if constexpr (B == DdlaBackend::GPU) {
+        if (requested_transport) DDLA_CHECK(ddlaSetCommunication(h,*requested_transport));
+    }
+    DDLA_CHECK(ddlaSet(h,parent->comm,parent->nprows_,parent->npcols_,requested_major));
     cases<B,float>(h); cases<B,double>(h);
     cases<B,std::complex<float>>(h); cases<B,std::complex<double>>(h);
+    DDLA_CHECK(ddlaDestroy(h));
 }
 } // namespace
 int main(int argc,char** argv)
