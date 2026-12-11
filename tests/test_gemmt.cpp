@@ -297,6 +297,291 @@ void analytic_large(DdlaHandle_t h,char symmetry,char uplo,int& cases,long doubl
     finish_check<T>(h,true,symmetry,uplo,ta,tb,n,k,1,error,bad,cases,worst);
 }
 
+#if DDLA_HAS_GPU
+// Low-rank analytic double-precision test helpers for the large HIP GEMMT and
+// aligned HIP/RCCL PGEMMT overlap paths (enabled via DDLA_GEMMT_HIP_LARGE).
+struct LargeAnalyticDouble {
+    int k;
+    bool cancellation;
+    long double sigma[2][2]{};
+    long double bound[2][2]{};
+
+    static double feature(int i, int axis) {
+        return axis == 0 ? ((i % 7) - 3) / 8.0 : ((i % 11) - 5) / 16.0;
+    }
+    double weight(int l) const {
+        if (!cancellation) return ((l % 3) + 1) / 4.0;
+        const double sign = l < k / 2 ? 1.0 : -1.0;
+        return sign * 1024.0 + ((l % 5) - 2) / 8.0;
+    }
+    static double x(int i, int l) {
+        return feature(i, 0) * feature(l + 5, 0) + feature(i, 1) * feature(l + 5, 1);
+    }
+    double row(int l, int j) const { return weight(l) * x(j + 3, l); }
+    double av(int i, int l) const { return x(i, l) + (l % 2 ? 0.5 * x(i, l - 1) : 0.0); }
+    double bv(int l, int j) const {
+        return row(l, j) - (l % 2 == 0 && l + 1 < k ? 0.5 * row(l + 1, j) : 0.0);
+    }
+
+    LargeAnalyticDouble(int k_in, bool cancel_in) : k(k_in), cancellation(cancel_in) {
+        for (int l = 0; l < k; ++l) {
+            const long double w = weight(l);
+            for (int q = 0; q < 2; ++q) {
+                for (int r = 0; r < 2; ++r) {
+                    const long double term = w * feature(l + 5, q) * feature(l + 5, r);
+                    sigma[q][r] += term;
+                    bound[q][r] += std::abs(term);
+                }
+            }
+        }
+    }
+
+    std::pair<long double, long double> ab_exact_and_bound(int i, int j) const {
+        long double sum = 0, ab_bound = 0;
+        for (int q = 0; q < 2; ++q) {
+            for (int r = 0; r < 2; ++r) {
+                const long double xi = feature(i, q), xj = feature(j + 3, r);
+                sum += xi * sigma[q][r] * xj;
+                ab_bound += std::abs(xi) * bound[q][r] * std::abs(xj);
+            }
+        }
+        return {sum, ab_bound};
+    }
+
+    double init_c(int i, int j, double alpha, double beta, int shift) const {
+        const double base = value<double>(i + shift, j + 2 * shift, 3);
+        if (!cancellation || beta == 0.0) return base;
+        const auto [sum, _] = ab_exact_and_bound(i, j);
+        return static_cast<double>((-static_cast<long double>(alpha) * sum + 0.125L * base) / beta);
+    }
+};
+
+template <DdlaBackend Backend>
+void local_large_hip_case(DdlaHandle_t h, char uplo, char ta, char tb,
+                          int n, int k, int lda, double alpha, double beta,
+                          bool cancellation, int& cases, long double& worst)
+{
+    long double error = 0;
+    int bad = 0;
+    if (ddlaGetRank(h) == 0) {
+        const LargeAnalyticDouble oracle(k, cancellation);
+        const int ar = ta == 'N' ? n : k, ac = ta == 'N' ? k : n;
+        const int br = tb == 'N' ? k : n, bc = tb == 'N' ? n : k;
+        const int ldb = std::max(1, br) + 4;
+        const int ldc = std::max(1, n) + 5;
+        const double guard = -987.25;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        std::vector<double> ah(std::size_t(lda) * (ac + 2), guard);
+        std::vector<double> bh(std::size_t(ldb) * (bc + 2), guard);
+        std::vector<double> ch(std::size_t(ldc) * (n + 2), guard);
+        for (int j = 0; j < ac; ++j)
+            for (int i = 0; i < ar; ++i)
+                ah[i + std::size_t(j) * lda] = ta == 'N' ? oracle.av(i, j) : oracle.av(j, i);
+        for (int j = 0; j < bc; ++j)
+            for (int i = 0; i < br; ++i)
+                bh[i + std::size_t(j) * ldb] = tb == 'N' ? oracle.bv(i, j) : oracle.bv(j, i);
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) {
+                const bool inside = uplo == 'U' ? i <= j : i >= j;
+                ch[i + std::size_t(j) * ldc] = (!inside || beta == 0.0)
+                    ? nan : oracle.init_c(i, j, alpha, beta, 0);
+            }
+        ddla::vector<double> a(h, ah.size()), b(h, bh.size()), c(h, ch.size());
+        DDLA_CHECK(ddlaMemcpy(h, a.data(), ah.data(), ah.size() * sizeof(double)));
+        DDLA_CHECK(ddlaMemcpy(h, b.data(), bh.data(), bh.size() * sizeof(double)));
+        DDLA_CHECK(ddlaMemcpy(h, c.data(), ch.data(), ch.size() * sizeof(double)));
+        gemmt<double>(h, uplo, ta, tb, n, k, alpha, a.data(), lda, b.data(), ldb, beta, c.data(), ldc);
+        std::vector<double> out(ch.size()), aa(ah.size()), bb(bh.size());
+        DDLA_CHECK(ddlaMemcpy(h, out.data(), c.data(), out.size() * sizeof(double)));
+        DDLA_CHECK(ddlaMemcpy(h, aa.data(), a.data(), aa.size() * sizeof(double)));
+        DDLA_CHECK(ddlaMemcpy(h, bb.data(), b.data(), bb.size() * sizeof(double)));
+        DDLA_CHECK(ddlaSynchronize(h));
+        if (std::memcmp(aa.data(), ah.data(), aa.size() * sizeof(double)) ||
+            std::memcmp(bb.data(), bh.data(), bb.size() * sizeof(double)))
+            bad = 1;
+        for (std::size_t p = 0; p < out.size(); ++p) {
+            const int i = static_cast<int>(p % ldc), j = static_cast<int>(p / ldc);
+            if (i < n && j < n && (uplo == 'U' ? i <= j : i >= j)) {
+                const auto [sum, ab_bound] = oracle.ab_exact_and_bound(i, j);
+                const long double old = beta == 0.0
+                    ? 0.0L : static_cast<long double>(beta) * oracle.init_c(i, j, alpha, beta, 0);
+                const long double want = static_cast<long double>(alpha) * sum + old;
+                const long double denom = std::max(1.0L, std::abs(static_cast<long double>(alpha)) * ab_bound + std::abs(old));
+                const long double e = std::abs(static_cast<long double>(out[p]) - want) / denom;
+                if (!std::isfinite(e)) bad = 1;
+                else error = std::max(error, e);
+            } else if (std::memcmp(&out[p], &ch[p], sizeof(double))) {
+                bad = 1;
+            }
+        }
+    }
+    finish_check<double>(h, false, 'G', uplo, ta, tb, n, k, cancellation ? 8 : 7, error, bad, cases, worst);
+}
+
+template <DdlaBackend Backend>
+void distributed_large_hip_case(DdlaHandle_t h, char uplo, char ta, char tb,
+                                int n, int k, int nb, double alpha, double beta,
+                                int rsrc_a, int csrc_a, int rsrc_b, int csrc_b,
+                                int rsrc_c, int csrc_c, bool cancellation,
+                                bool borrowed_switch_output, int& cases, long double& worst)
+{
+    int pr, pc;
+    ddlaGetGridDims(h, pr, pc);
+    const LargeAnalyticDouble oracle(k, cancellation);
+    const int ar = ta == 'N' ? n : k, ac = ta == 'N' ? k : n;
+    const int br = tb == 'N' ? k : n, bc = tb == 'N' ? n : k;
+    Matrix<double> a(h, ar, ac, nb, nb, rsrc_a, csrc_a, 1, false);
+    Matrix<double> b(h, br, bc, nb, nb, rsrc_b, csrc_b, 2, false);
+    Matrix<double> c(h, n, n, nb, nb, rsrc_c, csrc_c, 3, false);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto fill = [&](Matrix<double>& z, int rows, int cols, auto value_at) {
+        for (int j = 0; j < z.nc; ++j)
+            for (int i = 0; i < z.nr; ++i) {
+                const int gi = indxl2g(i, nb, z.r, z.d[DDLA_RSRC_], pr);
+                const int gj = indxl2g(j, nb, z.c, z.d[DDLA_CSRC_], pc);
+                if (gi < rows && gj < cols) z.host[i + std::size_t(j) * z.d[DDLA_LLD_]] = value_at(gi, gj);
+            }
+        z.reset();
+    };
+    fill(a, ar, ac, [&](int i, int j) { return ta == 'N' ? oracle.av(i, j) : oracle.av(j, i); });
+    fill(b, br, bc, [&](int i, int j) { return tb == 'N' ? oracle.bv(i, j) : oracle.bv(j, i); });
+    const auto fill_c = [&](Matrix<double>& target, double beta_v, int shift) {
+        fill(target, n, n, [&](int i, int j) {
+            const bool inside = uplo == 'U' ? i <= j : i >= j;
+            return (!inside || beta_v == 0.0) ? nan : oracle.init_c(i, j, alpha, beta_v, shift);
+        });
+    };
+    fill_c(c, beta, 0);
+
+    const auto check_output = [&](Matrix<double>& target, double beta_v, int shift, long double& err, int& bad) {
+        const auto out = target.download();
+        for (std::size_t p = 0; p < out.size(); ++p) {
+            const int i = static_cast<int>(p % target.d[DDLA_LLD_]);
+            const int j = static_cast<int>(p / target.d[DDLA_LLD_]);
+            const int gi = indxl2g(i, nb, target.r, target.d[DDLA_RSRC_], pr);
+            const int gj = indxl2g(j, nb, target.c, target.d[DDLA_CSRC_], pc);
+            if (i < target.nr && j < target.nc && gi < n && gj < n && (uplo == 'U' ? gi <= gj : gi >= gj)) {
+                const auto [sum, ab_bound] = oracle.ab_exact_and_bound(gi, gj);
+                const long double old = beta_v == 0.0
+                    ? 0.0L : static_cast<long double>(beta_v) * oracle.init_c(gi, gj, alpha, beta_v, shift);
+                const long double want = static_cast<long double>(alpha) * sum + old;
+                const long double denom = std::max(1.0L, std::abs(static_cast<long double>(alpha)) * ab_bound + std::abs(old));
+                const long double e = std::abs(static_cast<long double>(out[p]) - want) / denom;
+                if (!std::isfinite(e)) bad = 1;
+                else err = std::max(err, e);
+            } else if (std::memcmp(&out[p], &target.host[p], sizeof(double))) {
+                bad = 1;
+            }
+        }
+    };
+
+    long double error = 0;
+    int bad = 0;
+    if (!borrowed_switch_output) {
+        pgemmt<double>(h, uplo, ta, tb, n, k, alpha, a.data, a.d, b.data, b.d, beta, c.data, c.d);
+        check_output(c, beta, 0, error, bad);
+    } else {
+        const double beta2 = beta == 0.0 ? 0.3 : -0.5;
+        Matrix<double> c2(h, n, n, nb, nb, rsrc_c, csrc_c, 4, false);
+        fill_c(c2, beta2, 2);
+        std::size_t backend_bytes = 0, host_bytes = 0;
+        pgemmt_impl::workspace_size<double>(h, uplo, ta, tb, true, n, k, a.d, b.d, c.d, &backend_bytes, &host_bytes);
+        ddla::vector<char> backend_work(h, backend_bytes + 512);
+        std::vector<char> host_work(host_bytes + 512, char(0x5a));
+        std::array<char, 256> guard;
+        guard.fill(char(0x5a));
+        DDLA_CHECK(ddlaMemcpy(h, backend_work.data(), guard.data(), 256));
+        DDLA_CHECK(ddlaMemcpy(h, backend_work.data() + 256 + backend_bytes, guard.data(), 256));
+        // Reuse the same borrowed scratch across consecutive calls with distinct output buffers.
+        pgemmt_impl::run<Backend, double>(h, uplo, ta, tb, true, n, k, alpha, a.data, a.d, b.data, b.d,
+            beta, c.data, c.d, backend_work.data() + 256, backend_bytes, host_work.data() + 256, host_bytes);
+        pgemmt_impl::run<Backend, double>(h, uplo, ta, tb, true, n, k, alpha, a.data, a.d, b.data, b.d,
+            beta2, c2.data, c2.d, backend_work.data() + 256, backend_bytes, host_work.data() + 256, host_bytes);
+        std::array<char, 256> first, last;
+        DDLA_CHECK(ddlaMemcpy(h, first.data(), backend_work.data(), 256));
+        DDLA_CHECK(ddlaMemcpy(h, last.data(), backend_work.data() + 256 + backend_bytes, 256));
+        DDLA_CHECK(ddlaSynchronize(h));
+        const bool guards = first == guard && last == guard &&
+            std::all_of(host_work.begin(), host_work.begin() + 256, [](char x) { return x == char(0x5a); }) &&
+            std::all_of(host_work.end() - 256, host_work.end(), [](char x) { return x == char(0x5a); });
+        if (!guards) bad = 1;
+        check_output(c, beta, 0, error, bad);
+        check_output(c2, beta2, 2, error, bad);
+    }
+    const auto aa = a.download(), bb = b.download();
+    if (std::memcmp(aa.data(), a.host.data(), aa.size() * sizeof(double)) ||
+        std::memcmp(bb.data(), b.host.data(), bb.size() * sizeof(double)))
+        bad = 1;
+    finish_check<double>(h, true, 'G', uplo, ta, tb, n, k, cancellation ? 8 : 7, error, bad, cases, worst);
+}
+
+template <DdlaBackend Backend>
+void hip_large_cases(DdlaHandle_t h, int pr, int pc, char major, bool local, int& cases, long double& worst)
+{
+    if (local) {
+        // Local HIP GEMMT lower_bulk_by_column path: N>=4096, K>=4096, LDA>=8192, LDA%4096==0.
+        local_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 4096, 8192, -0.75, 0.0, false, cases, worst);
+        local_large_hip_case<Backend>(h, 'L', 'N', 'T', 4101, 4096, 8192, 1.25, 0.3, false, cases, worst);
+        local_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 4096, 8192, -0.75, -0.5, true, cases, worst);
+    }
+    // Distributed PGEMMT overlap path across all process grids and R/C orders:
+    // aligned NN with both tail-slot parities (K=1025 -> slot 0, K=1537 -> slot 1),
+    // shifted-but-aligned descriptor origins, padded LLD (via Matrix), and NaN-poisoned beta=0.
+    for (char uplo : {'L', 'U'}) {
+        distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 1025, 512, -0.75, 0.0,
+            0, 0, 0, 0, 0, 0, false, false, cases, worst);
+        distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 1537, 512, 1.25, 0.3,
+            pr - 1, pc - 1, pr - 1, pc - 1, pr - 1, pc - 1, false, false, cases, worst);
+    }
+    const bool deep = local || (pr == 2 && pc == 2 && major == 'R');
+    if (!deep) return;
+    // Full beta sweep (0, 1, 0.3, -0.5), even multi-panel K=2048, and cancellation-sensitive data.
+    for (char uplo : {'L', 'U'}) {
+        for (double beta : {0.0, 1.0, 0.3, -0.5}) {
+            distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 2048, 512, -0.75, beta,
+                0, 0, 0, 0, 0, 0, false, false, cases, worst);
+            distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 1537, 512, -0.75, beta,
+                0, 0, 0, 0, 0, 0, true, false, cases, worst);
+        }
+        distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 1025, 512, -0.75, 0.3,
+            0, 0, 0, 0, 0, 0, true, false, cases, worst);
+        // Borrowed workspace: guards + consecutive calls reusing scratch with different output buffers.
+        distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 1025, 512, 1.25, 0.3,
+            0, 0, 0, 0, 0, 0, false, true, cases, worst);
+        distributed_large_hip_case<Backend>(h, uplo, 'N', 'N', 4101, 1537, 512, -0.75, 0.0,
+            pr - 1, pc - 1, pr - 1, pc - 1, pr - 1, pc - 1, false, true, cases, worst);
+    }
+    // Fallback coverage: transposed inputs, misaligned origins, threshold boundaries, and MPI transport.
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'T', 4101, 1025, 512, -0.75, 0.3,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    distributed_large_hip_case<Backend>(h, 'U', 'T', 'N', 4101, 1025, 512, -0.75, -0.5,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 1025, 512, -0.75, 0.3,
+        pr - 1, 0, 0, pc - 1, 0, 0, false, false, cases, worst);
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4095, 1025, 512, -0.75, 0.3,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    // Enabled NB=256 overlap path (both tail-slot parities: K=1281 -> slot 1, K=1025 -> slot 0).
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 1281, 256, -0.75, 0.3,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    distributed_large_hip_case<Backend>(h, 'U', 'N', 'N', 4101, 1025, 256, 1.25, 0.0,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    // Threshold boundaries: single-panel K<=NB and NB<256 fallback.
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 512, 512, -0.75, 0.3,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 1025, 128, -0.75, 0.3,
+        0, 0, 0, 0, 0, 0, false, false, cases, worst);
+    if constexpr (Backend == DdlaBackend::GPU) {
+        const DdlaCommunication saved = ddlaGetCommunication(h);
+        if (saved != DdlaCommunication::MPI) {
+            DDLA_CHECK(ddlaSetCommunication(h, DdlaCommunication::MPI));
+            distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 1025, 512, -0.75, 0.3,
+                0, 0, 0, 0, 0, 0, false, false, cases, worst);
+            DDLA_CHECK(ddlaSetCommunication(h, saved));
+        }
+    }
+}
+#endif
+
 template <DdlaBackend Backend,typename T>
 void scalar_cases(DdlaHandle_t h,bool local,int& cases,long double& worst) {
     const auto one=[&](char s,char u,char ta,char tb,int n,int k,int nb,int mode,bool shifted) {
@@ -402,6 +687,14 @@ void run(MPI_Comm comm,int pr,int pc,char major,bool local) {
             }
         }
     }
+#if DDLA_HAS_GPU
+    if constexpr (Backend == DdlaBackend::GPU) {
+        if (const char* text=std::getenv("DDLA_GEMMT_HIP_LARGE")) {
+            if (*text && std::string(text) != "0")
+                hip_large_cases<Backend>(h,pr,pc,major,local,cases,worst);
+        }
+    }
+#endif
     invalid_cases<Backend>(h,local);
     if(ddlaGetRank(h)==0) std::cout<<"GEMMT_PASS backend="<<int(Backend)<<" grid="<<pr<<'x'<<pc
         <<" major="<<major<<" local_tested="<<local<<" cases="<<cases

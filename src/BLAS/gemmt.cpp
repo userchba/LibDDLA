@@ -89,7 +89,7 @@ __global__ void real_diagonal_kernel(int n, R* c, int ldc)
 // partial diagonal tile. Build their pointer tables on the device so the
 // public wrapper needs no temporary host storage or extra synchronization.
 template <typename T, typename TA, typename TB>
-__global__ void triangular_pointers(bool upper,int n,int block,char ta,char tb,
+__global__ void triangular_pointers(bool upper,bool lower_bulk_by_column,int n,int block,char ta,char tb,
     const TA* a,int lda,const TB* b,int ldb,T* c,int ldc,T* temporary,
     const TA** ap,const TB** bp,T** cp,std::size_t count)
 {
@@ -106,10 +106,16 @@ __global__ void triangular_pointers(bool upper,int n,int block,char ta,char tb,
         int i,j;
         T* output;
         if (index<big_rectangles) {
+            if (lower_bulk_by_column) index=big_rectangles-1-index;
             j=int((1+sqrt(1+8.0*double(index)))/2);
             while (std::size_t(j)*(j-1)/2>index) --j;
             while (std::size_t(j)*(j+1)/2<=index) ++j;
             i=int(index-std::size_t(j)*(j-1)/2);
+            if (lower_bulk_by_column) {
+                const int upper_row=i;
+                i=full-1-j;
+                j=full-1-upper_row;
+            }
             i*=block;j*=block;
         } else if ((index-=big_rectangles)<big_edges) {
             i=int(index)*block;j=full*block;
@@ -205,8 +211,18 @@ void batched_triangle(const DdlaHandle_t& h,char uplo,char ta,char tb,int n,int 
     const std::size_t mixed_bytes=bytes-std::size_t(cursor-static_cast<char*>(workspace));
     if constexpr (Backend==DdlaBackend::GPU) {
 #if DDLA_HAS_GPU
+        bool lower_bulk_by_column=false;
+#if defined(DDLA_USE_HIP)
+        if constexpr (std::is_same_v<T,double> && std::is_same_v<T,TA> && std::is_same_v<T,TB>) {
+            // Group by B tile for long products with widely spaced columns of A.
+            // The row-wise order repeatedly dispatches the same A tile with
+            // this pitch and can be much slower in hipBLAS.
+            lower_bulk_by_column=!upper_triangle && ta=='N' && n>=4096 && k>=4096 &&
+                                 lda>=8192 && lda%4096==0;
+        }
+#endif
         triangular_pointers<T,TA,TB><<<static_cast<unsigned>(std::min<std::size_t>((count+255)/256,65535)),256,0,static_cast<gpuStream_t>(h->stream)>>>(
-            upper_triangle,n,block,ta,tb,a,lda,b,ldb,c,ldc,temporary,ap,bp,cp,count);
+            upper_triangle,lower_bulk_by_column,n,block,ta,tb,a,lda,b,ldb,c,ldc,temporary,ap,bp,cp,count);
         DDLA_CHECK(ddlaGetLastError(h));
 #endif
     } else {

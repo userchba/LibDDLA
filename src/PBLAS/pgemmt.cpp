@@ -27,6 +27,23 @@
 namespace ddla { namespace pgemmt_impl { namespace {
 
 template <typename T,typename TA,typename TB>
+bool can_overlap_panels(const DdlaHandle_t& h,char ta,char tb,int n,int k,
+    const int* da,const int* db,const int* dc)
+{
+#if defined(DDLA_USE_HIP) && defined(DDLA_USE_CCL)
+    if constexpr (std::is_same_v<T,double> && std::is_same_v<T,TA> && std::is_same_v<T,TB>) {
+        const int nb=dc[DDLA_MB_];
+        // Panel overlap shrinks each contraction step to nb; synchronized 4-DCU NB sweeps
+        // (32..1024) show regressions for nb<=128 and consistent speedups for nb>=256.
+        return h->backend==DdlaBackend::GPU && h->communication()==DdlaCommunication::CCL &&
+               h->nprocs>1 && n>=4096 && nb>=256 && nb<=pblas::contraction_width(h,nb,k)/2 &&
+               ta=='N' && tb=='N' && pblas::panel_local_layout(true,da,dc) && pblas::panel_local_layout(false,db,dc);
+    }
+#endif
+    return false;
+}
+
+template <typename T,typename TA,typename TB>
 void scratch(const DdlaHandle_t& h, char ta, char tb, bool product, int n, int k,
     const int* da, const int* db, const int* dc, std::size_t (&count)[4],
     std::size_t (&add)[2][2], std::size_t& triangle_bytes)
@@ -78,8 +95,18 @@ void workspace_size(const DdlaHandle_t& h, char uplo, char ta, char tb, bool pro
         *host_bytes+=detail::padded_bytes<char>(bytes[1]);
     }
     if (n>0 && product && h->nprocs>1 && (h->backend==DdlaBackend::GPU || !std::is_same_v<T,TA> || !std::is_same_v<T,TB>)) {
+        const int nb=dc[DDLA_MB_];
         std::size_t backend=0,host=0;
-        panel::batch_bytes<T,TA,TB>(h,uplo,n,k,pblas::contraction_width(h,dc[DDLA_MB_],k,!std::is_same_v<T,TA> || !std::is_same_v<T,TB>),dc,backend,host);
+        panel::batch_bytes<T,TA,TB>(h,uplo,n,k,pblas::contraction_width(h,nb,k,!std::is_same_v<T,TA> || !std::is_same_v<T,TB>),dc,backend,host);
+        if (can_overlap_panels<T,TA,TB>(h,ta,tb,n,k,da,db,dc)) {
+            std::size_t pipelined_backend=0,pipelined_host=0;
+            panel::batch_bytes<T,TA,TB>(h,uplo,n,k,nb,dc,pipelined_backend,pipelined_host,2);
+            // Aligned one-block panels use neither redistribution nor B's
+            // pitched append. Their unused scratch also fits the extra lists.
+            const auto reusable=detail::padded_bytes<T>(count[2])+detail::padded_bytes<TB>(count[3]);
+            backend=std::max(backend,pipelined_backend>reusable ? pipelined_backend-reusable : 0);
+            host=std::max(host,pipelined_host);
+        }
         *backend_bytes+=backend;
         *host_bytes+=host;
     }
@@ -95,6 +122,8 @@ void run(const DdlaHandle_t& h, char uplo, char ta, char tb, bool product,
     scratch<T,TA,TB>(h,ta,tb,product,n,k,da,db,dc,count,add,triangle_bytes);
     void* triangle_work=triangle_bytes ? static_cast<char*>(backend_work)+backend_bytes-triangle_bytes : nullptr;
     backend_bytes-=triangle_bytes;
+    const bool overlap=product && can_overlap_panels<T,TA,TB>(h,ta,tb,n,k,da,db,dc) &&
+                       !h->communication_group_depth;
     try {
         if(h->nprocs==1 && product) {
             blas_impl::gemmt_run<Backend,T,TA,TB>(h,uplo,ta,tb,n,k,alpha,A,da[DDLA_LLD_],B,db[DDLA_LLD_],beta,C,dc[DDLA_LLD_],triangle_work,triangle_bytes);
@@ -108,8 +137,10 @@ void run(const DdlaHandle_t& h, char uplo, char ta, char tb, bool product,
         char* hw=static_cast<char*>(host_work);
         TA* const a=detail::take<TA>(w,count[0]);
         TB* const b=detail::take<TB>(w,count[1]);
-        T* const work=detail::take<T>(w,count[2]);
-        TB* const b_tile=detail::take<TB>(w,count[3]);
+        T* const work=overlap ? nullptr : detail::take<T>(w,count[2]);
+        TB* const b_tile=overlap ? nullptr : detail::take<TB>(w,count[3]);
+        TA* const alternate_a=overlap ? a+count[0]/2 : nullptr;
+        TB* const alternate_b=overlap ? b+count[1]/2 : nullptr;
         char* add_work[2];
         char* add_host[2];
         for (int i=0;i<2;++i) {
@@ -128,13 +159,22 @@ void run(const DdlaHandle_t& h, char uplo, char ta, char tb, bool product,
                 add_work[i],add[i][0],add_host[i],add[i][1]);
         };
         if (product) {
+            const int nb=dc[DDLA_MB_];
             const auto prepare=[&](int g,int kw) {
+                if (overlap) {
+                    const bool alternate=(g/nb)%2;
+                    pblas::broadcast_panel<Backend,TA>(h,true,n,kw,A,0,g,da,alternate ? alternate_a : a,h->stream_data);
+                    pblas::broadcast_panel<Backend,TB>(h,false,kw,n,B,g,0,db,alternate ? alternate_b : b,h->stream_data);
+                    return;
+                }
                 load(true,ta,g,kw,A,da,a);
                 load(false,tb,g,kw,B,db,b);
             };
-            panel::run<Backend,T>(h,uplo,n,k,pblas::contraction_width(h,dc[DDLA_MB_],k,!std::is_same_v<T,TA> || !std::is_same_v<T,TB>),
+            const int width=overlap ? nb : pblas::contraction_width(h,nb,k,!std::is_same_v<T,TA> || !std::is_same_v<T,TB>);
+            panel::run<Backend,T>(h,uplo,n,k,width,
                 alpha,beta,C,dc,prepare,a,b,w,backend_bytes-used,hw,host_bytes-host_used,
-                triangle_work,triangle_bytes,/*cpu_batch=*/!std::is_same_v<T,TA> || !std::is_same_v<T,TB>);
+                triangle_work,triangle_bytes,/*cpu_batch=*/!std::is_same_v<T,TA> || !std::is_same_v<T,TB>,
+                alternate_a,alternate_b);
         } else
             pblas::triangle_panel_run<Backend,T,TA,TB>(h,uplo,false,n,0,alpha,a,b,beta,
                 C,dc,triangle_work,triangle_bytes);
@@ -143,6 +183,8 @@ void run(const DdlaHandle_t& h, char uplo, char ta, char tb, bool product,
         // Retire queued host reads before the caller reuses or releases scratch.
         if (ddlaGetBackend(h) == DdlaBackend::GPU)
             try { (void)ddlaSynchronize(h); } catch (...) {}
+        if (overlap)
+            try { (void)detail::synchronize_on(h,h->stream_data); } catch (...) {}
         throw;
     }
 }
