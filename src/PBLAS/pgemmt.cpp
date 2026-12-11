@@ -33,8 +33,10 @@ bool can_overlap_panels(const DdlaHandle_t& h,char ta,char tb,int n,int k,
 #if defined(DDLA_USE_HIP) && defined(DDLA_USE_CCL)
     if constexpr (std::is_same_v<T,double> && std::is_same_v<T,TA> && std::is_same_v<T,TB>) {
         const int nb=dc[DDLA_MB_];
+        // Panel overlap shrinks each contraction step to nb; synchronized 4-DCU NB sweeps
+        // (32..1024) show regressions for nb<=128 and consistent speedups for nb>=256.
         return h->backend==DdlaBackend::GPU && h->communication()==DdlaCommunication::CCL &&
-               h->nprocs>1 && n>=4096 && nb<=pblas::contraction_width(h,nb,k)/2 &&
+               h->nprocs>1 && n>=4096 && nb>=256 && nb<=pblas::contraction_width(h,nb,k)/2 &&
                ta=='N' && tb=='N' && pblas::panel_local_layout(true,da,dc) && pblas::panel_local_layout(false,db,dc);
     }
 #endif
