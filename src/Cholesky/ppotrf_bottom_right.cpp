@@ -1,4 +1,5 @@
 #include "cholesky_workspace.h"
+#include "cholesky_driver_workspace.h"
 #include "BLAS/blas_impl.h"
 #include "check_agree.h"
 #include "potrf_bottom_right_internal.h"
@@ -10,7 +11,6 @@
 #include <type_traits>
 
 #include <ddla/ddla.h>
-#include <ddla/ddla_vector.h>
 #include "ddla_desc.h"
 #include "ddla_connector.h"
 #include "ddla_stream.h"
@@ -339,21 +339,14 @@ void ppotrf_bottom_right(
     cholesky_impl::ppotrf_bottom_right_check<Backend>(handle, uplo, n, A, descA);
     info = 0;
     if (n == 0) return;
-    std::size_t backend_bytes = 0, host_bytes = 0;
-    vector<char> backend_work(handle);
-    std::vector<char> host_work;
-    auto prepare = [&] {
-        cholesky_impl::ppotrf_bottom_right_workspace_size<T>(handle, uplo, n, A, descA,
-            &backend_bytes, &host_bytes);
-        backend_work.resize(backend_bytes);
-        host_work.resize(host_bytes);
-    };
-    if (handle->nprocs > 1)
-        detail::agree_local(handle, "ppotrf_bottom_right workspace preparation", prepare);
-    else
-        prepare();
+    cholesky_impl::CholeskyDriverWorkspace workspace(handle, "ppotrf_bottom_right workspace preparation",
+        [&](std::size_t* backend_bytes, std::size_t* host_bytes) {
+            cholesky_impl::ppotrf_bottom_right_workspace_size<T>(handle, uplo, n, A, descA,
+                backend_bytes, host_bytes);
+        });
     cholesky_impl::ppotrf_bottom_right_run<Backend, T>(handle, uplo, n, A, descA, info,
-        backend_work.data(), backend_bytes, host_work.data(), host_bytes);
+        workspace.backend.data(), workspace.backend.size(),
+        workspace.host.data(), workspace.host.size());
 }
 
 #define INSTANTIATE_PPOTRF_BOTTOM_RIGHT(BACKEND, TYPE)                                   \
