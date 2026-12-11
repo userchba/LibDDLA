@@ -560,8 +560,8 @@ void hip_large_cases(DdlaHandle_t h, int pr, int pc, char major, bool local, int
         pr - 1, 0, 0, pc - 1, 0, 0, false, false, cases, worst);
     distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4095, 1025, 512, -0.75, 0.3,
         0, 0, 0, 0, 0, 0, false, false, cases, worst);
-    // Enabled NB=256 overlap path (both tail-slot parities: K=769 -> slot 1, K=1025 -> slot 0).
-    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 769, 256, -0.75, 0.3,
+    // Enabled NB=256 overlap path (both tail-slot parities: K=1281 -> slot 1, K=1025 -> slot 0).
+    distributed_large_hip_case<Backend>(h, 'L', 'N', 'N', 4101, 1281, 256, -0.75, 0.3,
         0, 0, 0, 0, 0, 0, false, false, cases, worst);
     distributed_large_hip_case<Backend>(h, 'U', 'N', 'N', 4101, 1025, 256, 1.25, 0.0,
         0, 0, 0, 0, 0, 0, false, false, cases, worst);
