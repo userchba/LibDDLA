@@ -1,6 +1,5 @@
 #include "BLAS/blas_impl.h"
 #include "PBLAS/ptrtri_impl.h"
-#include "blas_pointer_mode.h"
 #include "check_agree.h"
 #include "comm_traits.h"
 #include "ddla_desc.h"
@@ -477,18 +476,7 @@ void invert(const DdlaHandle_t &h, char u, int n, T *a, const int *d, int &info)
                 host.resize(layout.host_bytes);
             });
         const PotriGeometry g(h, u, n, d, layout.short_product);
-        if constexpr (B == DdlaBackend::GPU)
-        {
-#if DDLA_HAS_GPU
-            detail::blas_host_pointer_mode_scope pointer_mode(
-                static_cast<gpublasHandle_t>(h->blasH));
-            execute<B, T>(g, a, info, layout, work.data(), work.size(), host.data(), host.size());
-#endif
-        }
-        else
-        {
-            execute<B, T>(g, a, info, layout, work.data(), work.size(), host.data(), host.size());
-        }
+        execute<B, T>(g, a, info, layout, work.data(), work.size(), host.data(), host.size());
     }
     catch (...)
     {
