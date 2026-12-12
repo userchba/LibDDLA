@@ -5,134 +5,94 @@
 #include "instantiate.h"
 
 #include <cassert>
-#include <cstddef>
 #include <complex>
+#include <cstddef>
 
-namespace ddla::detail {
+namespace ddla::detail
+{
+
+namespace
+{
 
 #if DDLA_HAS_GPU
-
-namespace {
-
-template <typename T>
-__global__ void reverse_upper_to_lower_kernel(
-    int n, const T* A, int lda, T* B, int ldb)
-{
-    const int row = blockIdx.x * blockDim.x + threadIdx.x;
-    const int column = blockIdx.y * blockDim.y + threadIdx.y;
-    if(row >= n || column >= n || row < column){
-        return;
-    }
-
-    const int source_row = n - 1 - row;
-    const int source_column = n - 1 - column;
-    B[row + static_cast<std::size_t>(column) * ldb] =
-        A[source_row + static_cast<std::size_t>(source_column) * lda];
-}
-
-template <typename T>
-__global__ void reverse_lower_to_upper_kernel(
-    int n, const T* B, int ldb, T* A, int lda)
-{
-    const int row = blockIdx.x * blockDim.x + threadIdx.x;
-    const int column = blockIdx.y * blockDim.y + threadIdx.y;
-    if(row >= n || column >= n || row > column){
-        return;
-    }
-
-    const int source_row = n - 1 - row;
-    const int source_column = n - 1 - column;
-    A[row + static_cast<std::size_t>(column) * lda] =
-        B[source_row + static_cast<std::size_t>(source_column) * ldb];
-}
 
 constexpr int kTileSize = 16;
 
-} // namespace
+template <bool UpperToLower, typename T>
+__global__ void reverse_triangle_kernel(int n, const T *src, int lds, T *dst, int ldd)
+{
+    const int row = blockIdx.x * blockDim.x + threadIdx.x;
+    const int column = blockIdx.y * blockDim.y + threadIdx.y;
+    if (row >= n || column >= n || (UpperToLower ? row < column : row > column))
+        return;
+
+    const int source_row = n - 1 - row;
+    const int source_column = n - 1 - column;
+    dst[row + static_cast<std::size_t>(column) * ldd] =
+        src[source_row + static_cast<std::size_t>(source_column) * lds];
+}
 
 #endif // DDLA_HAS_GPU
 
-template <DdlaBackend Backend, typename T>
-void reverse_upper_to_lower(
-    const DdlaHandle_t& handle, int n, const T* A, int lda,
-    T* B, int ldb)
+template <bool UpperToLower, DdlaBackend Backend, typename T>
+void reverse_triangle(const DdlaHandle_t &handle, int n, const T *src, int lds, T *dst, int ldd)
 {
     assert(n >= 0);
-    assert(lda >= (n > 0 ? n : 1));
-    assert(ldb >= (n > 0 ? n : 1));
-    if(n == 0){
+    assert(lds >= (n > 0 ? n : 1));
+    assert(ldd >= (n > 0 ? n : 1));
+    if (n == 0)
         return;
-    }
-    assert(A != nullptr);
-    assert(B != nullptr);
+    assert(src != nullptr);
+    assert(dst != nullptr);
 
-    if constexpr (Backend == DdlaBackend::CPU){
-        // B(r, c) = A(n-1-r, n-1-c) for r >= c, the host form of reverse_upper_to_lower_kernel
-        for(int column = 0; column < n; ++column){
-            for(int row = column; row < n; ++row){
-                B[row + static_cast<std::size_t>(column) * ldb] =
-                    A[(n - 1 - row) + static_cast<std::size_t>(n - 1 - column) * lda];
+    if constexpr (Backend == DdlaBackend::CPU)
+    {
+        // dst(r, c) = src(n-1-r, n-1-c) over the lower (UpperToLower) or upper (!UpperToLower) triangle.
+        for (int column = 0; column < n; ++column)
+        {
+            const int row_begin = UpperToLower ? column : 0;
+            const int row_end = UpperToLower ? n : column + 1;
+            for (int row = row_begin; row < row_end; ++row)
+            {
+                dst[row + static_cast<std::size_t>(column) * ldd] =
+                    src[(n - 1 - row) + static_cast<std::size_t>(n - 1 - column) * lds];
             }
         }
-    }else{
+    }
+    else
+    {
 #if DDLA_HAS_GPU
         const gpuStream_t stream = static_cast<gpuStream_t>(handle->stream);
         using DeviceT = DeviceScalarT<T>;
         static_assert(sizeof(DeviceT) == sizeof(T));
         const dim3 threads(kTileSize, kTileSize);
-        const dim3 blocks(
-            (n + kTileSize - 1) / kTileSize,
-            (n + kTileSize - 1) / kTileSize);
-        reverse_upper_to_lower_kernel<DeviceT><<<blocks, threads, 0, stream>>>(
-            n, reinterpret_cast<const DeviceT*>(A), lda,
-            reinterpret_cast<DeviceT*>(B), ldb);
+        const dim3 blocks((n + kTileSize - 1) / kTileSize, (n + kTileSize - 1) / kTileSize);
+        reverse_triangle_kernel<UpperToLower, DeviceT><<<blocks, threads, 0, stream>>>(
+            n, reinterpret_cast<const DeviceT *>(src), lds, reinterpret_cast<DeviceT *>(dst), ldd);
         DDLA_CHECK(ddlaGetLastError(handle));
 #endif
     }
+}
+
+} // namespace
+
+template <DdlaBackend Backend, typename T>
+void reverse_upper_to_lower(const DdlaHandle_t &handle, int n, const T *A, int lda, T *B, int ldb)
+{
+    reverse_triangle<true, Backend, T>(handle, n, A, lda, B, ldb);
 }
 
 template <DdlaBackend Backend, typename T>
-void reverse_lower_to_upper(
-    const DdlaHandle_t& handle, int n, const T* B, int ldb,
-    T* A, int lda)
+void reverse_lower_to_upper(const DdlaHandle_t &handle, int n, const T *B, int ldb, T *A, int lda)
 {
-    assert(n >= 0);
-    assert(lda >= (n > 0 ? n : 1));
-    assert(ldb >= (n > 0 ? n : 1));
-    if(n == 0){
-        return;
-    }
-    assert(A != nullptr);
-    assert(B != nullptr);
-
-    if constexpr (Backend == DdlaBackend::CPU){
-        // A(r, c) = B(n-1-r, n-1-c) for r <= c, the host form of reverse_lower_to_upper_kernel
-        for(int column = 0; column < n; ++column){
-            for(int row = 0; row <= column; ++row){
-                A[row + static_cast<std::size_t>(column) * lda] =
-                    B[(n - 1 - row) + static_cast<std::size_t>(n - 1 - column) * ldb];
-            }
-        }
-    }else{
-#if DDLA_HAS_GPU
-        const gpuStream_t stream = static_cast<gpuStream_t>(handle->stream);
-        using DeviceT = DeviceScalarT<T>;
-        static_assert(sizeof(DeviceT) == sizeof(T));
-        const dim3 threads(kTileSize, kTileSize);
-        const dim3 blocks(
-            (n + kTileSize - 1) / kTileSize,
-            (n + kTileSize - 1) / kTileSize);
-        reverse_lower_to_upper_kernel<DeviceT><<<blocks, threads, 0, stream>>>(
-            n, reinterpret_cast<const DeviceT*>(B), ldb,
-            reinterpret_cast<DeviceT*>(A), lda);
-        DDLA_CHECK(ddlaGetLastError(handle));
-#endif
-    }
+    reverse_triangle<false, Backend, T>(handle, n, B, ldb, A, lda);
 }
 
-#define INSTANTIATE_REVERSE(BACKEND, TYPE)                                                              \
-    template void reverse_upper_to_lower<BACKEND, TYPE>(const DdlaHandle_t&, int, const TYPE*, int, TYPE*, int); \
-    template void reverse_lower_to_upper<BACKEND, TYPE>(const DdlaHandle_t&, int, const TYPE*, int, TYPE*, int)
+#define INSTANTIATE_REVERSE(BACKEND, TYPE)                                                         \
+    template void reverse_upper_to_lower<BACKEND, TYPE>(const DdlaHandle_t &, int, const TYPE *,   \
+                                                        int, TYPE *, int);                         \
+    template void reverse_lower_to_upper<BACKEND, TYPE>(const DdlaHandle_t &, int, const TYPE *,   \
+                                                        int, TYPE *, int)
 
 DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE_REVERSE)
 
