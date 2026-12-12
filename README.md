@@ -13,6 +13,7 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 
 ## Documentation
 
+- [Tuning distributed calculations](docs/performance.md) covers CPU threads, GPU communication, matrix products, solves and eigensolvers.
 - Installation and dependencies ([English](docs/install.md) · [简体中文](docs/install.zh-CN.md)), [runtime backend selection](#runtime-backend-selection), and [communication modes](#communication-modes)
 - [Data model and lifecycle](#data-model-and-lifecycle) and [API overview](#api-overview)
 - Distributed algorithm guide ([English](docs/algorithms/en/README.md) · [简体中文](docs/algorithms/README.md))
@@ -235,13 +236,17 @@ OpenMP threads (`DDLA_USE_OPENMP`, default ON when OpenMP is found; without it t
 identical results).  Rules for a threaded run:
 
 - Set `OMP_NUM_THREADS` to the threads per rank; `DDLA_EIG_THREADS` takes precedence.
-  Without either positive override, each rank derives its budget from its allowed
-  CPU affinity: each CPU contributes one divided by the number of node-local
-  ranks allowed on that CPU, and the total is rounded down (minimum one).
+  Without either positive override, Linux uses CPU affinity when every rank
+  on the node has a valid mask. Each CPU contributes one divided by the
+  number of node-local ranks allowed on that CPU, and the total is rounded
+  down (minimum one).
   Disjoint ten-core bindings retain ten workers per rank; four ranks sharing
   forty allowed CPUs also receive ten. Partially overlapping masks share only
-  their common CPUs. The budget is fixed when `ddlaSet` sets up the handle;
-  later environment or affinity changes take effect after another `ddlaSet`.
+  their common CPUs. Otherwise LibDDLA divides the available CPU count by the
+  node-local rank count. [Set the budget explicitly](docs/performance.md#cpu-ranks-and-threads)
+  on macOS or when affinity is unavailable. The budget is fixed when
+  `ddlaSet` sets up the handle. Later environment or affinity changes take
+  effect after another `ddlaSet`.
 - Each nonempty CPU rank normally makes one native LAPACK STEDC call for its
   local eigenvectors. Independent blocks with different scales can require
   separate calls. The native solves use the handle's host-thread budget for
