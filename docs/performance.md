@@ -20,14 +20,21 @@ the fraction of eigenvectors requested.
 2. Bind each rank to a disjoint set of physical cores. For a hybrid run,
    start with one thread per bound core. Set affinity and thread variables
    **before** `ddlaSet`. A positive `DDLA_EIG_THREADS` takes precedence over
-   `OMP_NUM_THREADS` for the handle's host worker budget. Without either,
-   LibDDLA estimates the budget from CPU affinity. Repeat `ddlaSet`
+   `OMP_NUM_THREADS` for the handle's host worker budget. Repeat `ddlaSet`
    collectively if the binding or budget changes.
 3. Check the BLAS loaded by the application. OpenMP-enabled host kernels
    and threaded BLAS are separate capabilities. A sequential BLAS can
    leave a single large GEMM on one core. On Linux check `ldd` on the
    executable and `libddla.so` in the job environment. Inspect the link
    command for static builds.
+
+Without a positive override, LibDDLA accounts for overlapping CPU masks on
+Linux when every node-local rank can query its affinity. Otherwise each rank
+divides its available CPU count by the number of ranks on that node, rounding
+down to at least one worker. A rank without an affinity mask uses
+`std::thread::hardware_concurrency()` for that count. On macOS and other
+systems without affinity detection, set the thread count explicitly because
+the reported hardware count may exceed your allocation.
 
 For example, on one node with 16 physical cores and Open MPI, replace
 `./solver` with a program that sets up a four-rank grid:
@@ -77,6 +84,11 @@ broadcasts of at least 1 MiB across nodes with equal rank counts and at least
 two ranks per node in the participating group. A single-node or CCL run
 cannot exercise this comparison.
 
+If direct GPU-aware MPI is slow on Hygon DCUs with Open MPI and UCX, compare
+the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
+[HIP/DTK troubleshooting note](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
+Keep this experiment specific to that stack and verify the numerical result.
+
 ## Distributed matrix products
 
 Start with a near-square process grid for square matrices. For rectangular
@@ -96,9 +108,13 @@ and the algorithm choice unchanged.
 | One K block | Use as a low-scratch comparison. A smaller positive value still processes at least one block. |
 | Two, four or eight K blocks | Larger local GEMMs may help when K is long. Check memory and the slowest rank. The grid and K length cap the actual grouping. |
 
-For a K block of 128, try 128, 256, 512 and 1,024 in separate runs.
-If timings do not move, the grid may already cap the grouping or the
-automatic route may be AC or BC. Those routes ignore the K-panel width.
+AB groups whole K blocks. The GPU overlaps communication and computation
+with two panel slots, each capped at one rank's block-rounded share of K.
+The synchronous CPU path uses one slot and can combine up to four shares,
+depending on the grid. For example, with K = 4,096, 128-wide blocks and a
+4 × 4 grid, one share spans 1,024 entries. A target of 2,048 can group 16
+blocks on CPU but only eight on GPU. Increasing the target beyond the cap
+leaves the grouping unchanged. AC and BC ignore the K-panel width.
 See [algorithm selection](../README.md#distributed-matrix-multiplication).
 
 If the consumer only reads one triangle, consider
@@ -127,11 +143,24 @@ See [LU routines](../README.md#lu-factorization-solve-and-drivers).
 Choose the output before tuning `pheevd`. It overwrites the active input,
 so restore A before each trial.
 
-| Required result | Arguments | Work saved |
+| Required result | Arguments | Effect |
 |---|---|---|
 | Eigenvalues only | `jobz='N'`, `nev=0` | Skip vector output and back-transformation. |
-| Lowest `r` eigenvectors | `jobz='V'`, `nev=r`, `0 < r < n` | Size Z for at least `n × r` and limit vector redistribution and back-transformation. All n eigenvalues still return. |
+| Lowest `r` eigenvectors | `jobz='V'`, `nev=r`, `0 < r < n` | Size Z for at least `n × r`. The distributed paths redistribute and back-transform only the requested vectors. All n eigenvalues still return. |
 | Full eigenbasis | `jobz='V'`, `nev=n` | Use this case to compare full-vector timings. |
+
+On the single-rank local vendor path, a vector request still computes
+the full eigenbasis with `syevd` or `heevd`. A smaller `nev` allows a
+smaller Z buffer. When a copy is needed, only the first `nev` columns
+are copied.
+
+For the distributed one- and two-stage solvers, the default
+`DDLA_EIG_TRIDIAGONAL=dc` computes the full tridiagonal eigenbasis by
+divide and conquer. With `jobz='V'` and `0 < nev < n`, try
+`DDLA_EIG_TRIDIAGONAL=selected` on every rank. Bisection and inverse
+iteration can reduce tridiagonal vector work and storage. The dense
+reduction still runs, so measure the complete solve. This option has no
+effect on local vendor solves, values-only calls or full-vector requests.
 
 Start with `DDLA_EIGEN_METHOD=auto` and clear inherited stage-specific
 overrides. Even a nonempty `DDLA_EIG_CPU_ACCUM=0` can change automatic
@@ -154,8 +183,57 @@ ctest --test-dir build -R '^test_cpu_pgemm_mpi4$' --output-on-failure
 DDLA_PGEMM_KPANEL=128 ctest --test-dir build -R '^test_cpu_pgemm_mpi4$' --output-on-failure
 ```
 
-These are correctness checks. For performance decisions use the production
-dimensions and transpose flags. Warm up first, separate setup and transfers
+## Compare performance
+
+Build both benchmarks with `BUILD_TESTS=ON`. Use four MPI slots and keep
+the same binding and thread settings across trials. The examples use
+matrices of order 4,096 on a 2 × 2 process grid.
+
+```bash
+cmake --build build --target benchmark_pgemm_branches benchmark_pheevd
+```
+
+### Sweep the GEMM panel width
+
+`benchmark_pgemm_branches` exercises internal algorithms, including ones
+that the public dispatcher might skip. The first argument selects `cpu`
+or, in a GPU-enabled build, `gpu`.
+
+```bash
+for width in 128 256 512 1024; do
+  echo "K panel target $width"
+  DDLA_PGEMM_KPANEL=$width mpirun -np 4 build/tests/benchmark_pgemm_branches \
+    cpu 2 2 4096 4096 4096 N N 128 5 d
+done
+```
+
+Compare the `RESULT` rows with `AB` in the first algorithm column. The
+last four fields give the requested branch, automatic choice, median
+elapsed seconds over five repetitions and maximum discrepancy from AB.
+Check the `auto` rows to see how the public choice behaves.
+
+### Compare full-vector eigensolvers
+
+`benchmark_pheevd` uses the CPU in a CPU-only build and the GPU in a
+CUDA or HIP build. For the GPU case, allocate a device per rank and
+verify the transport first. Use a fresh shell or unset the GEMM override.
+
+```bash
+unset DDLA_PGEMM_KPANEL
+for method in one_stage two_stage; do
+  DDLA_EIGEN_METHOD=$method mpirun -np 4 build/tests/benchmark_pheevd \
+    --grid 2x2 --nb 64 --reps 3 --check 4096
+done
+```
+
+Require `ok` and inspect `resid` and `ortho` before comparing `time_med`
+in the `PHEEVD_BENCH` lines. This benchmark requests all vectors, so it
+cannot measure the partial-vector `selected` route.
+
+### Check the application
+
+Use the production dimensions and transpose flags when deciding which
+settings to keep. Warm up first, separate setup and transfers
 from repeated calls, and measure the full application too. Synchronize the
 handle before stopping a GPU timer and compare the maximum elapsed time
 over ranks. Record peak host memory and per-device memory.
