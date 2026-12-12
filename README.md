@@ -13,6 +13,7 @@ See the [changelog](CHANGELOG.md) for changes since 0.0.6.
 
 ## Documentation
 
+- [Tuning distributed calculations](docs/performance.md) covers CPU threads, GPU communication, matrix products, solves and eigensolvers.
 - Installation and dependencies ([English](docs/install.md) · [简体中文](docs/install.zh-CN.md)), [runtime backend selection](#runtime-backend-selection), and [communication modes](#communication-modes)
 - [Data model and lifecycle](#data-model-and-lifecycle) and [API overview](#api-overview)
 - Distributed algorithm guide ([English](docs/algorithms/en/README.md) · [简体中文](docs/algorithms/README.md))
