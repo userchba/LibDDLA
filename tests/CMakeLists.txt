@@ -319,6 +319,17 @@ if(TARGET workspace_trace)
         endif()
     endforeach()
 endif()
+# A two-rank grid skips bottom-right Cholesky, which requires a square grid.
+# Cover the single-rank solver paths with the same workspace checks.
+if(TARGET test_workspace_factorizations AND DDLA_TEST_NP GREATER 1)
+    add_test(NAME test_workspace_factorizations_mpi1
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_workspace_factorizations> ${MPIEXEC_POSTFLAGS})
+    get_property(_factor_env TEST test_workspace_factorizations_mpi PROPERTY ENVIRONMENT)
+    get_property(_factor_labels TEST test_workspace_factorizations_mpi PROPERTY LABELS)
+    set_tests_properties(test_workspace_factorizations_mpi1 PROPERTIES
+        PROCESSORS 1 LABELS "${_factor_labels}" ENVIRONMENT "${_factor_env}")
+endif()
 if(DDLA_USE_CUDA)
     if(TARGET test_workspace_trace)
         target_link_libraries(test_workspace_trace PRIVATE CUDA::cudart)
