@@ -117,7 +117,7 @@ public:
         assert(a_ != nullptr || g_.local_rows == 0 || g_.local_cols == 0);
 
         // Carve in the exact order ppotrf_bottom_right_workspace_size counts (cholesky_workspace.h).
-        // The diagonal block shares its start with first_; solver_ overlays second_.
+        // The diagonal block shares storage with first_. The solver uses the reserved mirror storage.
         max_batch_count_ = batch_capacity(handle, n, desc);
         std::size_t count[3];
         panel_counts(handle, uplo, n, desc, true, count);
@@ -133,7 +133,10 @@ public:
         w = std::max(w, front);
         solver_ = w;
         solver_bytes_ = backend_bytes - static_cast<std::size_t>(w - base);
-        second_ = detail::take<T>(w, count[2]);
+        // On a relay rank the two axes own identical global block sequences.
+        // Forward first_ directly and use it for both operands in the update.
+        T* const mirror = detail::take<T>(w, count[2]);
+        second_ = g_.myprow == g_.relay_row ? first_ : mirror;
         assert(static_cast<std::size_t>(w - base) <= backend_bytes);
         row_panel_ = g_.upper ? first_ : second_;
         col_panel_ = g_.upper ? second_ : first_;
@@ -187,7 +190,6 @@ public:
     {
         // Upper (A = U * U^H): U01 * U11^H = A01 along the owning process column.
         // Lower (A = L^H * L): L11^H * L10 = A10 along the owning process row.
-        if (step.offset == 0) return;
         const bool holds_panel = g_.upper ? (g_.mypcol == step.owner_col) : (g_.myprow == step.owner_row);
         if (!holds_panel) return;
         const CommScope along = g_.upper ? CommScope::Col : CommScope::Row;
@@ -210,7 +212,6 @@ public:
 
     void broadcast_and_mirror_panel(const BottomRightStep& step)
     {
-        if (step.offset == 0) return;
         const CommScope across = g_.upper ? CommScope::Row : CommScope::Col;
         const CommScope along = g_.upper ? CommScope::Col : CommScope::Row;
         const int panel_root = g_.upper ? step.owner_col : step.owner_row;
@@ -220,20 +221,15 @@ public:
         }
         // Square grids map the solved panel directly through relay ranks onto the orthogonal axis.
         if (step.mirror_length <= 0) return;
-        const bool is_relay = g_.upper ? (g_.myprow == g_.relay_row) : (g_.mypcol == g_.relay_col);
         const int mirror_root = g_.upper ? g_.relay_row : g_.relay_col;
-        if (is_relay) {
-            assert((g_.upper ? g_.row_count(step.offset) : g_.col_count(step.offset)) == step.mirror_length);
-            DDLA_CHECK(ddlaMemcpy(g_.h, second_, first_,
-                std::size_t(step.mirror_length) * step.width * sizeof(T)));
-        }
+        assert(second_ != first_ || step.panel_length == step.mirror_length);
         commBcast<Backend>(g_.h, along, second_,
             std::size_t(step.mirror_length) * step.width, mirror_root);
     }
 
     void update_leading_matrix(const BottomRightStep& step)
     {
-        if (step.offset == 0 || step.row_prefix <= 0 || step.col_prefix <= 0) return;
+        if (step.row_prefix <= 0 || step.col_prefix <= 0) return;
         // step.offset is always a multiple of nb, so every leading block tile is full nb-by-nb.
         const int ld_left = g_.upper ? step.row_prefix : step.width;
         const int ld_right = g_.upper ? step.col_prefix : step.width;
@@ -313,7 +309,9 @@ void ppotrf_bottom_right_run(
         for (int block_start = ((n - 1) / nb) * nb; block_start >= 0; block_start -= nb) {
             const BottomRightStep step = cholesky.step_at(block_start);
             if (!cholesky.factor_diagonal(step, info)) return;
-            cholesky.solve_panel(step);
+            if (step.offset == 0) break;
+            // Several owners can fail independently during TRSM or packing.
+            detail::agree_local(handle, "ppotrf_bottom_right panel", [&] { cholesky.solve_panel(step); });
             cholesky.broadcast_and_mirror_panel(step);
             cholesky.update_leading_matrix(step);
             DDLA_CHECK(ddlaSynchronize(handle));

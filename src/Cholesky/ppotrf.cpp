@@ -274,7 +274,7 @@ public:
             DDLA_CHECK(ddlaSynchronize(g_.h));
             DDLA_CHECK(ddlaMemcpy(g_.h, &block_info, info_buffer_, sizeof(int)));
             DDLA_CHECK(ddlaSynchronize(g_.h));
-            if (block_info != 0) return;
+            if (block_info != 0 || step.offset + step.width == g_.n) return;
             DDLA_CHECK(ddlaMemcpy2D(g_.h, block_diag_, std::size_t(step.width) * sizeof(T),
                 diag, std::size_t(g_.ld) * sizeof(T),
                 std::size_t(step.width) * sizeof(T), step.width));
@@ -316,12 +316,10 @@ public:
         if (step.panel_length > 0)
             commBcast<Backend>(g_.h, across, first_, std::size_t(step.panel_length) * step.width, panel_root);
         if (g_.relay) {
-            // Square aligned grids relay the packed panel through diagonal ranks without transposing.
-            if (g_.myprow == g_.mypcol && step.mirror_length > 0)
-                DDLA_CHECK(ddlaMemcpy(g_.h, second_, first_,
-                    std::size_t(step.mirror_length) * step.width * sizeof(T)));
+            // A diagonal rank forwards its first panel and uses it directly in HERK.
+            T* const mirror = g_.myprow == g_.mypcol ? first_ : second_;
             if (step.mirror_length > 0)
-                commBcast<Backend>(g_.h, along, second_,
+                commBcast<Backend>(g_.h, along, mirror,
                     std::size_t(step.width) * step.mirror_length, g_.lower ? g_.mypcol : g_.myprow);
             return;
         }
@@ -399,8 +397,9 @@ void ppotrf_run(
         const int nb = array_descA[DDLA_MB_];
         for (int n_s = 0; n_s < n; n_s += nb) {
             const CholeskyStep step = cholesky.step_at(n_s);
-            if (!cholesky.factor_diagonal(step, info)) break;
-            cholesky.solve_panel(step);
+            if (!cholesky.factor_diagonal(step, info) || step.offset + step.width == n) break;
+            // All ranks, including empty owners, must agree before the panel broadcasts.
+            detail::agree_local(handle, "ppotrf panel", [&] { cholesky.solve_panel(step); });
             cholesky.broadcast_and_mirror_panel(step);
             cholesky.update_trailing_matrix(step);
             DDLA_CHECK(ddlaSynchronize(handle));
