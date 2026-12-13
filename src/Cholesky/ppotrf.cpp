@@ -360,6 +360,9 @@ void ppotrf_check(const DdlaHandle_t& h, char uplo, int n, const void* A, int ia
         const int nl = num_loc(n, d[DDLA_NB_], h->mypcol_, d[DDLA_CSRC_], h->npcols_);
         if (n && ml && nl && !A) throw std::invalid_argument("ppotrf: null local matrix");
     });
+    int signature[10] = {int(Backend), uplo, n};
+    detail::descriptor_signature(signature + 3, d);
+    detail::agree_signature(h, "ppotrf", signature);
 }
 
 template <DdlaBackend Backend, class T>

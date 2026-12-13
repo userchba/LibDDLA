@@ -42,6 +42,10 @@ void ppotrs_check(
             && num_loc(cols, db[DDLA_NB_], h->mypcol_, db[DDLA_CSRC_], h->npcols_) && !B)
             throw std::invalid_argument("ppotrs: null local right-hand side");
     });
+    int signature[20] = {int(Backend), side, uplo, trans, n, nrhs};
+    detail::descriptor_signature(signature + 6, da);
+    detail::descriptor_signature(signature + 13, db);
+    detail::agree_signature(h, "ppotrs", signature);
 }
 
 template <DdlaBackend Backend, typename T>

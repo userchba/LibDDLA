@@ -19,10 +19,11 @@ void pposv_check(
     const void* B, int ib, int jb, const int* db
 )
 {
-    ppotrf_check<Backend>(h, uplo, n, A, ia, ja, da);
+    // The solve check already validates A and agrees on both descriptors.
     ppotrs_check<Backend>(h, side, uplo, trans, n, nrhs, A, da, B, db);
     detail::agree_check(h, "pposv", [&](detail::Agree&) {
-        if (ib != 1 || jb != 1) throw std::invalid_argument("pposv: offsets must be one");
+        if (ia != 1 || ja != 1 || ib != 1 || jb != 1)
+            throw std::invalid_argument("pposv: offsets must be one");
     });
 }
 
