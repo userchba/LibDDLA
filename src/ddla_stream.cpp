@@ -246,10 +246,25 @@ void DdlaStream::set_local_device(int dev)
 #if DDLA_HAS_GPU
     GPU_CHECK(gpuSetDevice(dev));
     local_device = dev;
+#if defined(DDLA_USE_HIP)
+    hipDeviceProp_t properties{};
+    GPU_CHECK(hipGetDeviceProperties(&properties,dev));
+    hip_gfx906 = is_gfx906(properties.gcnArchName);
+#endif
 #else
     (void)dev;
     throw std::runtime_error("ddla: GPU resources unavailable in this build");
 #endif
+}
+
+bool DdlaStream::agree_device_binding(MPI_Comm group, bool failed)
+{
+    // Include the capability veto in the existing binding agreement. Every
+    // member must select the same broadcast roots, including on mixed nodes.
+    int state[] = {failed, !hip_gfx906};
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, state, 2, MPI_INT, MPI_MAX, group));
+    all_hip_gfx906 = !state[0] && !state[1];
+    return !state[0];
 }
 
 void DdlaStream::init(MPI_Comm comm_group, char order)
@@ -271,10 +286,9 @@ void DdlaStream::init(int rows, int cols, MPI_Comm comm_group, char order)
         std::exception_ptr bind_error;
         try { set_local_device(device); }
         catch (...) { bind_error = std::current_exception(); }
-        int failed = bind_error ? 1 : 0;
-        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, comm_group));
+        const bool bound = agree_device_binding(comm_group, bind_error != nullptr);
         if (bind_error) std::rethrow_exception(bind_error);
-        if (failed) throw std::runtime_error("ddla: GPU device binding failed on another rank");
+        if (!bound) throw std::runtime_error("ddla: GPU device binding failed on another rank");
     } else {
         local_device = 0;
     }
@@ -340,6 +354,7 @@ void DdlaStream::clean()
     myprow_ = mypcol_ = -1;
     nprows_ = npcols_ = 0;
     local_device = -1;
+    hip_gfx906 = all_hip_gfx906 = false;
     initialized = false;
     communication_group_depth = 0;
     communication_group_queue = nullptr;

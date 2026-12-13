@@ -17,6 +17,7 @@
 #include <type_traits>
 
 #include "gemm_mixed_cpu.h"
+#include "gemm_mixed_dispatch.h"
 #include "instantiate.h"
 #include "require_backend.h"
 #include "vbatched_impl.h"
@@ -88,13 +89,15 @@ __global__ void mixed_pack(char tb, int k, int nj, int j0, const R* B, int ldb, 
 
 template <typename R, bool Batched = false>
 __global__ void mixed_combine(int m, int nj, const R* D, R ar, R ai, R br, R bi,
-                              R* C, int ldc, void* const* array = nullptr, int j0 = 0, std::size_t stride = 0)
+                              R* C, int ldc, void* const* array = nullptr, int j0 = 0, std::size_t stride = 0,
+                              bool conjugate = false)
 {
     if constexpr (Batched) { C=static_cast<R*>(array[blockIdx.z])+2*std::size_t(j0)*ldc; D+=blockIdx.z*stride; }
     for (std::size_t p = std::size_t(blockIdx.x)*blockDim.x + threadIdx.x;
          p < std::size_t(m)*nj; p += std::size_t(blockDim.x)*gridDim.x) {
         const std::size_t i = p%m, j = p/m;
-        mixed_store(C, i+j*ldc, D[i+2*j*m], D[i+(2*j+1)*m], ar, ai, br, bi);
+        const R im = D[i+(2*j+1)*m];
+        mixed_store(C, i+j*ldc, D[i+2*j*m], conjugate ? -im : im, ar, ai, br, bi);
     }
 }
 
@@ -325,6 +328,62 @@ void mixed_gpu(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
     R* const work=detail::take<R>(w,std::size_t(2)*k*nb+std::size_t(2)*m*nb);
     assert(static_cast<std::size_t>(w-static_cast<char*>(scratch))<=bytes);
     R* result=work+std::size_t(2)*k*nb;
+#if defined(DDLA_USE_HIP)
+    if constexpr (std::is_same_v<R,double>) {
+        const auto route = detail::hip_mixed_rc(h->hip_gfx906,ta,tb,m,n,k);
+        // A stationary B leaves a short, transposed A and many columns
+        // of B. Pack A as well and trade contraction depth for a wider
+        // real GEMM, without exceeding the original panel allocation.
+        if (route == detail::MixedRC::transpose_left) {
+            constexpr int cols = 2048;
+            const std::size_t capacity = (std::size_t(k)+m)*2*nb;
+            const auto available = capacity-std::size_t(2)*m*cols;
+            const int depth = std::min<std::size_t>(k,available/(2*cols+m)/64*64);
+            assert(depth > 0);
+            R* const left = work+std::size_t(2)*cols*depth;
+            R* const tmp = left+std::size_t(m)*depth;
+            for (int j0 = 0; j0 < n;) {
+                const int nj = std::min(cols,n-j0);
+                for (int l = 0; l < k;) {
+                    const int kk = std::min(depth,k-l);
+                    blas_impl::geam_run<DdlaBackend::GPU,R>(h,'T','N',m,kk,
+                        R(1),A+l,lda,R(0),nullptr,1,left,m);
+                    mixed_pack<<<mixed_blocks(std::size_t(kk)*nj),256,0,stream>>>(
+                        'N',kk,nj,j0,b+2*std::size_t(l),ldb,work);
+                    GPU_CHECK(gpuGetLastError());
+                    blas_impl::gemm_run<DdlaBackend::GPU,R>(h,'N','N',m,2*nj,kk,
+                        R(1),left,m,work,kk,l == 0 ? R(0) : R(1),tmp,m);
+                    l += kk;
+                }
+                mixed_combine<<<mixed_blocks(std::size_t(m)*nj),256,0,stream>>>(
+                    m,nj,tmp,ar,ai,br,bi,c+std::size_t(2)*j0*ldc,ldc);
+                GPU_CHECK(gpuGetLastError());
+                j0 += nj;
+            }
+            return;
+        }
+        // With long, widely pitched columns, use the transposed complex
+        // panel directly as 2*nj real rows. Its storage has the same size
+        // as the usual pair of real columns per complex column.
+        if (route == detail::MixedRC::interleaved_right) {
+            using Z = std::complex<R>;
+            for (int j0 = 0; j0 < n;) {
+                const int nj = std::min(nb,n-j0);
+                const Z* const bj = B + (tb == 'N' ? std::size_t(j0)*ldb : std::size_t(j0));
+                // A is real, so for B^H conjugate the product before applying alpha.
+                blas_impl::geam_run<DdlaBackend::GPU,Z>(h,tb == 'N' ? 'T' : 'N','N',
+                    nj,k,Z(1),bj,ldb,Z(0),nullptr,1,reinterpret_cast<Z*>(work),nj);
+                blas_impl::gemm_run<DdlaBackend::GPU,R>(h,'N','T',m,2*nj,k,
+                    R(1),A,lda,work,2*nj,R(0),result,m);
+                mixed_combine<<<mixed_blocks(std::size_t(m)*nj),256,0,stream>>>(
+                    m,nj,result,ar,ai,br,bi,c+std::size_t(2)*j0*ldc,ldc,nullptr,0,0,tb == 'C');
+                GPU_CHECK(gpuGetLastError());
+                j0 += nj;
+            }
+            return;
+        }
+    }
+#endif
     for (int j0=0; j0<n;) {
         const int nj=std::min(nb,n-j0);
         mixed_pack<<<mixed_blocks(std::size_t(k)*nj),256,0,stream>>>(tb,k,nj,j0,b,ldb,work);
@@ -393,6 +452,29 @@ void mixed_gpu_cr(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
     R* const p2=detail::take<R>(w,pack_elems+res_elems);
     assert(static_cast<std::size_t>(w-static_cast<char*>(scratch))<=bytes);
     R* const d=p2+pack_elems;
+#if defined(DDLA_USE_HIP)
+    // With real coefficients, the interleaved rows of A and C already
+    // match the real BLAS layout. Normalize only a transposed left input.
+    // Retain the packed column loop for large NN updates. A single
+    // real call with twice the row count is slower for these shapes.
+    const int depth = detail::hip_mixed_cr_depth(h->hip_gfx906,ta,tb,m,n,k,lda,ldc,ai,bi);
+    if (depth) {
+        if (ta != 'N') {
+            using Z = std::complex<R>;
+            blas_impl::geam_run<DdlaBackend::GPU,Z>(h,ta,'N',m,k,Z(1),A,lda,
+                Z(0),nullptr,1,reinterpret_cast<Z*>(p2),m);
+        }
+        const R* const left = ta == 'N' ? a : p2;
+        const int pitch = ta == 'N' ? 2*lda : 2*m;
+        for (int l = 0; l < k;) {
+            const int kk = std::min(depth,k-l);
+            blas_impl::gemm_run<DdlaBackend::GPU,R>(h,'N',tb,2*m,n,kk,ar,
+                left+std::size_t(l)*pitch,pitch,B+l,ldb,l == 0 ? br : R(1),c,2*ldc);
+            l += kk;
+        }
+        return;
+    }
+#endif
     mixed_pack_cr<<<mixed_blocks(std::size_t(m)*k),256,0,stream>>>(
         ta,m,k,a,lda,ar,ai,p2);
     GPU_CHECK(gpuGetLastError());

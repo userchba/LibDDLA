@@ -54,7 +54,35 @@ comparing runs. CPU `gemmBatched` can distribute independent products across
 workers and temporarily limit a supported BLAS to one thread per product.
 Some solver phases also adjust vendor thread counts. Avoid unrelated
 concurrent BLAS calls in that process while these controls are active.
+
+With OpenMP, CPU `trtrm` tiles products of order at least 512 when the
+handle has at least two host workers. Tiles are 64 wide for matching
+effective triangles below order 1024 and for any pair below order 2048
+with more than eight workers. All other tiled cases use width 128.
+
+CPU mixed GEMM considers rebalancing an uneven final wave of tiles at
+four workers for contraction lengths of at least 512, and at five to eight
+workers for lengths of at least 2048. Larger teams retain the original
+grid. Eligible complex-left products can still write the result directly.
+
+Tiled CPU `trtrm` and CPU mixed GEMM use `ScopedBlasThreads` to set a
+recognized OpenBLAS or MKL thread count to one, restoring it on exit.
+These settings are process-global.
+Avoid overlapping unrelated BLAS calls in the same process during the guard.
+
 See [CPU threads](../README.md#cpu-threads-openmp).
+
+## HIP mixed GEMM and triangular products
+
+The shape and pitch thresholds for the extra real-left layouts and the
+interleaved complex-left GEMM were tuned on Hygon DCU (gfx906). The handle
+records the architecture at device setup. Other HIP devices retain the
+standard kernels and packed panels.
+
+For opposite effective triangles, local GPU `trtrm` advances adjacent
+workgroups along rows on gfx906. Large power-of-two leading dimensions
+benefited from this order on that device. Other GPUs retain the original
+column traversal. Matching triangles keep their triangular enumeration.
 
 ## GPU communication
 
@@ -88,6 +116,31 @@ If direct GPU-aware MPI is slow on Hygon DCUs with Open MPI and UCX, compare
 the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
 [HIP/DTK troubleshooting note](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
 Keep this experiment specific to that stack and verify the numerical result.
+
+For nontransposed `ptrtrm` on multi-node gfx906 device-aware MPI with both
+grid dimensions above one, UU descends on column-major grids and LL descends
+on row-major grids. This lets more ranks start the inter-node broadcasts
+together. Grid setup checks once that every rank has a gfx906 device.
+On row-major grids the B panel goes first in the workspace so the column
+broadcast uses the base address.
+
+On multi-node gfx906 2×4 grids, the row broadcast uses two pairwise rounds
+for RCCL and for column-major MPI. With consecutive ranks split evenly
+across two nodes in column-major order, MPI sends to the adjacent column
+first, then both ranks send across nodes. RCCL sends to the opposite pair
+first so only one copy crosses nodes. Other placements remain valid, but
+the cost depends on rank placement, block size and transport.
+
+On 2×2 and 2×4 CUDA grids, NCCL can collect a cycle of A panels in one
+row all-gather and each pair of B panels in a column all-gather. The
+workspace query includes up to one cycle per operand. When the combined
+payload bound exceeds 64 MiB per rank or a full cycle is unavailable,
+the code uses individual broadcasts. A cycle checks all packs before
+communication and all updates before the next exchange or return.
+
+To test both grid orders on a verified device-aware MPI stack, set `DDLA_PTRTRM_GPU_AWARE_MPI=1` on all ranks of
+`test_api_grid_ptrtrm --grid 2x2` and `test_ptrtrm_panel_failure` across two
+nodes. The variable affects only these tests.
 
 ## Distributed matrix products
 

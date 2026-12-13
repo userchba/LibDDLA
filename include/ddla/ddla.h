@@ -2939,9 +2939,11 @@ void gemmt(const DdlaHandle_t& handle, char uplo, char transa, char transb, int 
  * n=0 or alpha=0,beta=1 is a no-op. Empty ranks may pass null local buffers.
  * All grid ranks must participate with matching global operation arguments.
  *
- * Transposed panels are redistributed with bounded panel workspace, without
- * replicating full matrices. NN retains the batched triangular sweep. This
- * four-flag interface is the only public ptrtrm interface.
+ * A single rank uses local trtrm. For multi-rank NN products the CPU uses
+ * a batched triangular sweep. GPUs broadcast contiguous, masked panels and
+ * use rectangular GEMMs with triangular stores on matching diagonal tiles.
+ * Transposed operands use pgeadd to redistribute bounded panels without
+ * replicating full matrices.
  */
 template <typename T>
 void ptrtrm(const DdlaHandle_t& handle, char uplo_a, char transa, char uplo_b, char transb,

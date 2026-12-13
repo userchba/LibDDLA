@@ -1,3 +1,4 @@
+#include "trtrm_cpu.h"
 #include "blas_impl.h"
 #include "plan_util.h"
 #include <ddla/ddla.h>
@@ -18,8 +19,7 @@
 namespace ddla {
 namespace {
 
-// Columns of C per CPU product panel; the panel is n x min(n, trtrm_panel_width).
-constexpr int trtrm_panel_width = 256;
+using blas_impl::trtrm_panel_width;
 
 #if DDLA_HAS_GPU
 // Retain these two-triangular-input kernels: the measured packed vendor
@@ -223,7 +223,7 @@ void launch(gpuStream_t stream, int n, D al, const void* a, int lda, const void*
 template <bool UpA, bool UpB, typename T, bool ReadC, int Tile, int K, int BX, int BY, bool Prefetch, bool Direct=false>
 __global__ void trtrm_general(int n, T alpha, const void* __restrict__ a, int lda, int ta, int ca,
                               const void* __restrict__ b, int ldb, int tb, int cb,
-                              T beta, void* __restrict__ c, int ldc)
+                              T beta, void* __restrict__ c, int ldc, bool rows_first)
 {
     constexpr bool Tri = UpA == UpB;
     constexpr int Threads = BX * BY, RM = Tile / BX, RN = Tile / BY, Loads = (Tile * K + Threads - 1) / Threads;
@@ -242,8 +242,10 @@ __global__ void trtrm_general(int n, T alpha, const void* __restrict__ a, int ld
         col0 = (UpA ? col : last - col) * Tile;
     } else {
         const int nt = last + 1;
-        row0 = int(tile / nt) * Tile;
-        col0 = int(tile % nt) * Tile;
+        // Advancing along A's rows avoids a large pitch penalty on gfx906.
+        const int major = int(tile / nt), minor = int(tile % nt);
+        row0 = (rows_first ? minor : major) * Tile;
+        col0 = (rows_first ? major : minor) * Tile;
     }
     const int tx = threadIdx.x, ty = threadIdx.y, tid = ty * BX + tx;
     __shared__ T sa[K][Tile];
@@ -350,8 +352,10 @@ __global__ void trtrm_general(int n, T alpha, const void* __restrict__ a, int ld
 }
 
 template <bool UpA, bool UpB, typename D, int Tile, int K, int BX, int BY, bool Prefetch>
-void launch_general(gpuStream_t stream, int n, D al, const void* a, int lda, int ta, int ca,
+void launch_general(const DdlaHandle_t& handle, int n, D al, const void* a, int lda, int ta, int ca,
                     const void* b, int ldb, int tb, int cb, D be, void* c, int ldc) {
+    const auto stream = static_cast<gpuStream_t>(handle->stream);
+    const bool rows_first = handle->hip_gfx906;
     const std::uint64_t nt = (n - 1) / Tile + 1;
     const std::uint64_t blocks = UpA == UpB ? nt * (nt + 1) / 2 : nt * nt;
     if constexpr (UpA!=UpB && !std::is_arithmetic_v<D>) {
@@ -359,13 +363,13 @@ void launch_general(gpuStream_t stream, int n, D al, const void* a, int lda, int
         // Specialize only this case so its inner loop carries no runtime
         // transpose/conjugation branches; other flag pairs keep the same code.
         if (!(ta || ca || tb || cb)) {
-            if (be==D(0)) trtrm_general<UpA,UpB,D,false,Tile,K,BX,BY,Prefetch,true><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,0,0,b,ldb,0,0,be,c,ldc);
-            else trtrm_general<UpA,UpB,D,true,Tile,K,BX,BY,Prefetch,true><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,0,0,b,ldb,0,0,be,c,ldc);
+            if (be==D(0)) trtrm_general<UpA,UpB,D,false,Tile,K,BX,BY,Prefetch,true><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,0,0,b,ldb,0,0,be,c,ldc,rows_first);
+            else trtrm_general<UpA,UpB,D,true,Tile,K,BX,BY,Prefetch,true><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,0,0,b,ldb,0,0,be,c,ldc,rows_first);
             return;
         }
     }
-    if (be == D(0)) trtrm_general<UpA,UpB,D,false,Tile,K,BX,BY,Prefetch><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,ta,ca,b,ldb,tb,cb,be,c,ldc);
-    else trtrm_general<UpA,UpB,D,true,Tile,K,BX,BY,Prefetch><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,ta,ca,b,ldb,tb,cb,be,c,ldc);
+    if (be == D(0)) trtrm_general<UpA,UpB,D,false,Tile,K,BX,BY,Prefetch><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,ta,ca,b,ldb,tb,cb,be,c,ldc,rows_first);
+    else trtrm_general<UpA,UpB,D,true,Tile,K,BX,BY,Prefetch><<<unsigned(blocks),dim3(BX,BY),0,stream>>>(n,al,a,lda,ta,ca,b,ldb,tb,cb,be,c,ldc,rows_first);
 }
 #endif
 
@@ -386,6 +390,9 @@ void trtrm_cpu(const DdlaHandle_t& h, char ua, char xa, char ub, char xb,
     T* const product = alpha == T(0) ? nullptr
         : detail::take<T>(w, std::size_t(n) * std::min(n, trtrm_panel_width));
     assert(static_cast<std::size_t>(w - static_cast<char*>(work)) <= bytes);
+    if (product && blas_impl::try_trtrm_cpu_tiles(h,ua,xa,ub,xb,n,alpha,
+                                                 a,lda,b,ldb,beta,c,ldc,product))
+        return;
     const int width = alpha == T(0) ? n : std::min(n, trtrm_panel_width);
     for (int col0 = 0; col0 < n; col0 += width) {
         const int cols = std::min(width, n - col0);
@@ -522,14 +529,14 @@ void trtrm_general_impl(const DdlaHandle_t& handle, int n, const T& alpha,
             // already expose n*n tiles, so the small-n threshold keeps its
             // shape and larger tiles still win once the GPU is full.
             if (n <= 128 && !std::is_same_v<T, float>)
-                launch_general<UpA,UpB,D,16,8,16,16,false>(static_cast<gpuStream_t>(handle->stream),n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
+                launch_general<UpA,UpB,D,16,8,16,16,false>(handle,n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
             else if (n <= 1024 || std::is_same_v<T, std::complex<double>> ||
                      (std::is_same_v<T, std::complex<float>> && n <= 2048))
-                launch_general<UpA,UpB,D,32,8,16,8,true>(static_cast<gpuStream_t>(handle->stream),n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
+                launch_general<UpA,UpB,D,32,8,16,8,true>(handle,n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
             else if constexpr (std::is_arithmetic_v<T>)
-                launch_general<UpA,UpB,D,64,16,16,8,true>(static_cast<gpuStream_t>(handle->stream),n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
+                launch_general<UpA,UpB,D,64,16,16,8,true>(handle,n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
             else
-                launch_general<UpA,UpB,D,64,16,16,16,true>(static_cast<gpuStream_t>(handle->stream),n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
+                launch_general<UpA,UpB,D,64,16,16,16,true>(handle,n,al,A,lda,ta_,ca_,B,ldb,tb_,cb_,be,C,ldc);
         }
         DDLA_CHECK(ddlaGetLastError(handle));
 #endif

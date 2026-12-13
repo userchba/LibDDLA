@@ -1,5 +1,6 @@
 #include "backend_api.h" // Internal-only wrong-backend implementation checks.
 #include "mpi_test_init.h"
+#include "ddla_stream.h"
 #include "trtrm_test_common.h"
 #include <array>
 #include <functional>
@@ -244,6 +245,13 @@ int general_run_type(DdlaHandle_t h, bool quick)
         failures += general_one<Backend,T>(h,17,flags[0],flags[1],flags[2],flags[3],T(0),T(0),false);
         ++cases;
     }
+    // Cross several CPU tiles with a short last block. Exercise both
+    // the diagonal scatter and a full output whose old entries are NaNs.
+    if constexpr (Backend == DdlaBackend::CPU && std::is_same_v<T,std::complex<double>>) {
+        failures += general_one<Backend,T>(h,513,'U','C','U','T',alpha,beta);
+        failures += general_one<Backend,T>(h,517,'U','N','U','C',alpha,T(0));
+        cases += 2;
+    }
     // Case-insensitive flags.
     failures += general_one<Backend,T>(h, 17, 'u', 'c', 'l', 't', alpha, beta); ++cases;
     std::cout << "TRTRM_GENERAL backend=" << (Backend == DdlaBackend::GPU ? "gpu" : "cpu")
@@ -267,6 +275,19 @@ int run(bool quick, const std::string& uplos)
     }
     bad += general_run_type<Backend,float>(h,quick) + general_run_type<Backend,double>(h,quick) +
         general_run_type<Backend,std::complex<float>>(h,quick) + general_run_type<Backend,std::complex<double>>(h,quick);
+#if defined(DDLA_USE_HIP)
+    if constexpr (Backend == DdlaBackend::GPU) {
+        // Exercise the portable traversal on tuned hardware too. Both
+        // products have a partial tile and opposite effective triangles.
+        if (h->hip_gfx906) {
+            using Z = std::complex<double>;
+            h->hip_gfx906 = false;
+            bad += general_one<Backend,Z>(h,67,'U','N','L','N',Z(1),Z(0));
+            bad += general_one<Backend,Z>(h,67,'U','C','U','N',Z(1),Z(-1));
+            h->hip_gfx906 = true;
+        }
+    }
+#endif
     auto rejects = [&](std::function<void()> f) { try { f(); ++bad; } catch (const std::exception&) {} };
     double a[12] = {}, b[12] = {}, c[12] = {};
     for (char uplo : uplos) {

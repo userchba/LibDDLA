@@ -1,6 +1,8 @@
 #include "backend_api.h" // Internal-only wrong-backend implementation checks.
 #include <ddla/ddla.h>
 #include "mpi_test_init.h"
+#include "BLAS/gemm_mixed_dispatch.h"
+#include "ddla_stream.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -11,6 +13,26 @@
 #include <vector>
 using namespace ddla;
 namespace {
+// Compile the dispatch checks on every backend, including hosts without HIP.
+using detail::hip_mixed_rc;
+using detail::hip_mixed_cr_depth;
+using detail::MixedRC;
+static_assert(DdlaStream::is_gfx906("gfx906") && DdlaStream::is_gfx906("gfx906:xnack-"));
+static_assert(!DdlaStream::is_gfx906("gfx9060") && !DdlaStream::is_gfx906("gfx90a") &&
+              !DdlaStream::is_gfx906("gfx942:sramecc+"));
+static_assert(hip_mixed_rc(true,'T','N',256,2048,2048) == MixedRC::transpose_left);
+static_assert(hip_mixed_rc(true,'T','N',257,2048,2048) == MixedRC::packed);
+static_assert(hip_mixed_rc(true,'N','C',4096,129,512) == MixedRC::interleaved_right);
+static_assert(hip_mixed_rc(true,'N','C',4097,129,512) == MixedRC::packed);
+static_assert(hip_mixed_rc(false,'T','N',256,2048,2048) == MixedRC::packed);
+static_assert(hip_mixed_rc(false,'N','C',4096,129,512) == MixedRC::packed);
+static_assert(hip_mixed_cr_depth(true,'N','N',2048,2047,2049,2048,2048,0.,0.) == 512);
+static_assert(hip_mixed_cr_depth(true,'C','N',2048,2048,2049,2049,2048,0.,0.) == 1024);
+static_assert(hip_mixed_cr_depth(true,'N','N',2048,2048,2049,2048,2048,0.f,0.f) == 2049);
+static_assert(hip_mixed_cr_depth(false,'N','N',2048,2048,2049,2048,2048,0.,0.) == 0);
+static_assert(hip_mixed_cr_depth(true,'N','N',4096,2048,2049,4096,4096,0.,0.) == 0);
+static_assert(hip_mixed_cr_depth(true,'N','N',2048,2048,2049,2048,2048,0.,1.) == 0);
+
 void check(ddlaStatus_t s)
 {
     if (static_cast<int>(s)!=0) throw std::runtime_error("DDLA runtime failure");
@@ -176,6 +198,19 @@ template <DdlaBackend BE,typename R> int run_type(DdlaHandle_t h) {
         fails+=one<BE,R>(h,'N','N',37,521,519,Z(1),Z(0),true); ++cases;
         fails+=one_cr<BE,R>(h,'N','N',521,37,519,Z(1),Z(0),true); ++cases;
     }
+    // Direct interleaved CR updates with padded leading dimensions.
+    fails+=one_cr<BE,R>(h,'N','T',87,79,527,Z(-.5),Z(.25)); ++cases;
+    fails+=one_cr<BE,R>(h,'C','N',37,521,35,Z(.5),Z(0),true); ++cases;
+#if defined(DDLA_USE_HIP)
+    if constexpr (BE==DdlaBackend::GPU && std::is_same_v<R,double>) {
+        fails+=one_cr<BE,R>(h,'N','N',2045,7,519,Z(.5),Z(-.25)); ++cases;
+        // HIP real-left products use either a transposed right panel or
+        // a wide output slab accumulated over several short k panels.
+        fails+=one<BE,R>(h,'N','N',4096,5,513,Z(.7,-.3),Z(0),true); ++cases;
+        fails+=one<BE,R>(h,'N','C',4096,5,513,Z(.7,-.3),Z(-.2,.4)); ++cases;
+        fails+=one<BE,R>(h,'T','N',7,2051,2053,Z(.7,-.3),Z(-.2,.4)); ++cases;
+    }
+#endif
     // Mixed scalar deduction also follows nondefault handles in a dual build.
     fails+=one<BE,R>(h,'n','c',9,11,5,Z(1),Z(0),true,true);++cases;
     // Quick return permits null matrices; invalid metadata is still rejected.
