@@ -176,6 +176,19 @@ template <DdlaBackend BE,typename R> int run_type(DdlaHandle_t h) {
         fails+=one<BE,R>(h,'N','N',37,521,519,Z(1),Z(0),true); ++cases;
         fails+=one_cr<BE,R>(h,'N','N',521,37,519,Z(1),Z(0),true); ++cases;
     }
+    // Direct interleaved CR updates with padded leading dimensions.
+    fails+=one_cr<BE,R>(h,'N','T',87,79,527,Z(-.5),Z(.25)); ++cases;
+    fails+=one_cr<BE,R>(h,'C','N',37,521,35,Z(.5),Z(0),true); ++cases;
+#if defined(DDLA_USE_HIP)
+    if constexpr (BE==DdlaBackend::GPU && std::is_same_v<R,double>) {
+        fails+=one_cr<BE,R>(h,'N','N',2045,7,519,Z(.5),Z(-.25)); ++cases;
+        // HIP real-left products use either a transposed right panel or
+        // a wide output slab accumulated over several short k panels.
+        fails+=one<BE,R>(h,'N','N',4096,5,513,Z(.7,-.3),Z(0),true); ++cases;
+        fails+=one<BE,R>(h,'N','C',4096,5,513,Z(.7,-.3),Z(-.2,.4)); ++cases;
+        fails+=one<BE,R>(h,'T','N',7,2051,2053,Z(.7,-.3),Z(-.2,.4)); ++cases;
+    }
+#endif
     // Mixed scalar deduction also follows nondefault handles in a dual build.
     fails+=one<BE,R>(h,'n','c',9,11,5,Z(1),Z(0),true,true);++cases;
     // Quick return permits null matrices; invalid metadata is still rejected.

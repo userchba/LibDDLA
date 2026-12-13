@@ -75,9 +75,9 @@ if(DDLA_USE_HIP)
         PROPERTIES LANGUAGE HIP)
 endif()
 
-# The mixed-domain CPU path must retain host OpenMP/SIMD in dual builds.
-target_sources(ddla_lib PRIVATE gemm_mixed_cpu.cpp)
-set_source_files_properties(gemm_mixed_cpu.cpp TARGET_DIRECTORY ddla_lib
+# The host product kernels must retain host OpenMP/SIMD in dual builds.
+target_sources(ddla_lib PRIVATE gemm_mixed_cpu.cpp trtrm_cpu.cpp)
+set_source_files_properties(gemm_mixed_cpu.cpp trtrm_cpu.cpp TARGET_DIRECTORY ddla_lib
     PROPERTIES COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
 
 # Native IAMIN is an OpenBLAS extension; generic BLAS builds retain a CPU fallback.

@@ -105,6 +105,80 @@ void ptrtrm_base_workspace_size(const DdlaHandle_t& handle, int n,
                 + detail::padded_bytes<std::size_t>(std::size_t(ncols));
 }
 
+#if DDLA_HAS_GPU
+// NN panels are contiguous rectangles in local block-cyclic storage. A single
+// packed slab per operand lets the device update each rectangle with GEMM,
+// without per-block copies, pointer lists, or a larger workspace.
+template <typename T>
+void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
+    const T& alpha, const T* A, const int* da, const T* B, const int* db,
+    const T& beta, T* C, const int* dc, void* work, std::size_t bytes)
+{
+    constexpr auto gpu = DdlaBackend::GPU;
+    const int nb = dc[DDLA_MB_], rs = dc[DDLA_RSRC_], cs = dc[DDLA_CSRC_];
+    const int r = h->myprow_, c = h->mypcol_, pr = h->nprows_, pc = h->npcols_;
+    const int lda = da[DDLA_LLD_], ldb = db[DDLA_LLD_], ldc = dc[DDLA_LLD_];
+    auto rows = [&](int i) { return num_loc(i,nb,r,rs,pr); };
+    auto cols = [&](int j) { return num_loc(j,nb,c,cs,pc); };
+    const int mloc = rows(n), nloc = cols(n);
+    if (!mloc && !nloc) return;
+    char* cursor = static_cast<char*>(work);
+    T* const a = detail::take<T>(cursor,std::size_t(mloc)*nb);
+    T* const b = detail::take<T>(cursor,std::size_t(nloc)*nb);
+    assert(std::size_t(cursor-static_cast<char*>(work)) <= bytes);
+
+    const bool same = ua == ub;
+    const int blocks = 1 + (n-1)/nb;
+    for (int step = 0; step < blocks; ++step) {
+        // For UL visit the widest rectangle first, just as for LU. Every
+        // output entry then receives beta in the first step.
+        const int k = (!same && ua == 'U' ? blocks-1-step : step)*nb;
+        const int w = std::min(nb,n-k);
+        const int ar = indxg2p(k,nb,rs,pr), ac = indxg2p(k,nb,cs,pc);
+        const int i = rows(k), j = cols(k);
+        const int di = r == ar ? w : 0, dj = c == ac ? w : 0;
+        const int first = ua == 'U' ? 0 : i, left = ub == 'U' ? j : 0;
+        const int m = ua == 'U' ? i+di : mloc-i;
+        const int p = ub == 'U' ? nloc-j : j+dj;
+        if (c == ac && m > 0) {
+            DDLA_CHECK(ddlaMemcpy2D(h,a,std::size_t(m)*sizeof(T),
+                A+first+std::size_t(j)*lda,std::size_t(lda)*sizeof(T),std::size_t(m)*sizeof(T),w));
+            if (r == ar) DDLA_CHECK(ddlaMemsetTri(h,ua=='U'?'L':'U',w,w,a+(i-first),m,0,false));
+        }
+        if (r == ar && p > 0) {
+            DDLA_CHECK(ddlaMemcpy2D(h,b,std::size_t(w)*sizeof(T),
+                B+i+std::size_t(left)*ldb,std::size_t(ldb)*sizeof(T),std::size_t(w)*sizeof(T),p));
+            if (c == ac) DDLA_CHECK(ddlaMemsetTri(h,ub=='U'?'L':'U',w,w,b+std::size_t(j-left)*w,w,0,false));
+        }
+        // m is identical within a process row and p within a column.
+        // Empty output ranks still participate in the other broadcast.
+        if (m > 0) commBcast<gpu>(h,CommScope::Row,a,std::size_t(m)*w,ac);
+        if (p > 0) commBcast<gpu>(h,CommScope::Col,b,std::size_t(p)*w,ar);
+        if (m == 0 || p == 0) continue;
+        T* const out = C+first+std::size_t(left)*ldc;
+        auto update = [&](int x,int y,int nr,int nc,T scale) {
+            if (nr && nc) blas_impl::gemm_run<gpu,T>(h,'N','N',nr,nc,w,alpha,
+                a+x,m,b+std::size_t(y)*w,w,scale,out+x+std::size_t(y)*ldc,ldc);
+        };
+        if (!same) {
+            update(0,0,m,p,step == 0 ? beta : T(1));
+            continue;
+        }
+        // UU first reaches a row, LL a column. Only the diagonal tile
+        // needs a triangular store to preserve the other half of C.
+        if (ua == 'U') {
+            update(0,0,m-di,p,T(1));
+            update(m-di,dj,di,p-dj,beta);
+        } else {
+            update(0,0,m,p-dj,T(1));
+            update(di,p-dj,m-di,dj,beta);
+        }
+        if (di && dj) blas_impl::trtrm_run<gpu,T>(h,ua,'N',ub,'N',w,alpha,
+            a+(i-first),m,b+std::size_t(j-left)*w,w,beta,C+i+std::size_t(j)*ldc,ldc,nullptr,0);
+    }
+}
+#endif
+
 // One k sweep for all four effective triangle pairs and N/T/C operands.
 // Transpose is selected once by ptrtrm_run. The false specialization contains
 // no pgeadd calls, descriptors, extra workspace query or transposed-panel views.
@@ -417,6 +491,17 @@ void ptrtrm_workspace_size(const DdlaHandle_t& h, char ta, char tb, int n,
         blas_impl::trtrm_workspace_size<T>(h,n,bytes);
         return;
     }
+#if DDLA_HAS_GPU
+    if (h->backend == DdlaBackend::GPU && ta == 'N' && tb == 'N') {
+        const int nb = dc[DDLA_MB_];
+        const auto rows = num_loc(n,nb,h->myprow_,dc[DDLA_RSRC_],h->nprows_);
+        const auto cols = num_loc(n,nb,h->mypcol_,dc[DDLA_CSRC_],h->npcols_);
+        *bytes = detail::padded_bytes<T>(std::size_t(rows)*nb)
+               + detail::padded_bytes<T>(std::size_t(cols)*nb);
+        *host = 0;
+        return;
+    }
+#endif
     ptrtrm_base_workspace_size<T>(h,n,da,db,dc,bytes,host);
     if(n==0 || (ta=='N' && tb=='N')) return;
     std::size_t extra=0,extra_host=0;
@@ -448,6 +533,10 @@ void ptrtrm_run(const DdlaHandle_t& h, char ua, char ta, char ub, char tb, int n
     }
     const char ea=ta=='N'?ua:(ua=='U'?'L':'U'),eb=tb=='N'?ub:(ub=='U'?'L':'U');
     if(alpha==T(0)) scale_output<Backend,T>(h,ea,eb,n,beta,C,dc);
+#if DDLA_HAS_GPU
+    else if (Backend == DdlaBackend::GPU && ta == 'N' && tb == 'N')
+        device_panels(h,ea,eb,n,alpha,A,da,B,db,beta,C,dc,work,bytes);
+#endif
     else if(ta=='N' && tb=='N')
         dispatch_sweep<false,Backend,T>(h,ea,eb,ta,tb,n,da,db,dc,alpha,A,B,beta,C,work,bytes,host,host_bytes);
     else

@@ -1,3 +1,4 @@
+#include "trtrm_cpu.h"
 #include "blas_impl.h"
 #include "plan_util.h"
 #include <ddla/ddla.h>
@@ -18,8 +19,7 @@
 namespace ddla {
 namespace {
 
-// Columns of C per CPU product panel; the panel is n x min(n, trtrm_panel_width).
-constexpr int trtrm_panel_width = 256;
+using blas_impl::trtrm_panel_width;
 
 #if DDLA_HAS_GPU
 // Retain these two-triangular-input kernels: the measured packed vendor
@@ -242,8 +242,15 @@ __global__ void trtrm_general(int n, T alpha, const void* __restrict__ a, int ld
         col0 = (UpA ? col : last - col) * Tile;
     } else {
         const int nt = last + 1;
+        // Adjacent workgroups should advance along contiguous rows of A.
+        // On HIP the opposite order is costly for large power-of-two pitches.
+#if defined(DDLA_USE_HIP)
+        row0 = int(tile % nt) * Tile;
+        col0 = int(tile / nt) * Tile;
+#else
         row0 = int(tile / nt) * Tile;
         col0 = int(tile % nt) * Tile;
+#endif
     }
     const int tx = threadIdx.x, ty = threadIdx.y, tid = ty * BX + tx;
     __shared__ T sa[K][Tile];
@@ -386,6 +393,9 @@ void trtrm_cpu(const DdlaHandle_t& h, char ua, char xa, char ub, char xb,
     T* const product = alpha == T(0) ? nullptr
         : detail::take<T>(w, std::size_t(n) * std::min(n, trtrm_panel_width));
     assert(static_cast<std::size_t>(w - static_cast<char*>(work)) <= bytes);
+    if (product && blas_impl::try_trtrm_cpu_tiles(h,ua,xa,ub,xb,n,alpha,
+                                                 a,lda,b,ldb,beta,c,ldc,product))
+        return;
     const int width = alpha == T(0) ? n : std::min(n, trtrm_panel_width);
     for (int col0 = 0; col0 < n; col0 += width) {
         const int cols = std::min(width, n - col0);

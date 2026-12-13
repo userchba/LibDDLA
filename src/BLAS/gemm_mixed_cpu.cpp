@@ -94,7 +94,7 @@ constexpr int mixed_short = 128, mixed_long = 512, mixed_kb = 512;
 // each worker's slot [ packed operand (pack_size) | real result (result_size) ].
 void mixed_tiles(const DdlaHandle_t& h, int m, int n, int k, bool cr,
                  int& threads, int& mb, int& nb, int& kb, int& nr, int& nc,
-                 std::size_t& pack_size, std::size_t& result_size)
+                 std::size_t& pack_size, std::size_t& result_size, bool rebalance)
 {
     threads = 1;
     const int budget = std::max(1, h->host_threads);
@@ -122,6 +122,36 @@ void mixed_tiles(const DdlaHandle_t& h, int m, int n, int k, bool cr,
     kb = std::min(k, threads == 1 ? 2*mixed_kb : mixed_kb);
     pack_size = std::size_t(2)*kb*(cr ? mb : nb);
     result_size = std::size_t(2)*mb*nb;
+    // The workspace query keeps the original bound for all tail panels.
+    // When the last wave would leave many workers idle, try an evenly
+    // divided grid. Prefer fewer copies of the complex panel, subject to
+    // a useful BLAS tile and the original per-worker scratch bound.
+    const long long tiles = static_cast<long long>(nr)*nc;
+    if (rebalance && threads >= 4 && tiles > threads && tiles < 2*threads && k >= 512) {
+        for (int parts = 1; parts <= threads; ++parts) {
+            if (threads % parts != 0) continue;
+            const int row_parts = cr ? threads/parts : parts;
+            const int col_parts = cr ? parts : threads/parts;
+            const int rows_per_tile = 1 + (m-1)/row_parts;
+            const int cols_per_tile = 1 + (n-1)/col_parts;
+            if (rows_per_tile > mixed_long || cols_per_tile > mixed_long ||
+                rows_per_tile < 16 || cols_per_tile < 16) continue;
+            // Guard against narrow strips that waste the BLAS microkernel.
+            if (std::max(rows_per_tile,cols_per_tile) > 16*std::min(rows_per_tile,cols_per_tile)) continue;
+            const int packed = cr ? rows_per_tile : cols_per_tile;
+            const auto result = std::size_t(2)*rows_per_tile*cols_per_tile;
+            const auto capacity = pack_size+result_size;
+            if (result + std::size_t(2)*packed*256 > capacity) continue;
+            mb = rows_per_tile;
+            nb = cols_per_tile;
+            nr = rows();
+            nc = cols();
+            if (result + std::size_t(2)*packed*kb > capacity) kb = 256;
+            pack_size = std::size_t(2)*packed*kb;
+            result_size = result;
+            break;
+        }
+    }
 }
 
 template <typename R, bool CR>
@@ -149,7 +179,7 @@ void mixed_gemm(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
 
     int threads, mb, nb, kb, nr, nc;
     std::size_t pack_size, result_size;
-    mixed_tiles(h, m, n, k, CR, threads, mb, nb, kb, nr, nc, pack_size, result_size);
+    mixed_tiles(h, m, n, k, CR, threads, mb, nb, kb, nr, nc, pack_size, result_size, true);
     const long long tiles = static_cast<long long>(nr) * nc;
     // The complex array's guaranteed real scalar view avoids a duplicate pack
     // before BLAS. Keep the packed route if doubling a padded lda cannot fit
@@ -180,6 +210,16 @@ void mixed_gemm(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
             const int i0 = static_cast<int>(tile%nr)*mb;
             const int j0 = static_cast<int>(tile/nr)*nb;
             const int mm = std::min(mb, m-i0), nn = std::min(nb, n-j0);
+            if constexpr (CR) {
+                if (tiles <= threads && direct_left && ldc <= std::numeric_limits<int>::max()/2 &&
+                    alpha.imag() == R(0) && beta.imag() == R(0)) {
+                    const auto* bp = B + (tb == 'N' ? std::size_t(j0)*ldb : j0);
+                    blas_impl::gemm_run<DdlaBackend::CPU,R>(h,'N',tb,2*mm,nn,k,alpha.real(),
+                        reinterpret_cast<const R*>(A+i0),2*lda,bp,ldb,beta.real(),
+                        reinterpret_cast<R*>(C+i0+std::size_t(j0)*ldc),2*ldc);
+                    continue;
+                }
+            }
             for (int l0 = 0; l0 < k;) {
                 const int kk = std::min(kb, k-l0);
                 const R accumulate = l0 == 0 ? R(0) : R(1);
@@ -235,7 +275,7 @@ void mixed_gemm_cpu_workspace_size(const DdlaHandle_t& h, int m, int n, int k, b
     if (m <= 0 || n <= 0 || k <= 0) return;
     int threads, mb, nb, kb, nr, nc;
     std::size_t pack_size, result_size;
-    mixed_tiles(h, m, n, k, cr, threads, mb, nb, kb, nr, nc, pack_size, result_size);
+    mixed_tiles(h, m, n, k, cr, threads, mb, nb, kb, nr, nc, pack_size, result_size, false);
     *backend_bytes = padded_bytes<R>(static_cast<std::size_t>(threads) * (pack_size + result_size));
 }
 

@@ -244,6 +244,13 @@ int general_run_type(DdlaHandle_t h, bool quick)
         failures += general_one<Backend,T>(h,17,flags[0],flags[1],flags[2],flags[3],T(0),T(0),false);
         ++cases;
     }
+    // Cross several CPU tiles with a short last block. Exercise both
+    // the diagonal scatter and a full output whose old entries are NaNs.
+    if constexpr (Backend == DdlaBackend::CPU && std::is_same_v<T,std::complex<double>>) {
+        failures += general_one<Backend,T>(h,513,'U','C','U','T',alpha,beta);
+        failures += general_one<Backend,T>(h,517,'U','N','U','C',alpha,T(0));
+        cases += 2;
+    }
     // Case-insensitive flags.
     failures += general_one<Backend,T>(h, 17, 'u', 'c', 'l', 't', alpha, beta); ++cases;
     std::cout << "TRTRM_GENERAL backend=" << (Backend == DdlaBackend::GPU ? "gpu" : "cpu")
