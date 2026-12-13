@@ -164,27 +164,21 @@ public:
 
     bool factor_diagonal(const BottomRightStep& step, int& info)
     {
-        int block_info = 0;
-        if (g_.myprow == step.owner_row && g_.mypcol == step.owner_col) {
+        const int owner = g_.h->rc_to_rank(step.owner_row, step.owner_col);
+        info = broadcast_diagonal_info(g_.h, owner, [&](int& block_info) {
             T* const local_diag = a_ + step.row_prefix + std::size_t(step.col_prefix) * g_.ld;
             detail::potrf_bottom_right_block<Backend>(
                 g_.uplo, step.width, local_diag, g_.ld,
                 step.offset, diag_, info_buffer_, block_info, g_.h, solver_, solver_bytes_
             );
-        }
-        MPI_CHECK(MPI_Bcast(&block_info, 1, MPI_INT,
-            g_.h->rc_to_rank(step.owner_row, step.owner_col), g_.h->comm));
-        info = block_info;
-        if (info != 0) {
-            DDLA_CHECK(ddlaSynchronize(g_.h));
-            return false;
-        }
-        if (step.offset == 0) return true;
-        if (g_.myprow == step.owner_row && g_.mypcol == step.owner_col) {
-            const T* const local_diag = a_ + step.row_prefix + std::size_t(step.col_prefix) * g_.ld;
+            if (block_info != 0 || step.offset == 0) return;
             DDLA_CHECK(ddlaMemcpy2D(g_.h, diag_, std::size_t(step.width) * sizeof(T),
                 local_diag, std::size_t(g_.ld) * sizeof(T),
                 std::size_t(step.width) * sizeof(T), step.width));
+        });
+        if (info != 0) {
+            DDLA_CHECK(ddlaSynchronize(g_.h));
+            return false;
         }
         return true;
     }

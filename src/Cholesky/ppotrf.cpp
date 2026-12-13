@@ -242,7 +242,6 @@ public:
         h_C_array_ = detail::take<T*>(hw, batch_cap);
         mirror_host_ = hw;
         assert(static_cast<std::size_t>(hw - static_cast<char*>(host_work)) + mirror_host_bytes_ <= host_bytes);
-        DDLA_CHECK(ddlaMemset(g_.h, info_buffer_, 0, sizeof(int)));
     }
 
     CholeskyStep step_at(int offset) const
@@ -267,18 +266,19 @@ public:
 
     bool factor_diagonal(const CholeskyStep& step, int& info)
     {
-        if (g_.myprow == step.owner_row && g_.mypcol == step.owner_col) {
+        const int owner = g_.h->rc_to_rank(step.owner_row, step.owner_col);
+        info = broadcast_diagonal_info(g_.h, owner, [&](int& block_info) {
             T* const diag = a_ + step.diag_row + std::size_t(step.diag_col) * g_.ld;
             lapack_impl::potrf_run<Backend, T>(g_.h, g_.uplo, step.width, diag, g_.ld,
                 info_buffer_, solver_, solver_bytes_);
             DDLA_CHECK(ddlaSynchronize(g_.h));
-            DDLA_CHECK(ddlaMemcpy(g_.h, &info, info_buffer_, sizeof(int)));
+            DDLA_CHECK(ddlaMemcpy(g_.h, &block_info, info_buffer_, sizeof(int)));
             DDLA_CHECK(ddlaSynchronize(g_.h));
+            if (block_info != 0) return;
             DDLA_CHECK(ddlaMemcpy2D(g_.h, block_diag_, std::size_t(step.width) * sizeof(T),
                 diag, std::size_t(g_.ld) * sizeof(T),
                 std::size_t(step.width) * sizeof(T), step.width));
-        }
-        MPI_CHECK(MPI_Bcast(&info, 1, MPI_INT, g_.h->rc_to_rank(step.owner_row, step.owner_col), g_.h->comm));
+        });
         if (info != 0) {
             if (info > 0) info += step.offset;
             return false;

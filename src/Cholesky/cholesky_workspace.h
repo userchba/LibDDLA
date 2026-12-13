@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
@@ -22,6 +23,29 @@
 #include "PBLAS/pblas_workspace.h"
 
 namespace ddla { namespace cholesky_impl {
+
+// Only the diagonal owner factors and packs the tile. Report exceptions in
+// the existing INFO broadcast before any rank enters the panel collectives.
+template <class Factor>
+int broadcast_diagonal_info(const DdlaHandle_t& h, int owner, Factor factor)
+{
+    int status[2] = {}; // LAPACK INFO and a separate exception flag
+    std::exception_ptr failure;
+    if (h->myid == owner) {
+        try {
+            factor(status[0]);
+        } catch (...) {
+            failure = std::current_exception();
+            status[1] = 1;
+        }
+    }
+    MPI_CHECK(MPI_Bcast(status, 2, MPI_INT, owner, h->comm));
+    if (status[1]) {
+        if (failure) std::rethrow_exception(failure);
+        throw std::runtime_error("Cholesky diagonal block failed on the owning rank");
+    }
+    return status[0];
+}
 
 // Element counts of the panels of ppotrf (bottom = false) and ppotrf_bottom_right (bottom = true): count[0] the
 // diagonal block (nb x nb), count[1] the panel copied out of A after the TRSM by the diagonal block (the row panel
