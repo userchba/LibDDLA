@@ -46,6 +46,18 @@ jobs:
       - name: Test (ctest -L cpu)
         run: ctest --test-dir build -L cpu --output-on-failure
 
+      - name: Test rectangular and shifted square Cholesky grids
+        env:
+          OPENBLAS_NUM_THREADS: 1
+          OMP_NUM_THREADS: 1
+        run: |
+          for ranks in 6 8 9; do
+            log="ppotrf-${ranks}.log"
+            timeout 180s mpirun --oversubscribe --bind-to none -np "$ranks" \
+              ./build/tests/test_ppotrf_grids > "$log" 2>&1 || { tail -n 60 "$log"; exit 1; }
+            grep '^ppotrf grids PASS' "$log"
+          done
+
   cuda:
     name: CPU+CUDA build (compile check, no GPU runner)
     runs-on: ubuntu-22.04
