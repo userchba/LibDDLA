@@ -144,10 +144,19 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
         local([&] { DDLA_CHECK(status); });
         detail::agree_failure(h,failure,"ptrtrm device panel");
     };
+    // Mixed products start with the widest rectangle. For UU on a
+    // column-major multi-node HIP/MPI grid, start with all process rows
+    // active so first-use waits on the row broadcasts can overlap before
+    // the next agreement. The order must be identical on every rank.
+#if defined(DDLA_USE_HIP)
+    const bool reverse_uu = h->communication() == DdlaCommunication::MPI &&
+        h->node_ranks < h->nprocs && h->major == 'C' && pr > 1 && pc > 1;
+#else
+    constexpr bool reverse_uu = false;
+#endif
+    const bool reverse = ua == 'U' && (!same || reverse_uu);
     for (int step = 0; step < blocks; ++step) {
-        // For UL visit the widest rectangle first, just as for LU. Every
-        // output entry then receives beta in the first step.
-        const int k = (!same && ua == 'U' ? blocks-1-step : step)*nb;
+        const int k = (reverse ? blocks-1-step : step)*nb;
         const int w = std::min(nb,n-k);
         const int ar = indxg2p(k,nb,rs,pr), ac = indxg2p(k,nb,cs,pc);
         const int i = rows(k), j = cols(k);
@@ -183,9 +192,13 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
                 update(0,0,m,p,step == 0 ? beta : T(1));
                 return;
             }
-            // UU first reaches a row, LL a column. Only the diagonal tile
-            // needs a triangular store to preserve the other half of C.
-            if (ua == 'U') {
+            // Apply beta on the newly reached strip only. Descending UU
+            // adds a column on the left, ascending UU a row at the bottom
+            // and LL a column on the right. Store the diagonal separately.
+            if (reverse) {
+                update(0,dj,m,p-dj,T(1));
+                update(0,0,m-di,dj,beta);
+            } else if (ua == 'U') {
                 update(0,0,m-di,p,T(1));
                 update(m-di,dj,di,p-dj,beta);
             } else {

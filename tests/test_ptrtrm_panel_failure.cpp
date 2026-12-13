@@ -57,7 +57,7 @@ void blas_impl::gemm_run<DdlaBackend::GPU,float>(const DdlaHandle_t& h, char, ch
 }
 
 namespace {
-void check_failure(DdlaHandle_t h, int n, Fault mode)
+void check_failure(DdlaHandle_t h, int n, Fault mode, char ub)
 {
     int d[DDLA_DLEN_];
     DDLA_CHECK(ddlaDescInit(d,h,n,n,4,4,0,1));
@@ -65,7 +65,9 @@ void check_failure(DdlaHandle_t h, int n, Fault mode)
     // neither input panel. For n=3 even the rank with no rows or columns
     // must observe the failure of the sole owner on the final panel.
     const bool pack = mode == Fault::copy || mode == Fault::delayed_copy;
-    target = pack && n == 7 ? h->rc_to_rank(1,0) : h->rc_to_rank(0,1);
+    // For UU the off-diagonal output block belongs to (0,0) in either order.
+    target = pack && n == 7 ? h->rc_to_rank(1,0) :
+        h->rc_to_rank(0,ub == 'U' ? 0 : 1);
     const auto zeros = make_local<float>(h,d,[](int,int){ return 0.f; });
     DeviceBuffer<float> a(h,zeros.size()), b(h,zeros.size()), c(h,zeros.size());
     upload(h,a.ptr,zeros);
@@ -75,7 +77,7 @@ void check_failure(DdlaHandle_t h, int n, Fault mode)
     injected = pending = false;
     bool caught = false;
     try {
-        ptrtrm<float>(h,'U','N','L','N',n,1,a.ptr,d,b.ptr,d,1,c.ptr,d);
+        ptrtrm<float>(h,'U','N',ub,'N',n,1,a.ptr,d,b.ptr,d,1,c.ptr,d);
     } catch (const LocalFailure&) {
         caught = h->myid == target && (mode == Fault::copy || mode == Fault::update);
     } catch (const std::runtime_error& e) {
@@ -83,7 +85,7 @@ void check_failure(DdlaHandle_t h, int n, Fault mode)
             std::strstr(e.what(),"ptrtrm device panel failed on another rank") != nullptr;
     }
     fault = Fault::none;
-    const std::string label = std::string(pack ? "pack" : "update") +
+    const std::string label = std::string("U") + ub + (pack ? " pack" : " update") +
         (mode == Fault::copy || mode == Fault::update ? " throw" : " sync") +
         " n=" + std::to_string(n);
     require_close(h,label + " reached every rank",caught ? 0 : 1,0);
@@ -93,7 +95,7 @@ void check_failure(DdlaHandle_t h, int n, Fault mode)
     upload(h,x.ptr,eye);
     const std::vector<double> initial(eye.size(),0);
     upload(h,y.ptr,initial);
-    ptrtrm<double>(h,'U','N','L','N',n,1,x.ptr,d,x.ptr,d,0,y.ptr,d);
+    ptrtrm<double>(h,'U','N',ub,'N',n,1,x.ptr,d,x.ptr,d,0,y.ptr,d);
     const auto result = download(h,y.ptr,eye.size());
     require_close(h,"retry after " + label,result == eye ? 0 : 1,0);
 }
@@ -107,9 +109,11 @@ int main(int argc, char** argv)
     DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,2,2,'C'));
     if (std::getenv("DDLA_PTRTRM_GPU_AWARE_MPI"))
         DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::MPI));
-    for (int n : {7,3})
-        for (Fault mode : {Fault::copy,Fault::delayed_copy,Fault::update,Fault::delayed_update})
-            check_failure(h,n,mode);
+    for (Fault mode : {Fault::copy,Fault::delayed_copy,Fault::update,Fault::delayed_update}) {
+        check_failure(h,7,mode,'L');
+        check_failure(h,3,mode,'L');
+        check_failure(h,7,mode,'U');
+    }
     DDLA_CHECK(ddlaDestroy(h));
     MPI_Finalize();
 }

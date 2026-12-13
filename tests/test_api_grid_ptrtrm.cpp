@@ -489,6 +489,10 @@ void invalid_cases(DdlaHandle_t h) {
 template <DdlaBackend Backend>
 void run(MPI_Comm comm,int pr,int pc,char major,bool stress) {
     DdlaHandle_t h=nullptr; DDLA_CHECK(ddlaInit(h,Backend)); DDLA_CHECK(ddlaSet(h,comm,pr,pc,major));
+    // Opt in only on a stack verified to accept device buffers. Running
+    // this suite across nodes exercises both UU panel orders.
+    if (Backend == DdlaBackend::GPU && std::getenv("DDLA_PTRTRM_GPU_AWARE_MPI"))
+        DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::MPI));
     int cases=0; double worst=0;
     scalar_cases<Backend,float>(h,cases,worst,stress);
     scalar_cases<Backend,double>(h,cases,worst,stress);

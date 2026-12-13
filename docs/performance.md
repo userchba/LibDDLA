@@ -117,6 +117,14 @@ the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
 [HIP/DTK troubleshooting note](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
 Keep this experiment specific to that stack and verify the numerical result.
 
+For nontransposed upper-by-upper `ptrtrm`, multi-node HIP device-aware MPI
+uses descending panels on column-major grids with both dimensions above one.
+This starts the row broadcasts together. Results can depend on rank placement,
+block size and transport. To test both grid orders on a verified device-aware
+MPI stack, set `DDLA_PTRTRM_GPU_AWARE_MPI=1` on all ranks of
+`test_api_grid_ptrtrm --grid 2x2` and `test_ptrtrm_panel_failure` across two
+nodes. The variable affects only these tests.
+
 ## Distributed matrix products
 
 Start with a near-square process grid for square matrices. For rectangular
