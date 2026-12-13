@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace ddla {
@@ -54,6 +55,11 @@ public:
     char major = 'R';
     bool initialized = false;
     bool destroyed   = false;
+    bool hip_gfx906  = false;
+    static constexpr bool is_gfx906(std::string_view arch)
+    {
+        return arch.substr(0,arch.find(':')) == "gfx906";
+    }
 
     // -- backend identity (set during ddlaInit) -----------------------------
     // Placeholder until ddlaInit overwrites it; never consulted before that.

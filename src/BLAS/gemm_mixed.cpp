@@ -17,6 +17,7 @@
 #include <type_traits>
 
 #include "gemm_mixed_cpu.h"
+#include "gemm_mixed_dispatch.h"
 #include "instantiate.h"
 #include "require_backend.h"
 #include "vbatched_impl.h"
@@ -329,10 +330,11 @@ void mixed_gpu(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
     R* result=work+std::size_t(2)*k*nb;
 #if defined(DDLA_USE_HIP)
     if constexpr (std::is_same_v<R,double>) {
+        const auto route = detail::hip_mixed_rc(h->hip_gfx906,ta,tb,m,n,k);
         // A stationary B leaves a short, transposed A and many columns
         // of B. Pack A as well and trade contraction depth for a wider
         // real GEMM, without exceeding the original panel allocation.
-        if (ta != 'N' && tb == 'N' && m <= 256 && n >= 2048 && k >= 2048) {
+        if (route == detail::MixedRC::transpose_left) {
             constexpr int cols = 2048;
             const std::size_t capacity = (std::size_t(k)+m)*2*nb;
             const auto available = capacity-std::size_t(2)*m*cols;
@@ -363,7 +365,7 @@ void mixed_gpu(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
         // With long, widely pitched columns, use the transposed complex
         // panel directly as 2*nj real rows. Its storage has the same size
         // as the usual pair of real columns per complex column.
-        if (ta == 'N' && m >= 4096 && m%4096 == 0 && k >= 512) {
+        if (route == detail::MixedRC::interleaved_right) {
             using Z = std::complex<R>;
             for (int j0 = 0; j0 < n;) {
                 const int nj = std::min(nb,n-j0);
@@ -455,9 +457,8 @@ void mixed_gpu_cr(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
     // match the real BLAS layout. Normalize only a transposed left input.
     // Retain the packed column loop for large NN updates. A single
     // real call with twice the row count is slower for these shapes.
-    if ((ta != 'N' || tb != 'N' || m < 4096 || n < 2048) &&
-        ai == R(0) && bi == R(0) && lda <= std::numeric_limits<int>::max()/2 &&
-        ldc <= std::numeric_limits<int>::max()/2) {
+    const int depth = detail::hip_mixed_cr_depth(h->hip_gfx906,ta,tb,m,n,k,lda,ldc,ai,bi);
+    if (depth) {
         if (ta != 'N') {
             using Z = std::complex<R>;
             blas_impl::geam_run<DdlaBackend::GPU,Z>(h,ta,'N',m,k,Z(1),A,lda,
@@ -465,10 +466,6 @@ void mixed_gpu_cr(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
         }
         const R* const left = ta == 'N' ? a : p2;
         const int pitch = ta == 'N' ? 2*lda : 2*m;
-        // Deep NN updates at a 4096-real row pitch stall on gfx906.
-        // Bound the reduction depth and apply the original beta only once.
-        const int depth = std::is_same_v<R,double> && tb == 'N' && pitch == 4096
-            ? (n < 2048 ? 512 : 1024) : k;
         for (int l = 0; l < k;) {
             const int kk = std::min(depth,k-l);
             blas_impl::gemm_run<DdlaBackend::GPU,R>(h,'N',tb,2*m,n,kk,ar,

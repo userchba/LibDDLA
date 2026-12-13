@@ -246,6 +246,11 @@ void DdlaStream::set_local_device(int dev)
 #if DDLA_HAS_GPU
     GPU_CHECK(gpuSetDevice(dev));
     local_device = dev;
+#if defined(DDLA_USE_HIP)
+    hipDeviceProp_t properties{};
+    GPU_CHECK(hipGetDeviceProperties(&properties,dev));
+    hip_gfx906 = is_gfx906(properties.gcnArchName);
+#endif
 #else
     (void)dev;
     throw std::runtime_error("ddla: GPU resources unavailable in this build");
@@ -340,6 +345,7 @@ void DdlaStream::clean()
     myprow_ = mypcol_ = -1;
     nprows_ = npcols_ = 0;
     local_device = -1;
+    hip_gfx906 = false;
     initialized = false;
     communication_group_depth = 0;
     communication_group_queue = nullptr;

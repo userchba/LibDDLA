@@ -17,6 +17,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <stdexcept>
 #include <vector>
 
@@ -121,14 +122,28 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
     auto rows = [&](int i) { return num_loc(i,nb,r,rs,pr); };
     auto cols = [&](int j) { return num_loc(j,nb,c,cs,pc); };
     const int mloc = rows(n), nloc = cols(n);
-    if (!mloc && !nloc) return;
+    // Even ranks with no local rows or columns join the failure agreements.
     char* cursor = static_cast<char*>(work);
-    T* const a = detail::take<T>(cursor,std::size_t(mloc)*nb);
-    T* const b = detail::take<T>(cursor,std::size_t(nloc)*nb);
-    assert(std::size_t(cursor-static_cast<char*>(work)) <= bytes);
+    T* const a = mloc ? detail::take<T>(cursor,std::size_t(mloc)*nb) : nullptr;
+    T* const b = nloc ? detail::take<T>(cursor,std::size_t(nloc)*nb) : nullptr;
+    assert(!work || std::size_t(cursor-static_cast<char*>(work)) <= bytes);
 
     const bool same = ua == ub;
     const int blocks = 1 + (n-1)/nb;
+    // Between broadcasts, the previous update and the next pack share a
+    // stream and one agreement. Drain queued work even on a local throw.
+    // Transport failures are outside this protocol.
+    std::exception_ptr failure;
+    auto local = [&](auto&& operation) {
+        if (failure) return;
+        try { operation(); }
+        catch (...) { failure = std::current_exception(); }
+    };
+    auto finish_local = [&] {
+        const auto status = ddlaSynchronize(h);
+        local([&] { DDLA_CHECK(status); });
+        detail::agree_failure(h,failure,"ptrtrm device panel");
+    };
     for (int step = 0; step < blocks; ++step) {
         // For UL visit the widest rectangle first, just as for LU. Every
         // output entry then receives beta in the first step.
@@ -140,42 +155,48 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
         const int first = ua == 'U' ? 0 : i, left = ub == 'U' ? j : 0;
         const int m = ua == 'U' ? i+di : mloc-i;
         const int p = ub == 'U' ? nloc-j : j+dj;
-        if (c == ac && m > 0) {
-            DDLA_CHECK(ddlaMemcpy2D(h,a,std::size_t(m)*sizeof(T),
-                A+first+std::size_t(j)*lda,std::size_t(lda)*sizeof(T),std::size_t(m)*sizeof(T),w));
-            if (r == ar) DDLA_CHECK(ddlaMemsetTri(h,ua=='U'?'L':'U',w,w,a+(i-first),m,0,false));
-        }
-        if (r == ar && p > 0) {
-            DDLA_CHECK(ddlaMemcpy2D(h,b,std::size_t(w)*sizeof(T),
-                B+i+std::size_t(left)*ldb,std::size_t(ldb)*sizeof(T),std::size_t(w)*sizeof(T),p));
-            if (c == ac) DDLA_CHECK(ddlaMemsetTri(h,ub=='U'?'L':'U',w,w,b+std::size_t(j-left)*w,w,0,false));
-        }
+        local([&] {
+            if (c == ac && m > 0) {
+                DDLA_CHECK(ddlaMemcpy2D(h,a,std::size_t(m)*sizeof(T),
+                    A+first+std::size_t(j)*lda,std::size_t(lda)*sizeof(T),std::size_t(m)*sizeof(T),w));
+                if (r == ar) DDLA_CHECK(ddlaMemsetTri(h,ua=='U'?'L':'U',w,w,a+(i-first),m,0,false));
+            }
+            if (r == ar && p > 0) {
+                DDLA_CHECK(ddlaMemcpy2D(h,b,std::size_t(w)*sizeof(T),
+                    B+i+std::size_t(left)*ldb,std::size_t(ldb)*sizeof(T),std::size_t(w)*sizeof(T),p));
+                if (c == ac) DDLA_CHECK(ddlaMemsetTri(h,ub=='U'?'L':'U',w,w,b+std::size_t(j-left)*w,w,0,false));
+            }
+        });
+        finish_local();
         // m is identical within a process row and p within a column.
         // Empty output ranks still participate in the other broadcast.
         if (m > 0) commBcast<gpu>(h,CommScope::Row,a,std::size_t(m)*w,ac);
         if (p > 0) commBcast<gpu>(h,CommScope::Col,b,std::size_t(p)*w,ar);
         if (m == 0 || p == 0) continue;
-        T* const out = C+first+std::size_t(left)*ldc;
-        auto update = [&](int x,int y,int nr,int nc,T scale) {
-            if (nr && nc) blas_impl::gemm_run<gpu,T>(h,'N','N',nr,nc,w,alpha,
-                a+x,m,b+std::size_t(y)*w,w,scale,out+x+std::size_t(y)*ldc,ldc);
-        };
-        if (!same) {
-            update(0,0,m,p,step == 0 ? beta : T(1));
-            continue;
-        }
-        // UU first reaches a row, LL a column. Only the diagonal tile
-        // needs a triangular store to preserve the other half of C.
-        if (ua == 'U') {
-            update(0,0,m-di,p,T(1));
-            update(m-di,dj,di,p-dj,beta);
-        } else {
-            update(0,0,m,p-dj,T(1));
-            update(di,p-dj,m-di,dj,beta);
-        }
-        if (di && dj) blas_impl::trtrm_run<gpu,T>(h,ua,'N',ub,'N',w,alpha,
-            a+(i-first),m,b+std::size_t(j-left)*w,w,beta,C+i+std::size_t(j)*ldc,ldc,nullptr,0);
+        local([&] {
+            T* const out = C+first+std::size_t(left)*ldc;
+            auto update = [&](int x,int y,int nr,int nc,T scale) {
+                if (nr && nc) blas_impl::gemm_run<gpu,T>(h,'N','N',nr,nc,w,alpha,
+                    a+x,m,b+std::size_t(y)*w,w,scale,out+x+std::size_t(y)*ldc,ldc);
+            };
+            if (!same) {
+                update(0,0,m,p,step == 0 ? beta : T(1));
+                return;
+            }
+            // UU first reaches a row, LL a column. Only the diagonal tile
+            // needs a triangular store to preserve the other half of C.
+            if (ua == 'U') {
+                update(0,0,m-di,p,T(1));
+                update(m-di,dj,di,p-dj,beta);
+            } else {
+                update(0,0,m,p-dj,T(1));
+                update(di,p-dj,m-di,dj,beta);
+            }
+            if (di && dj) blas_impl::trtrm_run<gpu,T>(h,ua,'N',ub,'N',w,alpha,
+                a+(i-first),m,b+std::size_t(j-left)*w,w,beta,C+i+std::size_t(j)*ldc,ldc,nullptr,0);
+        });
     }
+    finish_local();
 }
 #endif
 

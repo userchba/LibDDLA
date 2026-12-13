@@ -43,7 +43,10 @@ bool try_trtrm_cpu_tiles(const DdlaHandle_t& h, char ua, char xa, char ub, char 
     const bool upper_a = (ua == 'U') != ta, upper_b = (ub == 'U') != tb;
     const bool same = upper_a == upper_b;
     const int threads = h->host_threads;
-    const int block = n < 2048 && threads > 8 ? 64 : 128;
+    // Matching triangles have only half the output tiles. Split them
+    // further at small orders so even a short team has work to share.
+    const bool small_tiles = (same && n < 1024) || (threads > 8 && n < 2048);
+    const int block = small_tiles ? 64 : 128;
     assert(2*block <= trtrm_panel_width);
     const int count = 1 + (n-1)/block;
     auto size = [&](int i) { return std::min(block,n-i); };

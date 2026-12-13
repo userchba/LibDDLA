@@ -127,7 +127,12 @@ void mixed_tiles(const DdlaHandle_t& h, int m, int n, int k, bool cr,
     // divided grid. Prefer fewer copies of the complex panel, subject to
     // a useful BLAS tile and the original per-worker scratch bound.
     const long long tiles = static_cast<long long>(nr)*nc;
-    if (rebalance && threads >= 4 && tiles > threads && tiles < 2*threads && k >= 512) {
+    // Matching the tile count to a wide team can force shorter k panels
+    // and more BLAS calls. Keep the original grid for large teams and
+    // require a longer contraction above four workers.
+    const int min_depth = threads == 4 ? mixed_kb : 4*mixed_kb;
+    if (rebalance && threads >= 4 && threads <= 8 && k >= min_depth &&
+        tiles > threads && tiles < 2*threads) {
         for (int parts = 1; parts <= threads; ++parts) {
             if (threads % parts != 0) continue;
             const int row_parts = cr ? threads/parts : parts;
@@ -191,7 +196,10 @@ void mixed_gemm(const DdlaHandle_t& h, char ta, char tb, int m, int n, int k,
     assert(static_cast<std::size_t>(w - static_cast<char*>(work)) <= bytes);
     ScopedBlasThreads serial_blas(1);
 #ifdef _OPENMP
-    #pragma omp parallel num_threads(threads) if(threads > 1)
+    // Always enter the requested team, even for a one-worker tail. With
+    // LLVM OpenMP, a false parallel-if can leave num_threads(1) pending
+    // for the next parallel region, stranding a threaded BLAS call.
+    #pragma omp parallel num_threads(threads)
 #endif
     {
 #ifdef _OPENMP

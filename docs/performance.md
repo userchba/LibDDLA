@@ -54,7 +54,30 @@ comparing runs. CPU `gemmBatched` can distribute independent products across
 workers and temporarily limit a supported BLAS to one thread per product.
 Some solver phases also adjust vendor thread counts. Avoid unrelated
 concurrent BLAS calls in that process while these controls are active.
+
+With OpenMP, CPU `trtrm` tiles products of order at least 512 when the
+handle has at least two host workers. Tiles are 64 wide for matching
+effective triangles below order 1024 and for any pair below order 2048
+with more than eight workers. All other tiled cases use width 128.
+
+CPU mixed GEMM considers rebalancing an uneven final wave of tiles at
+four workers for contraction lengths of at least 512, and at five to eight
+workers for lengths of at least 2048. Larger teams retain the original
+grid. Eligible complex-left products can still write the result directly.
+
+Tiled CPU `trtrm` and CPU mixed GEMM use `ScopedBlasThreads` to set a
+recognized OpenBLAS or MKL thread count to one, restoring it on exit.
+These settings are process-global.
+Avoid overlapping unrelated BLAS calls in the same process during the guard.
+
 See [CPU threads](../README.md#cpu-threads-openmp).
+
+## HIP mixed GEMM
+
+The shape and pitch thresholds for the extra real-left layouts and the
+interleaved complex-left GEMM were tuned on Hygon DCU (gfx906). The handle
+records the architecture at device setup. Other HIP devices retain the
+standard kernels and packed panels.
 
 ## GPU communication
 

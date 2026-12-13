@@ -1,6 +1,8 @@
 #include "backend_api.h" // Internal-only wrong-backend implementation checks.
 #include <ddla/ddla.h>
 #include "mpi_test_init.h"
+#include "BLAS/gemm_mixed_dispatch.h"
+#include "ddla_stream.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -11,6 +13,26 @@
 #include <vector>
 using namespace ddla;
 namespace {
+// Compile the dispatch checks on every backend, including hosts without HIP.
+using detail::hip_mixed_rc;
+using detail::hip_mixed_cr_depth;
+using detail::MixedRC;
+static_assert(DdlaStream::is_gfx906("gfx906") && DdlaStream::is_gfx906("gfx906:xnack-"));
+static_assert(!DdlaStream::is_gfx906("gfx9060") && !DdlaStream::is_gfx906("gfx90a") &&
+              !DdlaStream::is_gfx906("gfx942:sramecc+"));
+static_assert(hip_mixed_rc(true,'T','N',256,2048,2048) == MixedRC::transpose_left);
+static_assert(hip_mixed_rc(true,'T','N',257,2048,2048) == MixedRC::packed);
+static_assert(hip_mixed_rc(true,'N','C',4096,129,512) == MixedRC::interleaved_right);
+static_assert(hip_mixed_rc(true,'N','C',4097,129,512) == MixedRC::packed);
+static_assert(hip_mixed_rc(false,'T','N',256,2048,2048) == MixedRC::packed);
+static_assert(hip_mixed_rc(false,'N','C',4096,129,512) == MixedRC::packed);
+static_assert(hip_mixed_cr_depth(true,'N','N',2048,2047,2049,2048,2048,0.,0.) == 512);
+static_assert(hip_mixed_cr_depth(true,'C','N',2048,2048,2049,2049,2048,0.,0.) == 1024);
+static_assert(hip_mixed_cr_depth(true,'N','N',2048,2048,2049,2048,2048,0.f,0.f) == 2049);
+static_assert(hip_mixed_cr_depth(false,'N','N',2048,2048,2049,2048,2048,0.,0.) == 0);
+static_assert(hip_mixed_cr_depth(true,'N','N',4096,2048,2049,4096,4096,0.,0.) == 0);
+static_assert(hip_mixed_cr_depth(true,'N','N',2048,2048,2049,2048,2048,0.,1.) == 0);
+
 void check(ddlaStatus_t s)
 {
     if (static_cast<int>(s)!=0) throw std::runtime_error("DDLA runtime failure");
