@@ -1129,7 +1129,10 @@ void pdam(const DdlaHandle_t& handle, const T1& alpha, T2* A, const int* descA, 
  *
  * The descriptor may describe a matrix larger than the logical n-by-n
  * sub-matrix (leading block anchored at global (0,0)); only the leading
- * n x n block is factored.
+ * n x n block is factored. Check INFO before using A. On a positive INFO,
+ * the leading n x n region may be partially modified (including previously
+ * computed factor blocks); call ppotrs or ppotri only after successful
+ * factorization (INFO == 0).
  */
 template <typename T>
 void ppotrf(
@@ -1168,13 +1171,15 @@ void ppstrf(const DdlaHandle_t& handle, char uplo, int n, const T* A, const int*
             int& rank, double& residual_trace, int& info);
 
 /**
- * @brief Single-GPU Cholesky factorization from the bottom-right corner.
+ * @brief Single-process Cholesky factorization from the bottom-right corner.
  *
  * With uplo='U', computes A = U * U^H and overwrites the upper triangle with
  * U.  With uplo='L', computes A = L^H * L and overwrites the lower triangle
  * with L.  In either mode the opposite triangle is not referenced or written.
  * These are bottom-right factorizations and therefore reverse the product
  * order used by the corresponding standard LAPACK POTRF convention.
+ * Check INFO before using A; on a positive INFO, the matrix may be
+ * partially modified.
  *
  * @tparam T      Scalar type (float, double, complex<float>, complex<double>).
  * @param uplo    'U' for A = U * U^H or 'L' for A = L^H * L.
@@ -1182,7 +1187,7 @@ void ppstrf(const DdlaHandle_t& handle, char uplo, int n, const T* A, const int*
  * @param A     Pointer in the selected backend to A.
  * @param lda     Leading dimension of A.
  * @param info    0 on success; i > 0 identifies the failed reverse pivot.
- * @param handle  DDLA handle providing the GPU stream and BLAS handle.
+ * @param handle  DDLA handle owning the selected backend stream and BLAS handle.
  */
 template <typename T>
 void potrf_bottom_right(
@@ -1209,7 +1214,8 @@ void potrf_bottom_right(
  *
  * The descriptor may describe a matrix larger than the logical n-by-n
  * sub-matrix (leading block anchored at global (0,0)); only the leading
- * n x n block is factored.
+ * n x n block is factored. Check INFO before using A; on a positive INFO,
+ * the leading n x n block may be partially modified.
  */
 template <typename T>
 void ppotrf_bottom_right(
@@ -1222,8 +1228,8 @@ void ppotrf_bottom_right(
  * @brief Distributed solve using Cholesky factorization: solve
  *        op(A) * X = B (side='L') or X * op(A) = B (side='R').
  *
- * Solves a Hermitian positive-definite system using the factor from
- * ppotrf.  For side='L', uplo='L' it applies L then L^H; the trsm order
+ * Solves a Hermitian positive-definite system using the factor from a
+ * successful ppotrf.  For side='L', uplo='L' it applies L then L^H; the trsm order
  * is mirrored for side='R'.  Because A is Hermitian, op(A) == A for both
  * trans='N' and trans='C' (identical code path); trans='T' is not
  * supported.
@@ -1235,7 +1241,7 @@ void ppotrf_bottom_right(
  * @param trans    'N' or 'C' (equivalent for Hermitian A).
  * @param n        Order of A.
  * @param nrhs     Number of right-hand sides.
- * @param A      Pointer in the selected backend to Cholesky factor (from ppotrf).
+ * @param A      Pointer in the selected backend to Cholesky factor (from a successful ppotrf).
  * @param handle   Handle owning the process grid and stream.
  * @param descA    ScaLAPACK int[9] descriptor for A.
  * @param B      Pointer in the selected backend to RHS / solution B (input/output).
@@ -1258,6 +1264,8 @@ void ppotrs(
  *        (side='R') via Cholesky factorization.
  *
  * Convenience wrapper:  ppotrf + ppotrs.  Corresponds to ScaLAPACK PZPOSV.
+ * Check INFO before using A or B; on a positive INFO, A may be partially
+ * modified and B is left untouched.
  *
  * @tparam T   Scalar type.
  * @param side     'L' -- solve op(A)*X = B (B is n x nrhs);
@@ -3500,7 +3508,7 @@ void ptrtri(const DdlaHandle_t& handle, char uplo, char diag, int n,
             T* A, const int* descA, int& info);
 
 /** @brief Invert a distributed Hermitian matrix from its Cholesky factor.
- * A contains the U/L factor produced by ppotrf in the leading n-by-n block.
+ * A contains the U/L factor from a successful ppotrf in the leading n-by-n block.
  * Only the selected triangle is replaced by the inverse; the other triangle,
  * parent entries outside the block and local padding are preserved relative
  * to the supplied factor. Descriptor, backend ownership, collective checking

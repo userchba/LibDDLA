@@ -1,6 +1,7 @@
 #include "test_backend.h"
 #include "api_grid_test_common.h"
 #include "Cholesky/cholesky_workspace.h"
+#include "../src/helpers.h"
 #include <array>
 #include <cstring>
 #include <type_traits>
@@ -44,6 +45,22 @@ void check(DdlaHandle_t h, int n, int nb, int rs, int cs, char uplo)
     upload(h, a.ptr, input);
     std::size_t bb = 0, hb = 0;
     cholesky_impl::ppotrf_workspace_size<T>(h, uplo, n, a.ptr, d, &bb, &hb);
+    if (h->nprocs > 1) {
+        // No redistribution buffers. Only rectangular grids add a host pointer per local tile.
+        const int ml = num_loc(n, nb, h->myprow_, rs, h->nprows_);
+        const int nl = num_loc(n, nb, h->mypcol_, cs, h->npcols_);
+        const auto lists = 3 * detail::padded_bytes<T*>(std::size_t(ml / nb) * (nl / nb));
+        const auto extra = h->nprows_ == h->npcols_ ? 0
+            : detail::padded_bytes<T*>((ml + nb - 1) / nb) + detail::padded_bytes<T*>((nl + nb - 1) / nb);
+        require_close(h, "ppotrf host tile lists", hb == lists + extra ? 0 : 1, 0);
+        if constexpr (Backend == DdlaBackend::CPU) {
+            const auto first = std::max(nb, uplo == 'L' ? ml : nl);
+            const auto second = uplo == 'L' ? nl : ml;
+            const auto expected = lists + detail::padded_bytes<int>(1)
+                + detail::padded_bytes<T>(first * nb) + detail::padded_bytes<T>(second * nb);
+            require_close(h, "ppotrf no redistribution buffers", bb == expected ? 0 : 1, 0);
+        }
+    }
     constexpr std::size_t guard = 256;
     ddla::vector<char> work(h, bb + 2 * guard);
     std::vector<char> host(hb + 2 * guard, char(0x57));

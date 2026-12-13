@@ -47,8 +47,91 @@ struct Env {
     Env(const char* n,const char* value):name(n),present(std::getenv(n)!=nullptr),saved(present?std::getenv(n):""){setenv(name,value,1);}
     ~Env(){if(present)setenv(name,saved.c_str(),1);else unsetenv(name);}
 };
+template<DdlaBackend Backend, class T>
+void cholesky_failures(DdlaHandle_t h, char uplo)
+{
+    constexpr int n = 11, nb = 4, rhs_cols = 5;
+    int da[DDLA_DLEN_], db[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(da, h, n, n, nb, nb, h->nprows_ - 1, 0));
+    DDLA_CHECK(ddlaDescInit(db, h, n, rhs_cols, nb, nb, da[DDLA_RSRC_], 0));
+    db[DDLA_LLD_] += 2;
+    DeviceBuffer<T> a(h, local_size(h, da)), b(h, local_size(h, db));
+    const auto rhs = make_local<T>(h, db, [](int i, int j) { return T(1 + i + n * j); });
+
+    // The blocks have widths 4, 4, 3. None of these pivots is invariant under
+    // reversal within its block. INFO must use the original one-based index.
+    std::size_t bb = 0, hb = 0;
+    // Only pposv has a right-hand side. Zero is a valid RHS count.
+    auto exercise = [&](const std::string& name, auto run, int nrhs = -1) {
+        Guarded work(h, bb, hb);
+        for (int pivot : {2, 7, 9, 0}) {
+            // Finish with 4I on the same handle and scratch after the failures.
+            const auto input = make_local<T>(h, da, [=](int i, int j) {
+                return i != j ? T(0) : T(i + 1 == pivot ? -1 : 4);
+            });
+            for (bool raw : {false, true}) {
+                const auto label = name + (raw ? "_run" : "") + " type=" + scalar_name<T>()
+                    + " uplo=" + uplo + " pivot=" + std::to_string(pivot);
+                upload(h, a.ptr, input);
+                int info = -1;
+                if (nrhs >= 0) upload(h, b.ptr, rhs);
+                run(info, raw ? &work : nullptr);
+                require_close(h, label + " global INFO", info == pivot ? 0 : 1, 0);
+                if (nrhs == 0 || (nrhs > 0 && pivot != 0)) {
+                    const auto out = download(h, b.ptr, rhs.size());
+                    const bool match = rhs.empty() ||
+                        std::memcmp(out.data(), rhs.data(), rhs.size() * sizeof(T)) == 0;
+                    require_close(h, label + " B including padding", match ? 0 : 1, 0);
+                }
+                if (pivot == 0) {
+                    const auto out = download(h, a.ptr, input.size());
+                    bool correct = true;
+                    for (int j = 0; j < ddla_test::n_loc(h, da); ++j)
+                        for (int i = 0; i < ddla_test::m_loc(h, da); ++i) {
+                            const int row = indx_l2g_r(da, h, i), col = indx_l2g_c(da, h, j);
+                            if (uplo == 'L' ? row >= col : row <= col)
+                                correct &= out[i + j * da[DDLA_LLD_]] == T(row == col ? 2 : 0);
+                        }
+                    require_close(h, label + " factor of 4I", correct ? 0 : 1, 0);
+                }
+                if (raw) work.verify();
+            }
+        }
+    };
+
+    cholesky_impl::ppotrf_workspace_size<T>(h, uplo, n, a.ptr, da, &bb, &hb);
+    exercise("ppotrf", [&](int& info, Guarded* w) {
+        if (w)
+            cholesky_impl::ppotrf_run<Backend,T>(h, uplo, n, a.ptr, 1, 1, da, info,
+                                                 w->backend(), bb, w->host(), hb);
+        else
+            ppotrf<T>(h, uplo, n, a.ptr, 1, 1, da, info);
+    });
+    if (h->nprows_ == h->npcols_) {
+        cholesky_impl::ppotrf_bottom_right_workspace_size<T>(h, uplo, n, a.ptr, da, &bb, &hb);
+        exercise("ppotrf_bottom_right", [&](int& info, Guarded* w) {
+            if (w)
+                cholesky_impl::ppotrf_bottom_right_run<Backend,T>(h, uplo, n, a.ptr, da, info,
+                                                                  w->backend(), bb, w->host(), hb);
+            else
+                ppotrf_bottom_right<T>(h, uplo, n, a.ptr, da, info);
+        });
+    }
+    for (int nrhs : {rhs_cols, 0}) {
+        cholesky_impl::pposv_workspace_size<T>(h, 'L', uplo, n, nrhs, a.ptr, da, db, &bb, &hb);
+        exercise("pposv nrhs=" + std::to_string(nrhs), [&](int& info, Guarded* w) {
+            if (w)
+                cholesky_impl::pposv_run<Backend,T>(h, 'L', uplo, 'N', n, nrhs, a.ptr, 1, 1, da,
+                                                    b.ptr, 1, 1, db, info, w->backend(), bb, w->host(), hb);
+            else
+                pposv<T>(h, 'L', uplo, 'N', n, nrhs, a.ptr, 1, 1, da, b.ptr, 1, 1, db, info);
+        }, nrhs);
+    }
+}
+
 template<DdlaBackend B,class T> void cases(DdlaHandle_t h)
 {
+    for (char uplo : {'L', 'U'}) cholesky_failures<B,T>(h, uplo);
     const int nb=3,n=std::max(11,nb*std::max(h->nprows_,h->npcols_)+2),nrhs=4;
     int da[DDLA_DLEN_],db[DDLA_DLEN_];DDLA_CHECK(ddlaDescInit(da,h,n+2,n+2,nb,nb,h->nprows_-1,h->npcols_-1));da[DDLA_LLD_]+=2;
     auto initial=make_local<T>(h,da,[&](int i,int j){return scalar<T>(i==j?30+i:.015*(i+j+1),.002*(i-j));});

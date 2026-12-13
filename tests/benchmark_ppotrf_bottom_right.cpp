@@ -324,10 +324,6 @@ bool validate_options(Options& options, int nranks, std::string& error)
         error = os.str();
         return false;
     }
-    if(options.irsrc != options.icsrc){
-        error = "the ppotrf comparison baseline requires aligned row/column sources";
-        return false;
-    }
     return true;
 }
 

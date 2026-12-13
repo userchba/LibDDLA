@@ -10,18 +10,58 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
 
+#include "ddla_connector.h"
 #include "ddla_desc.h"
 #include "ddla_stream.h"
 #include "lapack_impl.h"
 #include "plan_util.h"
 #include "PBLAS/ptrtrs_impl.h"
-#include "PBLAS/pblas_workspace.h"
 
 namespace ddla { namespace cholesky_impl {
+
+// Every update is followed by another diagonal block. Save local failures
+// until its control collective, before any rank starts the next panel.
+template <class Update>
+std::exception_ptr try_update(const DdlaHandle_t& h, Update update)
+{
+    try {
+        update();
+        DDLA_CHECK(ddlaSynchronize(h));
+        return nullptr;
+    } catch (...) {
+        return std::current_exception();
+    }
+}
+
+template <class Factor>
+int agree_diagonal_info(const DdlaHandle_t& h, int owner, bool first,
+                        std::exception_ptr failure, Factor factor)
+{
+    // Only the owner contributes INFO. Its diagonal depends solely on its
+    // own local update, so it can factor while other ranks finish theirs.
+    int status[3] = {0, 0, failure ? 1 : 0}; // INFO, factor failure, update failures
+    if (h->myid == owner && !failure) {
+        try {
+            factor(status[0]);
+        } catch (...) {
+            failure = std::current_exception();
+            status[1] = 1;
+        }
+    }
+    if (first)
+        MPI_CHECK(MPI_Bcast(status, 2, MPI_INT, owner, h->comm));
+    else
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, status, 3, MPI_INT, MPI_SUM, h->comm));
+    if (failure) std::rethrow_exception(failure);
+    if (status[2]) throw std::runtime_error("Cholesky update failed on another rank");
+    if (status[1]) throw std::runtime_error("Cholesky diagonal block failed on the owning rank");
+    return status[0];
+}
 
 // Element counts of the panels of ppotrf (bottom = false) and ppotrf_bottom_right (bottom = true): count[0] the
 // diagonal block (nb x nb), count[1] the panel copied out of A after the TRSM by the diagonal block (the row panel
@@ -77,34 +117,34 @@ std::size_t potrf_block_bytes(const DdlaHandle_t& h, char uplo, int n, T* A, con
 template <DdlaBackend Backend>
 void ppotrf_check(const DdlaHandle_t&, char, int, const void*, int, int, const int*);
 
-// The diagonal relay is a no-redistribution fast path only when both grid
-// coordinates own the same global block sequence.
-inline bool diagonal_relay(const DdlaHandle_t& h, const int* d)
+// On a square grid the two axes own the same sequence of global blocks
+// when (row - RSRC) == (col - CSRC) modulo the grid dimension.
+struct PanelRelay {
+    int root; // coordinate in the second broadcast, or -1 for rectangular grids
+    bool is_root;
+};
+
+inline PanelRelay panel_relay(const DdlaHandle_t& h, const int* d, bool column_panel)
 {
-    return h->nprows_ == h->npcols_ && d[DDLA_RSRC_] == d[DDLA_CSRC_];
+    if (h->nprows_ != h->npcols_) return {-1, false};
+    const int q = h->nprows_;
+    const int shift = d[DDLA_RSRC_] - d[DDLA_CSRC_];
+    const int root = column_panel ? (h->mypcol_ + shift + q) % q : (h->myprow_ - shift + q) % q;
+    return {root, root == (column_panel ? h->myprow_ : h->mypcol_)};
 }
 
-template <class T>
-void ppotrf_mirror_workspace_size(const DdlaHandle_t& h, char uplo, int n,
-                                  const int* d, std::size_t* backend, std::size_t* host)
+// Rectangular relays need only one host pointer per local block on each axis.
+inline int panel_tiles(int length, int nb)
 {
-    *backend = *host = 0;
-    if (diagonal_relay(h, d)) return;
-    const bool lower = uplo == 'L';
-    const int width = std::min(n, d[DDLA_MB_]);
-    pblas::panel_workspace_size<T>(h, !lower, 'C', lower ? n : width,
-        lower ? width : n, d, d, backend, host);
+    return length ? 1 + (length - 1) / nb : 0;
 }
 
-// Successful-factorization two-slot high waters. A non-positive diagonal can
-// return early and use less. The query reads geometry only, including rectangular
-// panel redistribution; it does not factor B or call a vendor workspace query.
 // Component 2.  Backend, in carving order: [ the left / right / target pointer lists of the batched update | the
 // ?potrf info word | the diagonal block and the first panel (panel_counts), which share one region because the
 // diagonal block is not read once that panel is written | the second panel ].  The ?potrf scratch (the rest of the
 // buffer) overlays the panels, which are written only after the diagonal block is factored. Host: the
-// left / right / target lists, filled on the host and uploaded. General grids
-// append PGEADD panel-redistribution scratch in both domains. n <= 0 needs nothing.
+// left / right / target lists, followed on rectangular grids by the two panel tile lists.
+// n <= 0 needs nothing.
 template <class T>
 void ppotrf_workspace_size(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA,
                            std::size_t* backend_bytes, std::size_t* host_bytes)
@@ -121,11 +161,14 @@ void ppotrf_workspace_size(const DdlaHandle_t& handle, char uplo, int n, T* A, c
     const std::size_t lists = 3 * detail::padded_bytes<T*>(batch_capacity(handle, n, descA));
     const std::size_t panels = std::max(detail::padded_bytes<T>(count[0]), detail::padded_bytes<T>(count[1]))
                              + detail::padded_bytes<T>(count[2]);
-    std::size_t mirror_backend = 0, mirror_host = 0;
-    ppotrf_mirror_workspace_size<T>(handle, uplo, n, descA, &mirror_backend, &mirror_host);
     *backend_bytes = lists + detail::padded_bytes<int>(1)
-                   + std::max(panels + mirror_backend, potrf_block_bytes<T>(handle, uplo, n, A, descA, false));
-    *host_bytes = lists + mirror_host;
+                   + std::max(panels, potrf_block_bytes<T>(handle, uplo, n, A, descA, false));
+    *host_bytes = lists;
+    if (handle->nprows_ != handle->npcols_) {
+        const int nb = descA[DDLA_MB_];
+        for (int i : {1, 2})
+            *host_bytes += detail::padded_bytes<T*>(panel_tiles(static_cast<int>(count[i] / nb), nb));
+    }
 }
 
 // Component 3. No validation, no allocation.

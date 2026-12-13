@@ -144,7 +144,11 @@ def pgesv(A: DistributedMatrix, B: DistributedMatrix, ipiv=None):
 
 
 def ppotrf(A: DistributedMatrix, uplo: str = 'L') -> Tuple[DistributedMatrix, int]:
-    """Distributed Cholesky factorization of a symmetric/Hermitian positive-definite matrix."""
+    """Distributed Cholesky factorization of a symmetric/Hermitian positive-definite matrix.
+
+    Check the returned info before using A. Only info == 0 indicates that the
+    factor in the selected triangle can be used to solve or invert.
+    """
     u = _to_char_bytes(uplo)
     info = ctypes.c_int(0)
     func = getattr(lib, f"ddla_{A.type_char}_ppotrf")
@@ -157,7 +161,7 @@ def ppotrf(A: DistributedMatrix, uplo: str = 'L') -> Tuple[DistributedMatrix, in
     return A, info.value
 
 def ppotrs(A: DistributedMatrix, B: DistributedMatrix, uplo: str = 'L') -> DistributedMatrix:
-    """Solve distributed linear system A * X = B using Cholesky factor from ppotrf."""
+    """Solve distributed linear system A * X = B using the Cholesky factor from a successful ppotrf."""
     _check_matrix_operands(A, B)
     return _solve_cholesky(A, B, uplo)
 
@@ -174,7 +178,7 @@ def _solve_cholesky(A, B, uplo):
     return B
 
 def pposv(A: DistributedMatrix, B: DistributedMatrix, uplo: str = 'L') -> Tuple[DistributedMatrix, int]:
-    """Distributed Cholesky driver: factors A and solves A * X = B."""
+    """Distributed Cholesky driver: factors A and solves A * X = B when info == 0."""
     _check_matrix_operands(A, B)
     A, info = ppotrf(A, uplo=uplo)
     if info == 0:
