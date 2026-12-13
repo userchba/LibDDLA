@@ -7,7 +7,7 @@
 using namespace api_grid_test;
 
 namespace {
-enum class Fault { none, copy, update, delayed_copy, delayed_update };
+enum class Fault { none, copy, update, delayed_copy, delayed_update, final_update };
 Fault fault = Fault::none;
 int target = -1;
 bool pending = false, injected = false;
@@ -49,10 +49,11 @@ ddlaStatus_t ddlaSynchronize(const DdlaHandle_t& h)
 // real GEMMs on the same handle and verifies the full product.
 template <>
 void blas_impl::gemm_run<DdlaBackend::GPU,float>(const DdlaHandle_t& h, char, char,
-    int, int, int, const float&, const float*, int, const float*, int, const float&, float*, int)
+    int, int, int k, const float&, const float*, int, const float*, int, const float&, float*, int)
 {
     if (h->myid == target && fault == Fault::update) throw LocalFailure{};
-    if (h->myid == target && fault == Fault::delayed_update) pending = true;
+    if (h->myid == target && (fault == Fault::delayed_update ||
+        (fault == Fault::final_update && k == 3))) pending = true;
 }
 }
 
@@ -69,6 +70,9 @@ void check_failure(DdlaHandle_t h, int n, Fault mode, char ub)
     const int next_col = 2 % h->npcols_;
     target = pack && n > 4 ? h->rc_to_rank(1,next_col) :
         h->rc_to_rank(0,ub == 'U' ? next_col : 1);
+    // UU, eight blocks, shifted column source. The last update alone
+    // has inner dimension 3. Rank (0,0) owns the final off-diagonal strip.
+    if (mode == Fault::final_update) target = h->rc_to_rank(0,0);
     const auto zeros = make_local<float>(h,d,[](int,int){ return 0.f; });
     DeviceBuffer<float> a(h,zeros.size()), b(h,zeros.size()), c(h,zeros.size());
     upload(h,a.ptr,zeros);
@@ -118,11 +122,12 @@ int main(int argc, char** argv)
             check_failure(h,7,mode,'L');
             check_failure(h,3,mode,'L');
             check_failure(h,7,mode,'U');
-            // Exercise a complete NCCL cycle and a failure before the
-            // next cycle on a shifted grid, with a partial last block.
+            // Short broadcasts and two complete owner cycles on a
+            // shifted grid, both with a partial last block.
             check_failure(h,13,mode,'U');
             check_failure(h,31,mode,'L');
         }
+        if (size == 8) check_failure(h,31,Fault::final_update,'U');
         DDLA_CHECK(ddlaDestroy(h));
     }
     MPI_Finalize();

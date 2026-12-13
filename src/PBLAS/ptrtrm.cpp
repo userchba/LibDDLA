@@ -2,6 +2,7 @@
 #include <ddla/ddla.h>
 #include <ddla/ddla_vector.h>
 #include "ddla_desc.h"
+#include "ddla_stream.h"
 #include "comm_traits.h"
 #include "ptrtrm_impl.h"
 #include "BLAS/blas_impl.h"
@@ -112,7 +113,7 @@ void ptrtrm_base_workspace_size(const DdlaHandle_t& handle, int n,
 // with the root, including when the descriptor has a nonzero source.
 template <typename T>
 void broadcast_row_pair(const DdlaHandle_t& h, T* panel, std::size_t count,
-                        int root, bool adjacent_first)
+                        int root, bool adjacent_first, void* queue)
 {
     const int col = h->mypcol_;
     const int first = adjacent_first ? 1 : 2;
@@ -120,32 +121,71 @@ void broadcast_row_pair(const DdlaHandle_t& h, T* panel, std::size_t count,
     const int relative = col ^ root;
     auto exchange = [&](int bit) {
         if (relative & bit)
-            commRecv<DdlaBackend::GPU>(h,CommScope::Row,panel,count,col^bit);
+            commRecv<DdlaBackend::GPU>(h,CommScope::Row,panel,count,col^bit,queue);
         else
-            commSend<DdlaBackend::GPU>(h,CommScope::Row,panel,count,col^bit);
+            commSend<DdlaBackend::GPU>(h,CommScope::Row,panel,count,col^bit,queue);
     };
     if (!(relative & second)) exchange(first);
     exchange(second);
 }
 
-// NCCL can gather a complete cycle of column owners in one call. Use
-// grid-wide bounds in both sizing and execution. A rank with no work must
-// never independently choose a different number of steps per agreement.
+constexpr std::size_t gather_limit = 64u << 20;
+
+// On gfx906, UCX RDMA reads from compact, non-page-aligned device
+// offsets can fail on a partial panel. Align both ends of the pipeline.
+constexpr std::size_t mpi_page = 4096;
+
+struct PanelPlan {
+    std::size_t bytes;
+    bool gather, overlap;
+    std::size_t alignment;
+
+    std::size_t slot(std::size_t bytes) const {
+        return (bytes+alignment-1)/alignment*alignment;
+    }
+};
+
+// Only the allocation depends on local ownership. The schedule, including
+// the choice to overlap, must agree even on ranks with empty panels.
+// The workspace query has no uplo arguments, so cover both product types.
 template <typename T>
-int panel_depth(const DdlaHandle_t& h, int n, int nb)
+PanelPlan panel_plan(const DdlaHandle_t& h, int n, int nb, int rows, int cols)
 {
+    const int pr = h->nprows_, pc = h->npcols_;
+    const int blocks = n ? (n-1)/nb + 1 : 0;
+    const auto single = detail::padded_bytes<T>(std::size_t(rows)*nb)
+                      + detail::padded_bytes<T>(std::size_t(cols)*nb);
+    PanelPlan plan{single,false,false,1};
+    if (pr != 2 || (pc != 2 && pc != 4) || blocks < pc) return plan;
 #if defined(DDLA_USE_CUDA) && defined(DDLA_USE_CCL)
-    const int pc = h->npcols_;
-    if (h->communication() == DdlaCommunication::CCL && h->nprows_ == 2 &&
-        (pc == 2 || pc == 4) && n > 0 && (n-1)/nb >= pc-1) {
-        // Bound the gathered payload at 64 MiB per rank, using the largest
-        // possible local dimensions regardless of the descriptor source.
-        constexpr std::size_t limit = 64u << 20;
-        const std::size_t extent = std::size_t(detail::locmax(n,nb,2)) + detail::locmax(n,nb,pc);
-        if (extent <= limit / sizeof(T) / nb / pc) return pc;
+    if (h->communication() == DdlaCommunication::CCL) {
+        // A single four-owner cycle cannot amortize its extra scratch
+        // allocation and padding. Keep the protected single broadcasts.
+        if (pc == 4 && blocks < 2*pc) return plan;
+        plan.gather = true;
+        plan.bytes = std::max(single,std::min(gather_limit,single*pc));
     }
 #endif
-    return 1;
+    const bool multi_hip = h->all_hip_gfx906 && h->node_ranks < h->nprocs;
+    if (pc == 4 && (plan.gather || multi_hip)) {
+        // Consecutive centre-out indices sum to blocks-1 or blocks-2.
+        // Two prefixes (or suffixes) therefore span at most blocks+2
+        // tiles in total. Rounding each up for P owners gives at most
+        // floor((blocks+2+2*(P-1))/P) = blocks/P+2 tiles per owner.
+        const auto tiles = std::size_t(blocks/pr) + blocks/pc + 4;
+        const auto pair = detail::padded_bytes<T>(tiles*nb*nb);
+        if (multi_hip || pair <= gather_limit) {
+            plan.overlap = true;
+            // Four independently rounded slots need at most three
+            // extra pages beyond their rounded combined size.
+            if (h->communication() == DdlaCommunication::MPI &&
+                (n%nb || (std::size_t(nb)*nb*sizeof(T))%mpi_page))
+                plan.alignment = mpi_page;
+            const auto padding = plan.alignment == 1 ? 0 : 3*mpi_page;
+            plan.bytes = std::max(plan.bytes,plan.slot(pair)+padding);
+        }
+    }
+    return plan;
 }
 
 template <typename T>
@@ -176,25 +216,13 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
     const bool tuned_mpi = multi && h->all_hip_gfx906 &&
         h->communication() == DdlaCommunication::MPI && pr > 1 && pc > 1;
     const bool column_major = h->major == 'C';
-    const bool pair_rows = multi && h->all_hip_gfx906 && pr == 2 && pc == 4 &&
-        (column_major || h->communication() == DdlaCommunication::CCL);
-    const int depth = panel_depth<T>(h,n,nb);
-
-    // Put the inter-node panel at the workspace base on gfx906 MPI.
-    // For row-major placement this is B (column broadcasts).
-    const bool b_first = tuned_mpi && !column_major;
-    // Even ranks with no local rows or columns join the failure agreements.
-    char* cursor = static_cast<char*>(work);
-    auto reserve = [&](int len) {
-        return len ? detail::take<T>(cursor,std::size_t(len)*nb*depth) : nullptr;
-    };
-    T* const front = reserve(b_first ? nloc : mloc);
-    T* const back = reserve(b_first ? mloc : nloc);
-    T* const a_base = b_first ? back : front;
-    T* const b_base = b_first ? front : back;
-    assert(!work || std::size_t(cursor-static_cast<char*>(work)) <= bytes);
-
+    const auto plan = panel_plan<T>(h,n,nb,mloc,nloc);
+    assert(plan.bytes <= bytes);
     const bool same = ua == ub;
+    const bool pair_rows = multi && h->all_hip_gfx906 && pr == 2 && pc == 4 &&
+        (column_major || h->communication() == DdlaCommunication::CCL || (same && plan.overlap));
+    const bool b_first = tuned_mpi && !column_major;
+    T* const base = static_cast<T*>(work);
     const int blocks = 1 + (n-1)/nb;
     // Between exchanges, the previous updates and the next packs share a
     // stream and one agreement. Drain queued work even on a local throw.
@@ -215,8 +243,8 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
     // process columns (R) active to overlap first-use communication.
     const bool reverse = same ? tuned_mpi && ua == (column_major ? 'U' : 'L')
                               : ua == 'U';
-    auto describe = [&](int step) {
-        const int k = (reverse ? blocks-1-step : step)*nb;
+    auto describe = [&](int index) {
+        const int k = index*nb;
         const int w = std::min(nb,n-k);
         const int ar = indxg2p(k,nb,rs,pr), ac = indxg2p(k,nb,cs,pc);
         const int i = rows(k), j = cols(k);
@@ -224,7 +252,7 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
         const int first = ua == 'U' ? 0 : i, left = ub == 'U' ? j : 0;
         const int m = ua == 'U' ? i+di : mloc-i;
         const int p = ub == 'U' ? nloc-j : j+dj;
-        return DevicePanel<T>{w,ar,ac,i,j,di,dj,first,left,m,p,a_base,b_base};
+        return DevicePanel<T>{w,ar,ac,i,j,di,dj,first,left,m,p,nullptr,nullptr};
     };
     auto pack = [&](const DevicePanel<T>& panel, std::size_t a_capacity, std::size_t b_capacity) {
         const auto& [w,ar,ac,i,j,di,dj,first,left,m,p,a,b] = panel;
@@ -244,7 +272,7 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
             if (c == ac) DDLA_CHECK(ddlaMemsetTri(h,ub=='U'?'L':'U',w,w,b+std::size_t(j-left)*w,w,0,false));
         }
     };
-    auto apply = [&](const DevicePanel<T>& panel, int step) {
+    auto apply = [&](const DevicePanel<T>& panel, int step, bool descending) {
         const auto& [w,ar,ac,i,j,di,dj,first,left,m,p,a,b] = panel;
         if (m == 0 || p == 0) return;
         T* const out = C+first+std::size_t(left)*ldc;
@@ -252,82 +280,141 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
             if (nr && nc) blas_impl::gemm_run<gpu,T>(h,'N','N',nr,nc,panel.w,alpha,
                 panel.a+x,panel.m,panel.b+std::size_t(y)*panel.w,panel.w,scale,out+x+std::size_t(y)*ldc,ldc);
         };
+        // The first rectangle and each newly reached strip get beta once.
+        // Subsequent contributions to the interior only accumulate.
+        const T scale = step == 0 ? beta : T(1);
         if (!same) {
-            update(0,0,m,p,step == 0 ? beta : T(1));
+            update(0,0,m,p,scale);
             return;
         }
-        // Apply beta only to the newly reached strip, excluding the
-        // diagonal. Descending LL adds a row above, UU a column left.
-        if (reverse && ua == 'L') {
-            update(di,0,m-di,p,T(1));
+        if (descending && ua == 'L') {
+            update(di,0,m-di,p,scale);
             update(0,0,di,p-dj,beta);
-        } else if (reverse) {
-            update(0,dj,m,p-dj,T(1));
+        } else if (descending) {
+            update(0,dj,m,p-dj,scale);
             update(0,0,m-di,dj,beta);
         } else if (ua == 'U') {
-            update(0,0,m-di,p,T(1));
+            update(0,0,m-di,p,scale);
             update(m-di,dj,di,p-dj,beta);
         } else {
-            update(0,0,m,p-dj,T(1));
+            update(0,0,m,p-dj,scale);
             update(di,p-dj,m-di,dj,beta);
         }
         if (di && dj) blas_impl::trtrm_run<gpu,T>(h,ua,'N',ub,'N',w,alpha,
             a+(i-first),m,b+std::size_t(j-left)*w,w,beta,C+i+std::size_t(j)*ldc,ldc,nullptr,0);
     };
 
+    auto broadcast = [&](const DevicePanel<T>& panel, int step, void* queue) {
+        const auto na = panel.a_size(), nb_data = panel.b_size();
+        if (na && pair_rows) {
+            broadcast_row_pair(h,panel.a,na,panel.ac,tuned_mpi && column_major,queue);
+        } else if (na) {
+            // Avoid an extra UCX rendezvous for the narrow first UL tail.
+            const bool short_tail = b_first && pr == 2 && pc == 4 && !same &&
+                                    step == 0 && panel.w < nb && na <= 65536/sizeof(T);
+            const auto chunk = short_tail ? 4096/sizeof(T) : na;
+            for (std::size_t pos = 0; pos < na; pos += chunk)
+                commBcast<gpu>(h,CommScope::Row,panel.a+pos,std::min(chunk,na-pos),panel.ac,queue);
+        }
+        if (nb_data) commBcast<gpu>(h,CommScope::Col,panel.b,nb_data,panel.ar,queue);
+    };
+
+    if (same && plan.overlap) {
+        // Grow a contiguous interval from the middle. Alternating ends
+        // keeps adjacent panels complementary, including on shifted grids.
+        // The compute stream reads k-1 before reusing k-1's space for k+1.
+        const int middle = blocks/2 + blocks%2;
+        const bool mpi = h->communication() == DdlaCommunication::MPI;
+        void* queue = h->stream_data;
+        auto drain_data = [&] {
+            const auto status = detail::synchronize_on(h,queue);
+            local([&] { DDLA_CHECK(status); });
+        };
+        DevicePanel<T> previous{};
+        for (int step = 0; step < blocks; ++step) {
+            const bool down = step%2 == 0;
+            auto panel = describe(down ? middle-1-step/2 : middle+step/2);
+            auto slot = [&](std::size_t count) { return plan.slot(count*sizeof(T))/sizeof(T); };
+            const auto na = slot(panel.a_size()), nb_data = slot(panel.b_size());
+            assert(na+nb_data+slot(previous.a_size())+slot(previous.b_size()) <= plan.bytes/sizeof(T));
+            T* start = down ? base : base + plan.bytes/sizeof(T) - na - nb_data;
+            panel.a = start + (b_first ? nb_data : 0);
+            panel.b = start + (b_first ? 0 : na);
+            local([&] { pack(panel,panel.a_size(),panel.b_size()); });
+            if (!mpi && step) drain_data();
+            finish_local();
+
+            // Both inputs are ready and agreed. MPI blocks the host, so
+            // enqueue the independent prior update first. Even if it
+            // throws, finish this agreed exchange before reporting it.
+            auto update_previous = [&] {
+                if (step) local([&] { apply(previous,step-1,!down); });
+            };
+            if (mpi) update_previous();
+            try { broadcast(panel,step,queue); }
+            catch (...) {
+                (void)detail::synchronize_on(h,queue);
+                (void)ddlaSynchronize(h);
+                throw;
+            }
+            if (!mpi) update_previous();
+            previous = panel;
+        }
+        if (!mpi) drain_data();
+        local([&] { apply(previous,blocks-1,blocks%2 != 0); });
+        finish_local();
+        return;
+    }
+
     for (int step = 0; step < blocks;) {
-        // A complete cycle has one A panel per process column and one B
-        // per process row in each consecutive pair. Broadcast leftovers.
-        const int remaining = blocks-step;
-        const bool gather = depth > 1 && remaining >= depth && (!reverse || remaining%depth == 0);
-        const int count = gather ? depth : 1;
+        // Test this cycle's active triangular ranges, not a full rectangle
+        // for every cycle. Each range starts on a block boundary, so its
+        // first owner gives a source-independent maximum on the whole grid.
+        bool gather = plan.gather && blocks-step >= pc;
+        if (gather) {
+            const int first = reverse ? blocks-step-pc : step;
+            const int begin = first*nb;
+            const int end = first+pc == blocks ? n : (first+pc)*nb;
+            const std::size_t amax = num_loc(ua == 'U' ? end : n-begin,nb,0,0,pr);
+            const std::size_t bmax = num_loc(ub == 'L' ? end : n-begin,nb,0,0,pc);
+            gather = amax + bmax <= gather_limit / sizeof(T) / nb / pc;
+        }
+        const int count = gather ? pc : 1;
         DevicePanel<T> panels[4];
         std::size_t na = 0, nb_pair[2] = {};
         for (int t = 0; t < count; ++t) {
             auto& panel = panels[t];
-            panel = describe(step+t);
+            panel = describe(reverse ? blocks-1-step-t : step+t);
             na = std::max(na,panel.a_size());
             nb_pair[t/2] = std::max(nb_pair[t/2],panel.b_size());
         }
-        const std::size_t pair_stride = std::size_t(2)*nloc*nb;
+        // Compact the two B pairs independently. A cycle has one A
+        // panel per column and one B panel per row in each pair.
+        assert(count*na + (gather ? 2 : 1)*(nb_pair[0]+nb_pair[1]) <= plan.bytes/sizeof(T));
+        T* const a_base = na ? base + (b_first ? nb_pair[0] : 0) : nullptr;
+        T* const b_base = nb_pair[0] || nb_pair[1] ? base + (b_first ? 0 : count*na) : nullptr;
         local([&] {
             for (int t = 0; t < count; ++t) {
                 auto& panel = panels[t];
-                if (gather) {
-                    if (na) panel.a = a_base + panel.ac*na;
-                    if (nb_pair[t/2]) panel.b = b_base + (t/2)*pair_stride + panel.ar*nb_pair[t/2];
-                }
+                if (na) panel.a = a_base + (gather ? panel.ac*na : 0);
+                if (nb_pair[t/2]) panel.b = b_base + (gather ? (t/2)*2*nb_pair[0] + panel.ar*nb_pair[t/2] : 0);
                 pack(panel,na,nb_pair[t/2]);
             }
         });
         finish_local();
-        // Counts and participation agree within each row or column.
-        // There is no local work between these independent exchanges.
         if (gather) {
             if (na) commAllGather<gpu>(h,CommScope::Row,a_base+c*na,a_base,na);
             for (int pair = 0; pair < count/2; ++pair) {
                 const auto size = nb_pair[pair];
                 if (!size) continue;
-                T* base = b_base + pair*pair_stride;
-                commAllGather<gpu>(h,CommScope::Col,base+r*size,base,size);
+                T* slot = b_base + pair*2*nb_pair[0];
+                commAllGather<gpu>(h,CommScope::Col,slot+r*size,slot,size);
             }
         } else {
-            const auto& panel = panels[0];
-            if (na && pair_rows) {
-                broadcast_row_pair(h,a_base,na,panel.ac,tuned_mpi);
-            } else if (na) {
-                // A narrow row broadcast on the first partial UL step can
-                // incur an extra UCX rendezvous before the column exchange.
-                const bool short_tail = b_first && pr == 2 && pc == 4 && !same &&
-                                        step == 0 && panel.w < nb && na <= 65536/sizeof(T);
-                const auto chunk = short_tail ? 4096/sizeof(T) : na;
-                for (std::size_t pos = 0; pos < na; pos += chunk)
-                    commBcast<gpu>(h,CommScope::Row,a_base+pos,std::min(chunk,na-pos),panel.ac);
-            }
-            if (nb_pair[0]) commBcast<gpu>(h,CommScope::Col,b_base,nb_pair[0],panel.ar);
+            broadcast(panels[0],step,h->stream);
         }
         local([&] {
-            for (int t = 0; t < count; ++t) apply(panels[t],step+t);
+            for (int t = 0; t < count; ++t) apply(panels[t],step+t,reverse);
         });
         step += count;
     }
@@ -652,9 +739,7 @@ void ptrtrm_workspace_size(const DdlaHandle_t& h, char ta, char tb, int n,
         const int nb = dc[DDLA_MB_];
         const auto rows = num_loc(n,nb,h->myprow_,dc[DDLA_RSRC_],h->nprows_);
         const auto cols = num_loc(n,nb,h->mypcol_,dc[DDLA_CSRC_],h->npcols_);
-        const int depth = panel_depth<T>(h,n,nb);
-        *bytes = detail::padded_bytes<T>(std::size_t(rows)*nb*depth)
-               + detail::padded_bytes<T>(std::size_t(cols)*nb*depth);
+        *bytes = panel_plan<T>(h,n,nb,rows,cols).bytes;
         *host = 0;
         return;
     }
