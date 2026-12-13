@@ -89,6 +89,13 @@ void check(DdlaHandle_t h, int n, int nb, int rs, int cs, char uplo)
 template <DdlaBackend Backend, class T> void cases(DdlaHandle_t h, int pr, int pc)
 {
     for (int rs = 0; rs < pr; ++rs) for (int cs = 0; cs < pc; ++cs) for (char uplo : {'L', 'U'}) {
+        if (pr == pc && rs != cs) {
+            int d[DDLA_DLEN_];
+            DDLA_CHECK(ddlaDescInit(d, h, 17, 17, 3, 3, rs, cs));
+            std::size_t bb = 0, hb = 0;
+            cholesky_impl::ppotrf_mirror_workspace_size<T>(h, uplo, 17, d, &bb, &hb);
+            require_close(h, "shifted square grid needs no redistribution scratch", bb || hb ? 1 : 0, 0);
+        }
         check<Backend,T>(h, 17, 3, rs, cs, uplo);
         check<Backend,T>(h, 38, 8, rs, cs, uplo);
     }

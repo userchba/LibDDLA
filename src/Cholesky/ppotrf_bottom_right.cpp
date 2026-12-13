@@ -32,7 +32,7 @@ struct BottomRightGeometry {
     const int n, nb, ld;
     const int nprocs_dim, myprow, mypcol;
     const int row_source, col_source;
-    const int relay_row, relay_col;
+    const PanelRelay relay;
     const int local_rows, local_cols;
     const int* const desc;
 
@@ -41,10 +41,7 @@ struct BottomRightGeometry {
           n(order), nb(descA[DDLA_NB_]), ld(descA[DDLA_LLD_]),
           nprocs_dim(handle->nprows_), myprow(handle->myprow_), mypcol(handle->mypcol_),
           row_source(descA[DDLA_RSRC_]), col_source(descA[DDLA_CSRC_]),
-          // A row tile owned by relay_row under rsrc matches this column's prefix under csrc.
-          relay_row((mypcol + row_source - col_source + nprocs_dim) % nprocs_dim),
-          // A column tile owned by relay_col under csrc matches this row's prefix under rsrc.
-          relay_col((myprow + col_source - row_source + nprocs_dim) % nprocs_dim),
+          relay(panel_relay(handle, descA, upper)),
           local_rows(row_count(order)), local_cols(col_count(order)),
           desc(descA)
     {}
@@ -136,7 +133,7 @@ public:
         // On a relay rank the two axes own identical global block sequences.
         // Forward first_ directly and use it for both operands in the update.
         T* const mirror = detail::take<T>(w, count[2]);
-        second_ = g_.myprow == g_.relay_row ? first_ : mirror;
+        second_ = g_.relay.is_root ? first_ : mirror;
         assert(static_cast<std::size_t>(w - base) <= backend_bytes);
         row_panel_ = g_.upper ? first_ : second_;
         col_panel_ = g_.upper ? second_ : first_;
@@ -223,10 +220,9 @@ public:
         }
         // Square grids map the solved panel directly through relay ranks onto the orthogonal axis.
         if (step.mirror_length <= 0) return;
-        const int mirror_root = g_.upper ? g_.relay_row : g_.relay_col;
-        assert(second_ != first_ || step.panel_length == step.mirror_length);
+        assert(!g_.relay.is_root || step.panel_length == step.mirror_length);
         commBcast<Backend>(g_.h, along, second_,
-            std::size_t(step.mirror_length) * step.width, mirror_root);
+            std::size_t(step.mirror_length) * step.width, g_.relay.root);
     }
 
     void update_leading_matrix(const BottomRightStep& step)

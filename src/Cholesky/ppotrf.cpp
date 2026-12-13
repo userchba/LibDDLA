@@ -28,7 +28,7 @@ struct CholeskyGeometry {
     const int nprows, npcols, myprow, mypcol;
     const int row_source, col_source;
     const int local_rows, local_cols;
-    const bool relay;
+    const PanelRelay relay;
     const int* const desc;
 
     CholeskyGeometry(const DdlaHandle_t& handle, char triangle, int order, const int* descA)
@@ -38,7 +38,7 @@ struct CholeskyGeometry {
           myprow(handle->myprow_), mypcol(handle->mypcol_),
           row_source(descA[DDLA_RSRC_]), col_source(descA[DDLA_CSRC_]),
           local_rows(row_count(order)), local_cols(col_count(order)),
-          relay(diagonal_relay(handle, descA)), desc(descA)
+          relay(panel_relay(handle, descA, lower)), desc(descA)
     {}
 
     int row_count(int end) const { return num_loc(end, nb, myprow, row_source, nprows); }
@@ -316,15 +316,16 @@ public:
         const int panel_root = g_.lower ? step.owner_col : step.owner_row;
         if (step.panel_length > 0)
             commBcast<Backend>(g_.h, across, first_, std::size_t(step.panel_length) * step.width, panel_root);
-        if (g_.relay) {
-            // A diagonal rank forwards its first panel and uses it directly in HERK.
-            T* const mirror = g_.myprow == g_.mypcol ? first_ : second_;
+        if (g_.relay.root >= 0) {
+            // The relay forwards its first panel and uses it directly in HERK.
+            assert(!g_.relay.is_root || step.panel_length == step.mirror_length);
+            T* const mirror = g_.relay.is_root ? first_ : second_;
             if (step.mirror_length > 0)
                 commBcast<Backend>(g_.h, along, mirror,
-                    std::size_t(step.width) * step.mirror_length, g_.lower ? g_.mypcol : g_.myprow);
+                    std::size_t(step.width) * step.mirror_length, g_.relay.root);
             return;
         }
-        // General grids conjugate-transpose and redistribute the solved panel into the other direction.
+        // Rectangular grids conjugate-transpose and redistribute the solved panel into the other direction.
         const int end = step.offset + step.width;
         pblas::panel_run<Backend, T>(g_.h, !g_.lower, 'C',
             g_.lower ? g_.n - end : step.width, g_.lower ? step.width : g_.n - end,
@@ -334,9 +335,9 @@ public:
 
     void update_trailing_matrix(const CholeskyStep& step)
     {
-        if (!g_.relay) {
+        if (g_.relay.root < 0) {
             update_general_trailing(step);
-        } else if (g_.myprow == g_.mypcol) {
+        } else if (g_.relay.is_root) {
             update_relay_diagonal_trailing(step);
         } else {
             update_relay_offdiagonal_trailing(step);

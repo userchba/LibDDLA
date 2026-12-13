@@ -117,11 +117,20 @@ std::size_t potrf_block_bytes(const DdlaHandle_t& h, char uplo, int n, T* A, con
 template <DdlaBackend Backend>
 void ppotrf_check(const DdlaHandle_t&, char, int, const void*, int, int, const int*);
 
-// The diagonal relay is a no-redistribution fast path only when both grid
-// coordinates own the same global block sequence.
-inline bool diagonal_relay(const DdlaHandle_t& h, const int* d)
+// On a square grid the two axes own the same sequence of global blocks
+// when (row - RSRC) == (col - CSRC) modulo the grid dimension.
+struct PanelRelay {
+    int root; // coordinate in the second broadcast, or -1 for rectangular grids
+    bool is_root;
+};
+
+inline PanelRelay panel_relay(const DdlaHandle_t& h, const int* d, bool column_panel)
 {
-    return h->nprows_ == h->npcols_ && d[DDLA_RSRC_] == d[DDLA_CSRC_];
+    if (h->nprows_ != h->npcols_) return {-1, false};
+    const int q = h->nprows_;
+    const int shift = d[DDLA_RSRC_] - d[DDLA_CSRC_];
+    const int root = column_panel ? (h->mypcol_ + shift + q) % q : (h->myprow_ - shift + q) % q;
+    return {root, root == (column_panel ? h->myprow_ : h->mypcol_)};
 }
 
 template <class T>
@@ -129,7 +138,7 @@ void ppotrf_mirror_workspace_size(const DdlaHandle_t& h, char uplo, int n,
                                   const int* d, std::size_t* backend, std::size_t* host)
 {
     *backend = *host = 0;
-    if (diagonal_relay(h, d)) return;
+    if (h->nprows_ == h->npcols_) return;
     const bool lower = uplo == 'L';
     const int width = std::min(n, d[DDLA_MB_]);
     pblas::panel_workspace_size<T>(h, !lower, 'C', lower ? n : width,
@@ -143,7 +152,7 @@ void ppotrf_mirror_workspace_size(const DdlaHandle_t& h, char uplo, int n,
 // ?potrf info word | the diagonal block and the first panel (panel_counts), which share one region because the
 // diagonal block is not read once that panel is written | the second panel ].  The ?potrf scratch (the rest of the
 // buffer) overlays the panels, which are written only after the diagonal block is factored. Host: the
-// left / right / target lists, filled on the host and uploaded. General grids
+// left / right / target lists, filled on the host and uploaded. Rectangular grids
 // append PGEADD panel-redistribution scratch in both domains. n <= 0 needs nothing.
 template <class T>
 void ppotrf_workspace_size(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA,
