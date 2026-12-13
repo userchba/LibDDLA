@@ -24,14 +24,28 @@
 
 namespace ddla { namespace cholesky_impl {
 
-// Only the diagonal owner factors and packs the tile. Report exceptions in
-// the existing INFO broadcast before any rank enters the panel collectives.
-template <class Factor>
-int broadcast_diagonal_info(const DdlaHandle_t& h, int owner, Factor factor)
+// Every update is followed by another diagonal block. Save local failures
+// until its control collective, before any rank starts the next panel.
+template <class Update>
+std::exception_ptr try_update(const DdlaHandle_t& h, Update update)
 {
-    int status[2] = {}; // LAPACK INFO and a separate exception flag
-    std::exception_ptr failure;
-    if (h->myid == owner) {
+    try {
+        update();
+        DDLA_CHECK(ddlaSynchronize(h));
+        return nullptr;
+    } catch (...) {
+        return std::current_exception();
+    }
+}
+
+template <class Factor>
+int agree_diagonal_info(const DdlaHandle_t& h, int owner, bool first,
+                        std::exception_ptr failure, Factor factor)
+{
+    // Only the owner contributes INFO. Its diagonal depends solely on its
+    // own local update, so it can factor while other ranks finish theirs.
+    int status[3] = {0, 0, failure ? 1 : 0}; // INFO, factor failure, update failures
+    if (h->myid == owner && !failure) {
         try {
             factor(status[0]);
         } catch (...) {
@@ -39,11 +53,13 @@ int broadcast_diagonal_info(const DdlaHandle_t& h, int owner, Factor factor)
             status[1] = 1;
         }
     }
-    MPI_CHECK(MPI_Bcast(status, 2, MPI_INT, owner, h->comm));
-    if (status[1]) {
-        if (failure) std::rethrow_exception(failure);
-        throw std::runtime_error("Cholesky diagonal block failed on the owning rank");
-    }
+    if (first)
+        MPI_CHECK(MPI_Bcast(status, 2, MPI_INT, owner, h->comm));
+    else
+        MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, status, 3, MPI_INT, MPI_SUM, h->comm));
+    if (failure) std::rethrow_exception(failure);
+    if (status[2]) throw std::runtime_error("Cholesky update failed on another rank");
+    if (status[1]) throw std::runtime_error("Cholesky diagonal block failed on the owning rank");
     return status[0];
 }
 

@@ -264,10 +264,11 @@ public:
         };
     }
 
-    bool factor_diagonal(const CholeskyStep& step, int& info)
+    bool factor_diagonal(const CholeskyStep& step, int& info, const std::exception_ptr& update_failure)
     {
         const int owner = g_.h->rc_to_rank(step.owner_row, step.owner_col);
-        info = broadcast_diagonal_info(g_.h, owner, [&](int& block_info) {
+        const bool first = step.offset == 0;
+        info = agree_diagonal_info(g_.h, owner, first, update_failure, [&](int& block_info) {
             T* const diag = a_ + step.diag_row + std::size_t(step.diag_col) * g_.ld;
             lapack_impl::potrf_run<Backend, T>(g_.h, g_.uplo, step.width, diag, g_.ld,
                 info_buffer_, solver_, solver_bytes_);
@@ -395,16 +396,15 @@ void ppotrf_run(
         DistributedCholesky<Backend, T> cholesky(handle, uplo, n, A, array_descA,
             backend_work, backend_bytes, host_work, host_bytes);
         const int nb = array_descA[DDLA_MB_];
+        std::exception_ptr update_failure;
         for (int n_s = 0; n_s < n; n_s += nb) {
             const CholeskyStep step = cholesky.step_at(n_s);
-            if (!cholesky.factor_diagonal(step, info) || step.offset + step.width == n) break;
+            if (!cholesky.factor_diagonal(step, info, update_failure) || step.offset + step.width == n) break;
             // All ranks, including empty owners, must agree before the panel broadcasts.
             detail::agree_local(handle, "ppotrf panel", [&] { cholesky.solve_panel(step); });
             cholesky.broadcast_and_mirror_panel(step);
-            cholesky.update_trailing_matrix(step);
-            DDLA_CHECK(ddlaSynchronize(handle));
+            update_failure = try_update(handle, [&] { cholesky.update_trailing_matrix(step); });
         }
-        DDLA_CHECK(ddlaSynchronize(handle));
     } catch (...) {
         (void)ddlaSynchronize(handle);
         throw;

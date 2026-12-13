@@ -165,25 +165,27 @@ public:
         };
     }
 
-    bool factor_diagonal(const BottomRightStep& step, int& info)
+    bool factor_diagonal(const BottomRightStep& step, int& info, const std::exception_ptr& update_failure)
     {
         const int owner = g_.h->rc_to_rank(step.owner_row, step.owner_col);
-        info = broadcast_diagonal_info(g_.h, owner, [&](int& block_info) {
+        const bool first = step.offset + step.width == g_.n;
+        info = agree_diagonal_info(g_.h, owner, first, update_failure, [&](int& block_info) {
             T* const local_diag = a_ + step.row_prefix + std::size_t(step.col_prefix) * g_.ld;
             detail::potrf_bottom_right_block<Backend>(
                 g_.uplo, step.width, local_diag, g_.ld,
                 step.offset, diag_, info_buffer_, block_info, g_.h, solver_, solver_bytes_
             );
-            if (block_info != 0 || step.offset == 0) return;
+            if (block_info != 0) return;
+            if (step.offset == 0) {
+                // Finish the final reverse mapping before reporting success.
+                DDLA_CHECK(ddlaSynchronize(g_.h));
+                return;
+            }
             DDLA_CHECK(ddlaMemcpy2D(g_.h, diag_, std::size_t(step.width) * sizeof(T),
                 local_diag, std::size_t(g_.ld) * sizeof(T),
                 std::size_t(step.width) * sizeof(T), step.width));
         });
-        if (info != 0) {
-            DDLA_CHECK(ddlaSynchronize(g_.h));
-            return false;
-        }
-        return true;
+        return info == 0;
     }
 
     void solve_panel(const BottomRightStep& step)
@@ -306,17 +308,15 @@ void ppotrf_bottom_right_run(
         DistributedBottomRightCholesky<Backend, T> cholesky(handle, uplo, n, A, descA,
             backend_work, backend_bytes, host_work, host_bytes);
         const int nb = descA[DDLA_NB_];
+        std::exception_ptr update_failure;
         for (int block_start = ((n - 1) / nb) * nb; block_start >= 0; block_start -= nb) {
             const BottomRightStep step = cholesky.step_at(block_start);
-            if (!cholesky.factor_diagonal(step, info)) return;
-            if (step.offset == 0) break;
+            if (!cholesky.factor_diagonal(step, info, update_failure) || step.offset == 0) break;
             // Several owners can fail independently during TRSM or packing.
             detail::agree_local(handle, "ppotrf_bottom_right panel", [&] { cholesky.solve_panel(step); });
             cholesky.broadcast_and_mirror_panel(step);
-            cholesky.update_leading_matrix(step);
-            DDLA_CHECK(ddlaSynchronize(handle));
+            update_failure = try_update(handle, [&] { cholesky.update_leading_matrix(step); });
         }
-        DDLA_CHECK(ddlaSynchronize(handle));
     } catch (...) {
         (void)ddlaSynchronize(handle);
         throw;
