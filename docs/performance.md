@@ -94,8 +94,9 @@ operation can consume them there.
 | Setup | Choice | Check before scaling up |
 |---|---|---|
 | CPU handle | MPI | CPU computation uses host buffers even in a GPU-enabled build. |
+| Hygon DCU | Use CCL (RCCL) with `DDLA_USE_CCL=ON`, even when MPI accepts device pointers. | Check that `ddlaGetCommunication(handle)` returns `DdlaCommunication::CCL`. See [DCU communication guidance](hip-dtk.md#device-communication-on-hygon-dcus). |
 | GPU with host-only MPI | Build with `DDLA_USE_CCL=ON` and the matching NCCL or RCCL library. GPU handles then default to CCL. | MPI is still required for setup. Confirm the device collective succeeds. |
-| GPU with verified device-aware MPI | Try `DdlaCommunication::MPI`. This is the GPU default without CCL. | Validate device pointers with the production MPI stack, including a cross-node test for multi-node jobs. |
+| Other GPUs with verified device-aware MPI | Try `DdlaCommunication::MPI`. This is the GPU default without CCL. | Validate device pointers with the production MPI stack, including a cross-node test for multi-node jobs. |
 
 `ddlaCommunicationAvailable` checks library capability. It cannot verify
 the MPI installation's device support. GPU MPI passes device buffers directly.

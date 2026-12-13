@@ -29,8 +29,8 @@ LibDDLA（Dense Distributed Linear Algebra）始终包含 CPU 后端。纯 CPU�
 加载与节点适配的海光 DCU ToolKit（DTK）和驱动。DTK 开发环境需要提供 HIP 编译器和运行库、hipBLAS、hipSOLVER、hipRAND，以及 HIP 源码使用的 Thrust 和 CUB 兼容头文件。AMD GPU 则使用 ROCm 中对应的库。见 [KSSG DTK 验证配置](../.ci/kssg/README.md)。
 
 - 使用 CMake 3.21 或更新版本，设置 `DDLA_USE_HIP=ON`。让 CMake 从已加载的工具链中找到 HIP 编译器，必要时将 `ROCM_PATH` 指向 DTK 根目录。用 `CMAKE_HIP_ARCHITECTURES` 指定设备目标，例如 KSSG 验证使用的 `gfx906`。见 [HIP 构建示例](../README.md#cpu--hip--rocm)。
-- **RCCL 模式**。使用 DTK/ROCm 提供的 RCCL 开发头文件和库，并设置 `DDLA_USE_CCL=ON`。选择 `DdlaCommunication::CCL` 后，CCL 设备通信走 RCCL。
-- **直接 MPI 模式**。使用能接受当前 DTK 的 HIP 设备指针的 MPI 和传输层。运行时选择 `DdlaCommunication::MPI`，或设 `DDLA_USE_CCL=OFF` 直接构建为默认使用 MPI。HIP 构建在 `ROCM_PATH/lib` 或 `ROCM_PATH/lib64` 下发现 `librccl.so` 时仍会把它加入链接列表。若生成的库记录了这项依赖，运行时也需要能找到它。见 [DCU 直接 MPI 性能技巧](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus)。
+- **DCU 加速建议使用 CCL（RCCL）。** 使用 DTK/ROCm 提供的 RCCL 开发头文件和库，设置 `DDLA_USE_CCL=ON`。这样创建的 GPU 句柄默认使用 `DdlaCommunication::CCL`，无需手动切换。进程网格和主机数据通信仍需 MPI。
+- **正式计算不建议使用直接 MPI 模式。** 在 df_dcu 上，跨节点直接传递显存指针时曾出现[收到上一轮数据却没有报错的情况](hip-dtk.md#device-communication-on-hygon-dcus)。如需排查问题，请使用支持当前 DTK 的 HIP 设备指针的 MPI 和传输层，运行时选择 `DdlaCommunication::MPI`，或设置 `DDLA_USE_CCL=OFF` 让 GPU 句柄默认使用 MPI。HIP 构建在 `ROCM_PATH/lib` 或 `ROCM_PATH/lib64` 下发现 `librccl.so` 时仍会把它加入链接列表。若生成的库记录了这项依赖，运行时也需要能找到它。
 
 ## GPU 运行前检查
 

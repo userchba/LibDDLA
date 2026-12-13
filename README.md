@@ -90,7 +90,7 @@ The GPU builds also include the CPU backend and use these same host dependencies
 |---|---|---|
 | CPU only | — | Host MPI |
 | NVIDIA CUDA | CUDA Toolkit from NVIDIA HPC SDK (NVHPC) or a standalone installation, with cuBLAS, cuBLASLt, cuSOLVER, cuRAND and the CUDA runtime | NCCL with `DDLA_USE_CCL=ON`, or CUDA-aware MPI |
-| Hygon DCU (HIP) | Hygon DTK with the HIP compiler, runtime and math libraries, and CMake 3.21 or newer | RCCL with `DDLA_USE_CCL=ON`, or MPI that accepts device buffers from the installed DTK |
+| Hygon DCU (HIP) | Hygon DTK with the HIP compiler, runtime and math libraries, and CMake 3.21 or newer | **CCL (RCCL) recommended** with `DDLA_USE_CCL=ON` |
 
 MPI is required in both GPU communication modes. See the installation guide
 for dependency discovery, the HIP link behavior, and toolchain checks.
@@ -318,10 +318,9 @@ cmake --build build-cuda --target install
 
 ### CPU + HIP / ROCm
 
-This example enables RCCL and uses the Hygon DCU target from KSSG validation.
+For Hygon DCUs, enable CCL (RCCL) as shown below. GPU handles then use
+`DdlaCommunication::CCL` by default. No runtime switch is needed.
 Load DTK on Hygon DCUs or ROCm on AMD GPUs, and use your device's gfx target.
-For a direct-MPI build, set `DDLA_USE_CCL=OFF` and load a stack that supports
-HIP device buffers from the selected toolchain.
 
 ```bash
 cmake -S . -B build-hip                                \
@@ -388,6 +387,12 @@ and rebuild native bindings together with their Fortran/Python consumers.
 | `DDLA_ENABLE_PYTHON`     | OFF     | Build `ddla_c` and stage the Python package; requires a Python 3 interpreter |
 
 ## Communication modes
+
+**Use CCL (RCCL) for device communication on Hygon DCUs.** We do not
+recommend direct GPU-aware MPI for production DCU runs. On `df_dcu`,
+cross-node transfers sometimes returned data from the previous iteration
+without reporting an error. MPI is still required for the process grid
+and host communication. See the [DCU compatibility notes](docs/hip-dtk.md#device-communication-on-hygon-dcus).
 
 Each handle stores a `DdlaCommunication` policy independently of its compute
 backend. CPU handles use `MPI`. GPU handles default to `CCL` when built with
