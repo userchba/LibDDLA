@@ -15,6 +15,7 @@ using PanelScalar = std::complex<double>;
 using UpdateScalar = std::complex<float>;
 constexpr int nb = 4;
 int failure_rank = -1;
+bool fail_pack = false;
 }
 
 // Only the diagonal owner calls POTRF. Override double in this executable
@@ -36,7 +37,16 @@ void trsm_run<ddla_test::execution_backend, PanelScalar>(
     const DdlaHandle_t& h, char, char, char, char, int, int, const PanelScalar&,
     PanelScalar*, int, PanelScalar*, int)
 {
-    if (h->myid == failure_rank) throw InjectedFailure{};
+    if (!fail_pack && h->myid == failure_rank) throw InjectedFailure{};
+}
+
+// The rectangular path packs the solved panel before agreeing on success.
+template <>
+void geam_run<ddla_test::execution_backend, PanelScalar>(
+    const DdlaHandle_t& h, char, char, int, int, const PanelScalar&, const PanelScalar*, int,
+    const PanelScalar&, const PanelScalar*, int, PanelScalar*, int, void*)
+{
+    if (fail_pack && h->myid == failure_rank) throw InjectedFailure{};
 }
 
 // The update by a zero panel also leaves 4I unchanged. Exercise the next
@@ -83,14 +93,15 @@ void check_failure(DdlaHandle_t h, char uplo, bool reverse, int n, int row, int 
         const std::string message = phase == "diagonal" ? "diagonal block failed" : phase + " failed";
         caught = h->myid != owner && std::strstr(e.what(), message.c_str());
     }
-    require_close(h, phase + " exception reached every rank", caught ? 0 : 1, 0);
+    const std::string label = fail_pack ? "packing" : phase;
+    require_close(h, label + " exception reached every rank", caught ? 0 : 1, 0);
 
     const auto good = make_local<float>(h, d, [](int i, int j) { return i == j ? 4.f : 0.f; });
     DeviceBuffer<float> retry(h, good.size());
     upload(h, retry.ptr, good);
     if (reverse) ppotrf_bottom_right<float>(h, uplo, n, retry.ptr, d, info);
     else ppotrf<float>(h, uplo, n, retry.ptr, 1, 1, d, info);
-    require_close(h, "factorization after " + phase + " failure", info == 0 ? 0 : 1, 0);
+    require_close(h, "factorization after " + label + " failure", info == 0 ? 0 : 1, 0);
 }
 }
 
@@ -119,6 +130,11 @@ int main(int argc, char** argv)
                 const int next = reverse ? diag - 1 : diag + 1;
                 const bool column = reverse ? uplo == 'U' : uplo == 'L';
                 check_failure<PanelScalar>(h, uplo, reverse, n, column ? next : diag, column ? diag : next);
+            }
+            if (rows != size / rows) {
+                fail_pack = true;
+                check_failure<PanelScalar>(h, uplo, false, 11, uplo == 'L' ? 1 : 0, uplo == 'U' ? 1 : 0);
+                fail_pack = false;
             }
             // With two tiles the next diagonal is the last one.
             const int last = reverse ? 0 : 1;

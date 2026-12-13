@@ -15,12 +15,12 @@
 #include <limits>
 #include <stdexcept>
 
+#include "ddla_connector.h"
 #include "ddla_desc.h"
 #include "ddla_stream.h"
 #include "lapack_impl.h"
 #include "plan_util.h"
 #include "PBLAS/ptrtrs_impl.h"
-#include "PBLAS/pblas_workspace.h"
 
 namespace ddla { namespace cholesky_impl {
 
@@ -133,27 +133,18 @@ inline PanelRelay panel_relay(const DdlaHandle_t& h, const int* d, bool column_p
     return {root, root == (column_panel ? h->myprow_ : h->mypcol_)};
 }
 
-template <class T>
-void ppotrf_mirror_workspace_size(const DdlaHandle_t& h, char uplo, int n,
-                                  const int* d, std::size_t* backend, std::size_t* host)
+// Rectangular relays need only one host pointer per local block on each axis.
+inline int panel_tiles(int length, int nb)
 {
-    *backend = *host = 0;
-    if (h->nprows_ == h->npcols_) return;
-    const bool lower = uplo == 'L';
-    const int width = std::min(n, d[DDLA_MB_]);
-    pblas::panel_workspace_size<T>(h, !lower, 'C', lower ? n : width,
-        lower ? width : n, d, d, backend, host);
+    return length ? 1 + (length - 1) / nb : 0;
 }
 
-// Successful-factorization two-slot high waters. A non-positive diagonal can
-// return early and use less. The query reads geometry only, including rectangular
-// panel redistribution; it does not factor B or call a vendor workspace query.
 // Component 2.  Backend, in carving order: [ the left / right / target pointer lists of the batched update | the
 // ?potrf info word | the diagonal block and the first panel (panel_counts), which share one region because the
 // diagonal block is not read once that panel is written | the second panel ].  The ?potrf scratch (the rest of the
 // buffer) overlays the panels, which are written only after the diagonal block is factored. Host: the
-// left / right / target lists, filled on the host and uploaded. Rectangular grids
-// append PGEADD panel-redistribution scratch in both domains. n <= 0 needs nothing.
+// left / right / target lists, followed on rectangular grids by the two panel tile lists.
+// n <= 0 needs nothing.
 template <class T>
 void ppotrf_workspace_size(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA,
                            std::size_t* backend_bytes, std::size_t* host_bytes)
@@ -170,11 +161,14 @@ void ppotrf_workspace_size(const DdlaHandle_t& handle, char uplo, int n, T* A, c
     const std::size_t lists = 3 * detail::padded_bytes<T*>(batch_capacity(handle, n, descA));
     const std::size_t panels = std::max(detail::padded_bytes<T>(count[0]), detail::padded_bytes<T>(count[1]))
                              + detail::padded_bytes<T>(count[2]);
-    std::size_t mirror_backend = 0, mirror_host = 0;
-    ppotrf_mirror_workspace_size<T>(handle, uplo, n, descA, &mirror_backend, &mirror_host);
     *backend_bytes = lists + detail::padded_bytes<int>(1)
-                   + std::max(panels + mirror_backend, potrf_block_bytes<T>(handle, uplo, n, A, descA, false));
-    *host_bytes = lists + mirror_host;
+                   + std::max(panels, potrf_block_bytes<T>(handle, uplo, n, A, descA, false));
+    *host_bytes = lists;
+    if (handle->nprows_ != handle->npcols_) {
+        const int nb = descA[DDLA_MB_];
+        for (int i : {1, 2})
+            *host_bytes += detail::padded_bytes<T*>(panel_tiles(static_cast<int>(count[i] / nb), nb));
+    }
 }
 
 // Component 3. No validation, no allocation.

@@ -6,11 +6,13 @@
 #include "ddla_desc.h"
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include "ddla_connector.h"
 #include "ddla_stream.h"
 #include "plan_util.h"
 #include "require_backend.h"
 #include <algorithm>
+#include <numeric>
 #include "comm_traits.h"
 #include "instantiate.h"
 
@@ -29,6 +31,7 @@ struct CholeskyGeometry {
     const int row_source, col_source;
     const int local_rows, local_cols;
     const PanelRelay relay;
+    const int panel_groups, mirror_groups;
     const int* const desc;
 
     CholeskyGeometry(const DdlaHandle_t& handle, char triangle, int order, const int* descA)
@@ -38,7 +41,9 @@ struct CholeskyGeometry {
           myprow(handle->myprow_), mypcol(handle->mypcol_),
           row_source(descA[DDLA_RSRC_]), col_source(descA[DDLA_CSRC_]),
           local_rows(row_count(order)), local_cols(col_count(order)),
-          relay(panel_relay(handle, descA, lower)), desc(descA)
+          relay(panel_relay(handle, descA, lower)),
+          panel_groups((lower ? npcols : nprows) / std::gcd(nprows, npcols)),
+          mirror_groups((lower ? nprows : npcols) / std::gcd(nprows, npcols)), desc(descA)
     {}
 
     int row_count(int end) const { return num_loc(end, nb, myprow, row_source, nprows); }
@@ -76,10 +81,26 @@ class DistributedCholesky {
     T* second_;
     T* block_row_;
     T* block_col_;
-    void* mirror_work_;
-    void* mirror_host_;
-    std::size_t mirror_bytes_ = 0;
-    std::size_t mirror_host_bytes_ = 0;
+    T** panel_tiles_ = nullptr;
+    T** mirror_tiles_ = nullptr;
+
+    // Local blocks advance by the size of their process axis. Their owner
+    // on the other axis repeats after other / gcd(rows, cols) blocks.
+    // Store each such group contiguously so it takes one broadcast.
+    template <class Buffer>
+    void map_groups(int length, int groups, T** tiles, Buffer buffer)
+    {
+        const int blocks = panel_tiles(length, g_.nb);
+        int offset = 0;
+        for (int i = 0; i < std::min(groups, blocks); ++i) {
+            const int size = num_loc(length, g_.nb, i, 0, groups);
+            T* const start = buffer(i, offset, size);
+            for (std::int64_t t = i; t < blocks; t += groups)
+                tiles[t] = start + std::size_t(t / groups) * g_.nb * g_.nb;
+            offset += size;
+        }
+        assert(offset == length);
+    }
 
     void launch_gemm_batch(char op_rows, char op_cols, int ld_rows, int ld_cols, int width, int batches)
     {
@@ -100,8 +121,9 @@ class DistributedCholesky {
         // Global diagonal tiles need HERK even when their process row and column differ.
         // Strictly selected tiles use GEMM; never touch the opposite triangle or parent entries.
         int batches = 0;
-        const int ld_left = std::max(1, step.trailing_rows);
-        const int ld_right = step.width;
+        // Both panels are stored as width-by-length, L^H or U.
+        T** const row_tiles = g_.lower ? panel_tiles_ : mirror_tiles_;
+        T** const col_tiles = g_.lower ? mirror_tiles_ : panel_tiles_;
         for (int col = 0; col < step.trailing_cols; col += g_.nb) {
             const int gc = g_.global_col(step.col_after + col);
             const int cols = std::min(g_.nb, step.trailing_cols - col);
@@ -110,24 +132,22 @@ class DistributedCholesky {
                 const int rows = std::min(g_.nb, step.trailing_rows - row);
                 if (g_.lower ? gr < gc : gr > gc) continue;
                 T* const target = a_ + step.row_after + row + std::size_t(step.col_after + col) * g_.ld;
-                T* const left = block_col_ + row;
-                T* const right = block_row_ + std::size_t(col) * step.width;
+                T* const left = row_tiles[row / g_.nb];
+                T* const right = col_tiles[col / g_.nb];
                 if (gr == gc) {
-                    T* const panel = g_.lower ? first_ + row : first_ + std::size_t(col) * step.width;
-                    blas_impl::herk_run<Backend, T>(g_.h, g_.uplo, g_.lower ? 'N' : 'C',
-                        rows, step.width, Real(-1), panel, g_.lower ? step.trailing_rows : step.width,
-                        Real(1), target, g_.ld);
+                    blas_impl::herk_run<Backend, T>(g_.h, g_.uplo, 'C', rows, step.width,
+                        Real(-1), left, step.width, Real(1), target, g_.ld);
                 } else if (rows == g_.nb && cols == g_.nb) {
                     h_A_array_[batches] = left;
                     h_B_array_[batches] = right;
                     h_C_array_[batches++] = target;
                 } else {
-                    blas_impl::gemm_run<Backend, T>(g_.h, 'N', 'N', rows, cols, step.width,
-                        T(-1), left, ld_left, right, ld_right, T(1), target, g_.ld);
+                    blas_impl::gemm_run<Backend, T>(g_.h, 'C', 'N', rows, cols, step.width,
+                        T(-1), left, step.width, right, step.width, T(1), target, g_.ld);
                 }
             }
         }
-        launch_gemm_batch('N', 'N', ld_left, ld_right, step.width, batches);
+        launch_gemm_batch('C', 'N', step.width, step.width, step.width, batches);
     }
 
     void update_relay_diagonal_trailing(const CholeskyStep& step)
@@ -212,7 +232,7 @@ public:
         : g_(handle, uplo, n, desc), a_(a)
     {
         // Match ppotrf_workspace_size (cholesky_workspace.h): batched pointer lists,
-        // ?potrf info word, then the shared solver / panel arena and mirror scratch.
+        // ?potrf info word, then the shared solver / panel arena.
         const std::size_t batch_cap = batch_capacity(g_.h, g_.n, g_.desc);
         std::size_t count[3];
         panel_counts(g_.h, g_.uplo, g_.n, g_.desc, false, count);
@@ -229,9 +249,6 @@ public:
         first_ = detail::take<T>(w, count[1]);
         w = std::max(w, front);
         second_ = detail::take<T>(w, count[2]);
-        mirror_work_ = w;
-        ppotrf_mirror_workspace_size<T>(g_.h, g_.uplo, g_.n, g_.desc, &mirror_bytes_, &mirror_host_bytes_);
-        w += mirror_bytes_;
         assert(static_cast<std::size_t>(w - base) <= backend_bytes);
         block_row_ = g_.lower ? second_ : first_;
         block_col_ = g_.lower ? first_ : second_;
@@ -240,8 +257,11 @@ public:
         h_A_array_ = detail::take<T*>(hw, batch_cap);
         h_B_array_ = detail::take<T*>(hw, batch_cap);
         h_C_array_ = detail::take<T*>(hw, batch_cap);
-        mirror_host_ = hw;
-        assert(static_cast<std::size_t>(hw - static_cast<char*>(host_work)) + mirror_host_bytes_ <= host_bytes);
+        if (g_.relay.root < 0) {
+            panel_tiles_ = detail::take<T*>(hw, panel_tiles(g_.lower ? g_.local_rows : g_.local_cols, g_.nb));
+            mirror_tiles_ = detail::take<T*>(hw, panel_tiles(g_.lower ? g_.local_cols : g_.local_rows, g_.nb));
+        }
+        assert(static_cast<std::size_t>(hw - static_cast<char*>(host_work)) <= host_bytes);
     }
 
     CholeskyStep step_at(int offset) const
@@ -292,6 +312,10 @@ public:
         // Lower: L21 * L11^H = A21 along the owning process column.
         // Upper: U11^H * U12 = A12 along the owning process row.
         const bool holds_panel = g_.lower ? g_.mypcol == step.owner_col : g_.myprow == step.owner_row;
+        if (g_.relay.root < 0)
+            map_groups(step.panel_length, g_.panel_groups, panel_tiles_, [&](int, int offset, int) {
+                return first_ + std::size_t(offset) * step.width;
+            });
         if (!holds_panel) return;
         const CommScope along = g_.lower ? CommScope::Col : CommScope::Row;
         const int diag_root = g_.lower ? step.owner_row : step.owner_col;
@@ -304,6 +328,17 @@ public:
         T* const panel = a_ + panel_row0 + std::size_t(panel_col0) * g_.ld;
         blas_impl::trsm_run<Backend, T>(g_.h, g_.lower ? 'R' : 'L', g_.uplo, 'C', 'N',
             panel_rows, panel_cols, T(1), block_diag_, step.width, panel, g_.ld);
+        if (g_.relay.root < 0) {
+            // Pack inside the existing panel failure agreement, before either broadcast.
+            const int chunk = g_.panel_groups == 1 ? step.panel_length : g_.nb;
+            for (int i = 0; i < step.panel_length; i += chunk) {
+                const T* src = panel + (g_.lower ? std::size_t(i) : std::size_t(i) * g_.ld);
+                blas_impl::geam_run<Backend, T>(g_.h, g_.lower ? 'C' : 'N', 'N',
+                    step.width, std::min(chunk, step.panel_length - i), T(1), src, g_.ld,
+                    T(0), nullptr, 1, panel_tiles_[i / g_.nb], step.width, g_.h->stream);
+            }
+            return;
+        }
         DDLA_CHECK(ddlaMemcpy2D(g_.h, first_, std::size_t(panel_rows) * sizeof(T),
             panel, std::size_t(g_.ld) * sizeof(T),
             std::size_t(panel_rows) * sizeof(T), panel_cols));
@@ -325,12 +360,24 @@ public:
                     std::size_t(step.width) * step.mirror_length, g_.relay.root);
             return;
         }
-        // Rectangular grids conjugate-transpose and redistribute the solved panel into the other direction.
-        const int end = step.offset + step.width;
-        pblas::panel_run<Backend, T>(g_.h, !g_.lower, 'C',
-            g_.lower ? g_.n - end : step.width, g_.lower ? step.width : g_.n - end,
-            a_, g_.lower ? end : step.offset, g_.lower ? step.offset : end, g_.desc, g_.desc,
-            second_, mirror_work_, mirror_bytes_, mirror_host_, mirror_host_bytes_);
+        // The first block of each mirror group identifies its source on
+        // the other axis. The root reads the group in place from first_.
+        const int procs = g_.lower ? g_.nprows : g_.npcols;
+        const int source = g_.lower ? g_.row_source : g_.col_source;
+        const int coord = g_.lower ? g_.myprow : g_.mypcol;
+        const int start = g_.lower ? step.row_after : step.col_after;
+        map_groups(step.mirror_length, g_.mirror_groups, mirror_tiles_,
+            [&](int i, int offset, int size) {
+                const int global = g_.lower ? g_.global_col(step.col_after + i * g_.nb)
+                                            : g_.global_row(step.row_after + i * g_.nb);
+                const int root = indxg2p(global, g_.nb, source, procs);
+                T* const data = coord == root
+                    ? panel_tiles_[(indxg2l(global, g_.nb, procs) - start) / g_.nb]
+                    : second_ + std::size_t(offset) * step.width;
+                if (procs > 1)
+                    commBcast<Backend>(g_.h, along, data, std::size_t(size) * step.width, root);
+                return data;
+            });
     }
 
     void update_trailing_matrix(const CholeskyStep& step)
