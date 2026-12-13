@@ -292,13 +292,15 @@ public:
             T* const diag = a_ + step.diag_row + std::size_t(step.diag_col) * g_.ld;
             lapack_impl::potrf_run<Backend, T>(g_.h, g_.uplo, step.width, diag, g_.ld,
                 info_buffer_, solver_, solver_bytes_);
-            DDLA_CHECK(ddlaSynchronize(g_.h));
+            // Pack only into scratch. A failed factorization never broadcasts it.
+            // POTRF, packing and the INFO copy share one stream and one check.
+            if (step.offset + step.width < g_.n) {
+                DDLA_CHECK(ddlaMemcpy2D(g_.h, block_diag_, std::size_t(step.width) * sizeof(T),
+                    diag, std::size_t(g_.ld) * sizeof(T),
+                    std::size_t(step.width) * sizeof(T), step.width));
+            }
             DDLA_CHECK(ddlaMemcpy(g_.h, &block_info, info_buffer_, sizeof(int)));
             DDLA_CHECK(ddlaSynchronize(g_.h));
-            if (block_info != 0 || step.offset + step.width == g_.n) return;
-            DDLA_CHECK(ddlaMemcpy2D(g_.h, block_diag_, std::size_t(step.width) * sizeof(T),
-                diag, std::size_t(g_.ld) * sizeof(T),
-                std::size_t(step.width) * sizeof(T), step.width));
         });
         if (info != 0) {
             if (info > 0) info += step.offset;
@@ -337,11 +339,13 @@ public:
                     step.width, std::min(chunk, step.panel_length - i), T(1), src, g_.ld,
                     T(0), nullptr, 1, panel_tiles_[i / g_.nb], step.width, g_.h->stream);
             }
-            return;
+        } else {
+            DDLA_CHECK(ddlaMemcpy2D(g_.h, first_, std::size_t(panel_rows) * sizeof(T),
+                panel, std::size_t(g_.ld) * sizeof(T),
+                std::size_t(panel_rows) * sizeof(T), panel_cols));
         }
-        DDLA_CHECK(ddlaMemcpy2D(g_.h, first_, std::size_t(panel_rows) * sizeof(T),
-            panel, std::size_t(g_.ld) * sizeof(T),
-            std::size_t(panel_rows) * sizeof(T), panel_cols));
+        // Catch deferred TRSM and packing errors inside the panel agreement.
+        if constexpr (Backend == DdlaBackend::GPU) DDLA_CHECK(ddlaSynchronize(g_.h));
     }
 
     void broadcast_and_mirror_panel(const CholeskyStep& step)

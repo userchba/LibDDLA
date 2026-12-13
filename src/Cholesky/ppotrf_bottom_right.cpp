@@ -173,14 +173,13 @@ public:
                 step.offset, diag_, info_buffer_, block_info, g_.h, solver_, solver_bytes_
             );
             if (block_info != 0) return;
-            if (step.offset == 0) {
-                // Finish the final reverse mapping before reporting success.
-                DDLA_CHECK(ddlaSynchronize(g_.h));
-                return;
+            if (step.offset != 0) {
+                DDLA_CHECK(ddlaMemcpy2D(g_.h, diag_, std::size_t(step.width) * sizeof(T),
+                    local_diag, std::size_t(g_.ld) * sizeof(T),
+                    std::size_t(step.width) * sizeof(T), step.width));
             }
-            DDLA_CHECK(ddlaMemcpy2D(g_.h, diag_, std::size_t(step.width) * sizeof(T),
-                local_diag, std::size_t(g_.ld) * sizeof(T),
-                std::size_t(step.width) * sizeof(T), step.width));
+            // Finish the reverse mapping and any packing before agreeing on INFO.
+            if constexpr (Backend == DdlaBackend::GPU) DDLA_CHECK(ddlaSynchronize(g_.h));
         });
         return info == 0;
     }
@@ -207,6 +206,7 @@ public:
         DDLA_CHECK(ddlaMemcpy2D(g_.h, first_, std::size_t(panel_rows) * sizeof(T),
             local_panel, std::size_t(g_.ld) * sizeof(T),
             std::size_t(panel_rows) * sizeof(T), panel_cols));
+        if constexpr (Backend == DdlaBackend::GPU) DDLA_CHECK(ddlaSynchronize(g_.h));
     }
 
     void broadcast_and_mirror_panel(const BottomRightStep& step)
