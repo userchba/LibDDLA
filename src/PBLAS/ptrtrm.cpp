@@ -145,15 +145,11 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
         detail::agree_failure(h,failure,"ptrtrm device panel");
     };
     // Mixed products start with the widest rectangle. For UU on a
-    // column-major multi-node HIP/MPI grid, start with all process rows
+    // column-major multi-node gfx906/MPI grid, start with all process rows
     // active so first-use waits on the row broadcasts can overlap before
     // the next agreement. The order must be identical on every rank.
-#if defined(DDLA_USE_HIP)
-    const bool reverse_uu = h->communication() == DdlaCommunication::MPI &&
+    const bool reverse_uu = h->all_hip_gfx906 && h->communication() == DdlaCommunication::MPI &&
         h->node_ranks < h->nprocs && h->major == 'C' && pr > 1 && pc > 1;
-#else
-    constexpr bool reverse_uu = false;
-#endif
     const bool reverse = ua == 'U' && (!same || reverse_uu);
     for (int step = 0; step < blocks; ++step) {
         const int k = (reverse ? blocks-1-step : step)*nb;

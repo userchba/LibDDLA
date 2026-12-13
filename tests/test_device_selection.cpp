@@ -71,6 +71,24 @@ int main(int argc, char** argv)
     DDLA_CHECK(ddla::ddlaSet(strided, interleaved));
     expect_device("interleaved", strided, expected, world_rank);
 
+    // Exercise the setup agreement without requiring heterogeneous hardware.
+    // A single veto must disable the collective tuning without changing the
+    // remaining ranks' local kernel capabilities.
+    const bool actual = world->hip_gfx906;
+    const bool physical_grid = world->all_hip_gfx906;
+    for (int veto : {-1, 0, world_size - 1}) {
+        world->hip_gfx906 = world_rank != veto;
+        if (!world->agree_device_binding(world->comm, false) ||
+            world->all_hip_gfx906 != (veto < 0) || world->hip_gfx906 != (world_rank != veto))
+            ++failures;
+    }
+    world->hip_gfx906 = true;
+    if (world->agree_device_binding(world->comm, world_rank == 0) || world->all_hip_gfx906)
+        ++failures;
+    world->hip_gfx906 = actual;
+    if (!world->agree_device_binding(world->comm, false) || world->all_hip_gfx906 != physical_grid)
+        ++failures;
+
     // Only part of the job sets this handle: no collective call may reach
     // the ranks outside its communicator.
     if (first_half) {

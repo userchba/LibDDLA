@@ -118,7 +118,8 @@ the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
 Keep this experiment specific to that stack and verify the numerical result.
 
 For nontransposed upper-by-upper `ptrtrm`, multi-node HIP device-aware MPI
-uses descending panels on column-major grids with both dimensions above one.
+uses descending panels on column-major grids with both dimensions above one
+only when every rank has a gfx906 device. Grid setup checks this once.
 This starts the row broadcasts together. Results can depend on rank placement,
 block size and transport. To test both grid orders on a verified device-aware
 MPI stack, set `DDLA_PTRTRM_GPU_AWARE_MPI=1` on all ranks of

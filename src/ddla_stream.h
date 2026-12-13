@@ -55,7 +55,8 @@ public:
     char major = 'R';
     bool initialized = false;
     bool destroyed   = false;
-    bool hip_gfx906  = false;
+    bool hip_gfx906  = false;  // local kernels only
+    bool all_hip_gfx906 = false;  // communicator-wide schedules
     static constexpr bool is_gfx906(std::string_view arch)
     {
         return arch.substr(0,arch.find(':')) == "gfx906";
@@ -80,6 +81,7 @@ public:
     void* level_queue();
     int getLocalDevice(MPI_Comm local_comm) const;
     void set_local_device(int dev);
+    bool agree_device_binding(MPI_Comm group, bool failed);
     void init(MPI_Comm comm_group, char major);
     void init(int nprows, int npcols, MPI_Comm comm_group, char major);
     void clean();
