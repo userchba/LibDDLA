@@ -72,12 +72,17 @@ Avoid overlapping unrelated BLAS calls in the same process during the guard.
 
 See [CPU threads](../README.md#cpu-threads-openmp).
 
-## HIP mixed GEMM
+## HIP mixed GEMM and triangular products
 
 The shape and pitch thresholds for the extra real-left layouts and the
 interleaved complex-left GEMM were tuned on Hygon DCU (gfx906). The handle
 records the architecture at device setup. Other HIP devices retain the
 standard kernels and packed panels.
+
+For opposite effective triangles, local GPU `trtrm` advances adjacent
+workgroups along rows on gfx906. Large power-of-two leading dimensions
+benefited from this order on that device. Other GPUs retain the original
+column traversal. Matching triangles keep their triangular enumeration.
 
 ## GPU communication
 
