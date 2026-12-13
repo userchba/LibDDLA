@@ -65,9 +65,10 @@ void check_failure(DdlaHandle_t h, int n, Fault mode, char ub)
     // neither input panel. For n=3 even the rank with no rows or columns
     // must observe the failure of the sole owner on the final panel.
     const bool pack = mode == Fault::copy || mode == Fault::delayed_copy;
-    // For UU the off-diagonal output block belongs to (0,0) in either order.
-    target = pack && n == 7 ? h->rc_to_rank(1,0) :
-        h->rc_to_rank(0,ub == 'U' ? 0 : 1);
+    // The second block column wraps to zero only on a two-column grid.
+    const int next_col = 2 % h->npcols_;
+    target = pack && n > 4 ? h->rc_to_rank(1,next_col) :
+        h->rc_to_rank(0,ub == 'U' ? next_col : 1);
     const auto zeros = make_local<float>(h,d,[](int,int){ return 0.f; });
     DeviceBuffer<float> a(h,zeros.size()), b(h,zeros.size()), c(h,zeros.size());
     upload(h,a.ptr,zeros);
@@ -104,16 +105,25 @@ void check_failure(DdlaHandle_t h, int n, Fault mode, char ub)
 int main(int argc, char** argv)
 {
     ddla_test_mpi_init(&argc,&argv);
-    DdlaHandle_t h = nullptr;
-    DDLA_CHECK(ddlaInit(h,DdlaBackend::GPU));
-    DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,2,2,'C'));
-    if (std::getenv("DDLA_PTRTRM_GPU_AWARE_MPI"))
-        DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::MPI));
-    for (Fault mode : {Fault::copy,Fault::delayed_copy,Fault::update,Fault::delayed_update}) {
-        check_failure(h,7,mode,'L');
-        check_failure(h,3,mode,'L');
-        check_failure(h,7,mode,'U');
+    int size;
+    MPI_Comm_size(MPI_COMM_WORLD,&size);
+    if (size != 4 && size != 8) MPI_Abort(MPI_COMM_WORLD,1);
+    for (char order : {'C','R'}) {
+        DdlaHandle_t h = nullptr;
+        DDLA_CHECK(ddlaInit(h,DdlaBackend::GPU));
+        DDLA_CHECK(ddlaSet(h,MPI_COMM_WORLD,2,size/2,order));
+        if (std::getenv("DDLA_PTRTRM_GPU_AWARE_MPI"))
+            DDLA_CHECK(ddlaSetCommunication(h,DdlaCommunication::MPI));
+        for (Fault mode : {Fault::copy,Fault::delayed_copy,Fault::update,Fault::delayed_update}) {
+            check_failure(h,7,mode,'L');
+            check_failure(h,3,mode,'L');
+            check_failure(h,7,mode,'U');
+            // Exercise a complete NCCL cycle and a failure before the
+            // next cycle on a shifted grid, with a partial last block.
+            check_failure(h,13,mode,'U');
+            check_failure(h,31,mode,'L');
+        }
+        DDLA_CHECK(ddlaDestroy(h));
     }
-    DDLA_CHECK(ddlaDestroy(h));
     MPI_Finalize();
 }

@@ -107,9 +107,56 @@ void ptrtrm_base_workspace_size(const DdlaHandle_t& handle, int n,
 }
 
 #if DDLA_HAS_GPU
-// NN panels are contiguous rectangles in local block-cyclic storage. A single
-// packed slab per operand lets the device update each rectangle with GEMM,
-// without per-block copies, pointer lists, or a larger workspace.
+// A four-column process row can broadcast in two rounds. The root
+// seeds one peer, then both send to the other pair. XOR rotates the tree
+// with the root, including when the descriptor has a nonzero source.
+template <typename T>
+void broadcast_row_pair(const DdlaHandle_t& h, T* panel, std::size_t count,
+                        int root, bool adjacent_first)
+{
+    const int col = h->mypcol_;
+    const int first = adjacent_first ? 1 : 2;
+    const int second = adjacent_first ? 2 : 1;
+    const int relative = col ^ root;
+    auto exchange = [&](int bit) {
+        if (relative & bit)
+            commRecv<DdlaBackend::GPU>(h,CommScope::Row,panel,count,col^bit);
+        else
+            commSend<DdlaBackend::GPU>(h,CommScope::Row,panel,count,col^bit);
+    };
+    if (!(relative & second)) exchange(first);
+    exchange(second);
+}
+
+// NCCL can gather a complete cycle of column owners in one call. Use
+// grid-wide bounds in both sizing and execution. A rank with no work must
+// never independently choose a different number of steps per agreement.
+template <typename T>
+int panel_depth(const DdlaHandle_t& h, int n, int nb)
+{
+#if defined(DDLA_USE_CUDA) && defined(DDLA_USE_CCL)
+    const int pc = h->npcols_;
+    if (h->communication() == DdlaCommunication::CCL && h->nprows_ == 2 &&
+        (pc == 2 || pc == 4) && n > 0 && (n-1)/nb >= pc-1) {
+        // Bound the gathered payload at 64 MiB per rank, using the largest
+        // possible local dimensions regardless of the descriptor source.
+        constexpr std::size_t limit = 64u << 20;
+        const std::size_t extent = std::size_t(detail::locmax(n,nb,2)) + detail::locmax(n,nb,pc);
+        if (extent <= limit / sizeof(T) / nb / pc) return pc;
+    }
+#endif
+    return 1;
+}
+
+template <typename T>
+struct DevicePanel {
+    int w, ar, ac, i, j, di, dj, first, left, m, p;
+    T *a, *b;
+    std::size_t a_size() const { return std::size_t(m)*w; }
+    std::size_t b_size() const { return std::size_t(p)*w; }
+};
+
+// NN panels are contiguous rectangles in local block-cyclic storage.
 template <typename T>
 void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
     const T& alpha, const T* A, const int* da, const T* B, const int* db,
@@ -122,15 +169,34 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
     auto rows = [&](int i) { return num_loc(i,nb,r,rs,pr); };
     auto cols = [&](int j) { return num_loc(j,nb,c,cs,pc); };
     const int mloc = rows(n), nloc = cols(n);
+    // The multi-node predicate is uniform even with uneven node sizes.
+    // With contiguous placement on two nodes, column-major MPI can use
+    // two concurrent cross-node sends. RCCL seeds the other pair first.
+    const bool multi = h->node_ranks < h->nprocs;
+    const bool tuned_mpi = multi && h->all_hip_gfx906 &&
+        h->communication() == DdlaCommunication::MPI && pr > 1 && pc > 1;
+    const bool column_major = h->major == 'C';
+    const bool pair_rows = multi && h->all_hip_gfx906 && pr == 2 && pc == 4 &&
+        (column_major || h->communication() == DdlaCommunication::CCL);
+    const int depth = panel_depth<T>(h,n,nb);
+
+    // Put the inter-node panel at the workspace base on gfx906 MPI.
+    // For row-major placement this is B (column broadcasts).
+    const bool b_first = tuned_mpi && !column_major;
     // Even ranks with no local rows or columns join the failure agreements.
     char* cursor = static_cast<char*>(work);
-    T* const a = mloc ? detail::take<T>(cursor,std::size_t(mloc)*nb) : nullptr;
-    T* const b = nloc ? detail::take<T>(cursor,std::size_t(nloc)*nb) : nullptr;
+    auto reserve = [&](int len) {
+        return len ? detail::take<T>(cursor,std::size_t(len)*nb*depth) : nullptr;
+    };
+    T* const front = reserve(b_first ? nloc : mloc);
+    T* const back = reserve(b_first ? mloc : nloc);
+    T* const a_base = b_first ? back : front;
+    T* const b_base = b_first ? front : back;
     assert(!work || std::size_t(cursor-static_cast<char*>(work)) <= bytes);
 
     const bool same = ua == ub;
     const int blocks = 1 + (n-1)/nb;
-    // Between broadcasts, the previous update and the next pack share a
+    // Between exchanges, the previous updates and the next packs share a
     // stream and one agreement. Drain queued work even on a local throw.
     // Transport failures are outside this protocol.
     std::exception_ptr failure;
@@ -144,14 +210,12 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
         local([&] { DDLA_CHECK(status); });
         detail::agree_failure(h,failure,"ptrtrm device panel");
     };
-    // Mixed products start with the widest rectangle. For UU on a
-    // column-major multi-node gfx906/MPI grid, start with all process rows
-    // active so first-use waits on the row broadcasts can overlap before
-    // the next agreement. The order must be identical on every rank.
-    const bool reverse_uu = h->all_hip_gfx906 && h->communication() == DdlaCommunication::MPI &&
-        h->node_ranks < h->nprocs && h->major == 'C' && pr > 1 && pc > 1;
-    const bool reverse = ua == 'U' && (!same || reverse_uu);
-    for (int step = 0; step < blocks; ++step) {
+    // Mixed products start with the widest rectangle. For matching
+    // triangles on gfx906 MPI, start with all process rows (C) or all
+    // process columns (R) active to overlap first-use communication.
+    const bool reverse = same ? tuned_mpi && ua == (column_major ? 'U' : 'L')
+                              : ua == 'U';
+    auto describe = [&](int step) {
         const int k = (reverse ? blocks-1-step : step)*nb;
         const int w = std::min(nb,n-k);
         const int ar = indxg2p(k,nb,rs,pr), ac = indxg2p(k,nb,cs,pc);
@@ -160,50 +224,112 @@ void device_panels(const DdlaHandle_t& h, char ua, char ub, int n,
         const int first = ua == 'U' ? 0 : i, left = ub == 'U' ? j : 0;
         const int m = ua == 'U' ? i+di : mloc-i;
         const int p = ub == 'U' ? nloc-j : j+dj;
+        return DevicePanel<T>{w,ar,ac,i,j,di,dj,first,left,m,p,a_base,b_base};
+    };
+    auto pack = [&](const DevicePanel<T>& panel, std::size_t a_capacity, std::size_t b_capacity) {
+        const auto& [w,ar,ac,i,j,di,dj,first,left,m,p,a,b] = panel;
+        // Zero the unused suffix of each equal-sized gather slot.
+        if (c == ac && a_capacity > panel.a_size())
+            DDLA_CHECK(ddlaMemset(h,a+panel.a_size(),0,(a_capacity-panel.a_size())*sizeof(T)));
+        if (r == ar && b_capacity > panel.b_size())
+            DDLA_CHECK(ddlaMemset(h,b+panel.b_size(),0,(b_capacity-panel.b_size())*sizeof(T)));
+        if (c == ac && m > 0) {
+            DDLA_CHECK(ddlaMemcpy2D(h,a,std::size_t(m)*sizeof(T),
+                A+first+std::size_t(j)*lda,std::size_t(lda)*sizeof(T),std::size_t(m)*sizeof(T),w));
+            if (r == ar) DDLA_CHECK(ddlaMemsetTri(h,ua=='U'?'L':'U',w,w,a+(i-first),m,0,false));
+        }
+        if (r == ar && p > 0) {
+            DDLA_CHECK(ddlaMemcpy2D(h,b,std::size_t(w)*sizeof(T),
+                B+i+std::size_t(left)*ldb,std::size_t(ldb)*sizeof(T),std::size_t(w)*sizeof(T),p));
+            if (c == ac) DDLA_CHECK(ddlaMemsetTri(h,ub=='U'?'L':'U',w,w,b+std::size_t(j-left)*w,w,0,false));
+        }
+    };
+    auto apply = [&](const DevicePanel<T>& panel, int step) {
+        const auto& [w,ar,ac,i,j,di,dj,first,left,m,p,a,b] = panel;
+        if (m == 0 || p == 0) return;
+        T* const out = C+first+std::size_t(left)*ldc;
+        auto update = [&](int x,int y,int nr,int nc,T scale) {
+            if (nr && nc) blas_impl::gemm_run<gpu,T>(h,'N','N',nr,nc,panel.w,alpha,
+                panel.a+x,panel.m,panel.b+std::size_t(y)*panel.w,panel.w,scale,out+x+std::size_t(y)*ldc,ldc);
+        };
+        if (!same) {
+            update(0,0,m,p,step == 0 ? beta : T(1));
+            return;
+        }
+        // Apply beta only to the newly reached strip, excluding the
+        // diagonal. Descending LL adds a row above, UU a column left.
+        if (reverse && ua == 'L') {
+            update(di,0,m-di,p,T(1));
+            update(0,0,di,p-dj,beta);
+        } else if (reverse) {
+            update(0,dj,m,p-dj,T(1));
+            update(0,0,m-di,dj,beta);
+        } else if (ua == 'U') {
+            update(0,0,m-di,p,T(1));
+            update(m-di,dj,di,p-dj,beta);
+        } else {
+            update(0,0,m,p-dj,T(1));
+            update(di,p-dj,m-di,dj,beta);
+        }
+        if (di && dj) blas_impl::trtrm_run<gpu,T>(h,ua,'N',ub,'N',w,alpha,
+            a+(i-first),m,b+std::size_t(j-left)*w,w,beta,C+i+std::size_t(j)*ldc,ldc,nullptr,0);
+    };
+
+    for (int step = 0; step < blocks;) {
+        // A complete cycle has one A panel per process column and one B
+        // per process row in each consecutive pair. Broadcast leftovers.
+        const int remaining = blocks-step;
+        const bool gather = depth > 1 && remaining >= depth && (!reverse || remaining%depth == 0);
+        const int count = gather ? depth : 1;
+        DevicePanel<T> panels[4];
+        std::size_t na = 0, nb_pair[2] = {};
+        for (int t = 0; t < count; ++t) {
+            auto& panel = panels[t];
+            panel = describe(step+t);
+            na = std::max(na,panel.a_size());
+            nb_pair[t/2] = std::max(nb_pair[t/2],panel.b_size());
+        }
+        const std::size_t pair_stride = std::size_t(2)*nloc*nb;
         local([&] {
-            if (c == ac && m > 0) {
-                DDLA_CHECK(ddlaMemcpy2D(h,a,std::size_t(m)*sizeof(T),
-                    A+first+std::size_t(j)*lda,std::size_t(lda)*sizeof(T),std::size_t(m)*sizeof(T),w));
-                if (r == ar) DDLA_CHECK(ddlaMemsetTri(h,ua=='U'?'L':'U',w,w,a+(i-first),m,0,false));
-            }
-            if (r == ar && p > 0) {
-                DDLA_CHECK(ddlaMemcpy2D(h,b,std::size_t(w)*sizeof(T),
-                    B+i+std::size_t(left)*ldb,std::size_t(ldb)*sizeof(T),std::size_t(w)*sizeof(T),p));
-                if (c == ac) DDLA_CHECK(ddlaMemsetTri(h,ub=='U'?'L':'U',w,w,b+std::size_t(j-left)*w,w,0,false));
+            for (int t = 0; t < count; ++t) {
+                auto& panel = panels[t];
+                if (gather) {
+                    if (na) panel.a = a_base + panel.ac*na;
+                    if (nb_pair[t/2]) panel.b = b_base + (t/2)*pair_stride + panel.ar*nb_pair[t/2];
+                }
+                pack(panel,na,nb_pair[t/2]);
             }
         });
         finish_local();
-        // m is identical within a process row and p within a column.
-        // Empty output ranks still participate in the other broadcast.
-        if (m > 0) commBcast<gpu>(h,CommScope::Row,a,std::size_t(m)*w,ac);
-        if (p > 0) commBcast<gpu>(h,CommScope::Col,b,std::size_t(p)*w,ar);
-        if (m == 0 || p == 0) continue;
+        // Counts and participation agree within each row or column.
+        // There is no local work between these independent exchanges.
+        if (gather) {
+            if (na) commAllGather<gpu>(h,CommScope::Row,a_base+c*na,a_base,na);
+            for (int pair = 0; pair < count/2; ++pair) {
+                const auto size = nb_pair[pair];
+                if (!size) continue;
+                T* base = b_base + pair*pair_stride;
+                commAllGather<gpu>(h,CommScope::Col,base+r*size,base,size);
+            }
+        } else {
+            const auto& panel = panels[0];
+            if (na && pair_rows) {
+                broadcast_row_pair(h,a_base,na,panel.ac,tuned_mpi);
+            } else if (na) {
+                // A narrow row broadcast on the first partial UL step can
+                // incur an extra UCX rendezvous before the column exchange.
+                const bool short_tail = b_first && pr == 2 && pc == 4 && !same &&
+                                        step == 0 && panel.w < nb && na <= 65536/sizeof(T);
+                const auto chunk = short_tail ? 4096/sizeof(T) : na;
+                for (std::size_t pos = 0; pos < na; pos += chunk)
+                    commBcast<gpu>(h,CommScope::Row,a_base+pos,std::min(chunk,na-pos),panel.ac);
+            }
+            if (nb_pair[0]) commBcast<gpu>(h,CommScope::Col,b_base,nb_pair[0],panel.ar);
+        }
         local([&] {
-            T* const out = C+first+std::size_t(left)*ldc;
-            auto update = [&](int x,int y,int nr,int nc,T scale) {
-                if (nr && nc) blas_impl::gemm_run<gpu,T>(h,'N','N',nr,nc,w,alpha,
-                    a+x,m,b+std::size_t(y)*w,w,scale,out+x+std::size_t(y)*ldc,ldc);
-            };
-            if (!same) {
-                update(0,0,m,p,step == 0 ? beta : T(1));
-                return;
-            }
-            // Apply beta on the newly reached strip only. Descending UU
-            // adds a column on the left, ascending UU a row at the bottom
-            // and LL a column on the right. Store the diagonal separately.
-            if (reverse) {
-                update(0,dj,m,p-dj,T(1));
-                update(0,0,m-di,dj,beta);
-            } else if (ua == 'U') {
-                update(0,0,m-di,p,T(1));
-                update(m-di,dj,di,p-dj,beta);
-            } else {
-                update(0,0,m,p-dj,T(1));
-                update(di,p-dj,m-di,dj,beta);
-            }
-            if (di && dj) blas_impl::trtrm_run<gpu,T>(h,ua,'N',ub,'N',w,alpha,
-                a+(i-first),m,b+std::size_t(j-left)*w,w,beta,C+i+std::size_t(j)*ldc,ldc,nullptr,0);
+            for (int t = 0; t < count; ++t) apply(panels[t],step+t);
         });
+        step += count;
     }
     finish_local();
 }
@@ -526,8 +652,9 @@ void ptrtrm_workspace_size(const DdlaHandle_t& h, char ta, char tb, int n,
         const int nb = dc[DDLA_MB_];
         const auto rows = num_loc(n,nb,h->myprow_,dc[DDLA_RSRC_],h->nprows_);
         const auto cols = num_loc(n,nb,h->mypcol_,dc[DDLA_CSRC_],h->npcols_);
-        *bytes = detail::padded_bytes<T>(std::size_t(rows)*nb)
-               + detail::padded_bytes<T>(std::size_t(cols)*nb);
+        const int depth = panel_depth<T>(h,n,nb);
+        *bytes = detail::padded_bytes<T>(std::size_t(rows)*nb*depth)
+               + detail::padded_bytes<T>(std::size_t(cols)*nb*depth);
         *host = 0;
         return;
     }

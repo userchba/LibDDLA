@@ -15,8 +15,9 @@ void ptrtrm_check(const DdlaHandle_t& handle, char uplo_a, char transa, char upl
     const T& beta, const T* C, const int* descC);
 
 // No validation or collectives. Includes the shared pgeadd workspace for
-// transposed panels. Multi-rank NN uses two slabs on the GPU and the
-// panel, pointer lists and diagonal scratch on the CPU.
+// transposed panels. Multi-rank NN uses two slabs on the GPU (up to
+// one cycle of panel owners for NCCL) and the panel, pointer lists and
+// diagonal scratch on the CPU.
 template <typename T>
 void ptrtrm_workspace_size(const DdlaHandle_t& handle, char transa, char transb, int n,
     const int* descA, const int* descB, const int* descC,

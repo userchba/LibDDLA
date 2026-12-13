@@ -117,12 +117,28 @@ the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
 [HIP/DTK troubleshooting note](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
 Keep this experiment specific to that stack and verify the numerical result.
 
-For nontransposed upper-by-upper `ptrtrm`, multi-node HIP device-aware MPI
-uses descending panels on column-major grids with both dimensions above one
-only when every rank has a gfx906 device. Grid setup checks this once.
-This starts the row broadcasts together. Results can depend on rank placement,
-block size and transport. To test both grid orders on a verified device-aware
-MPI stack, set `DDLA_PTRTRM_GPU_AWARE_MPI=1` on all ranks of
+For nontransposed `ptrtrm` on multi-node gfx906 device-aware MPI with both
+grid dimensions above one, UU descends on column-major grids and LL descends
+on row-major grids. This lets more ranks start the inter-node broadcasts
+together. Grid setup checks once that every rank has a gfx906 device.
+On row-major grids the B panel goes first in the workspace so the column
+broadcast uses the base address.
+
+On multi-node gfx906 2×4 grids, the row broadcast uses two pairwise rounds
+for RCCL and for column-major MPI. With consecutive ranks split evenly
+across two nodes in column-major order, MPI sends to the adjacent column
+first, then both ranks send across nodes. RCCL sends to the opposite pair
+first so only one copy crosses nodes. Other placements remain valid, but
+the cost depends on rank placement, block size and transport.
+
+On 2×2 and 2×4 CUDA grids, NCCL can collect a cycle of A panels in one
+row all-gather and each pair of B panels in a column all-gather. The
+workspace query includes up to one cycle per operand. When the combined
+payload bound exceeds 64 MiB per rank or a full cycle is unavailable,
+the code uses individual broadcasts. A cycle checks all packs before
+communication and all updates before the next exchange or return.
+
+To test both grid orders on a verified device-aware MPI stack, set `DDLA_PTRTRM_GPU_AWARE_MPI=1` on all ranks of
 `test_api_grid_ptrtrm --grid 2x2` and `test_ptrtrm_panel_failure` across two
 nodes. The variable affects only these tests.
 

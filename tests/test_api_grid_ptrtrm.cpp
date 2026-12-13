@@ -291,6 +291,9 @@ void mixed_scalar_cases(DdlaHandle_t h,int& cases,double& worst,bool stress)
         }
         for(int mode:{1,2,3,4,5}) mixed_case<Backend,T>(h,ua,ub,13,4,mode,true,cases,worst);
         mixed_case<Backend,T>(h,ua,ub,7,1,0,false,cases,worst);
+        // Two cycles on a four-column grid, plus a one-element tail.
+        for (char right : {ua, ub})
+            mixed_case<Backend,T>(h,ua,right,33,4,0,true,cases,worst,'N','N',true);
         mixed_case<Backend,T>(h,ua,ub,5,32,5,true,cases,worst);
         mixed_case<Backend,T>(h,ua,ub,0,4,0,false,cases,worst);
         if(stress) mixed_case<Backend,T>(h,ua,ub,137,32,0,true,cases,worst);
