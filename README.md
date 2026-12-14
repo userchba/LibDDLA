@@ -405,24 +405,32 @@ enabled in a CUDA/HIP build and `0` otherwise.
 | `DdlaCommunication::MPI` | Synchronize the handle stream, then pass device buffers to MPI |
 | `DdlaCommunication::CCL` | NCCL/RCCL device communication, using communicators for the handle's grid |
 
-GPU `MPI` requires a compatible GPU-aware MPI installation and environment.
-For unexpectedly slow direct MPI on Hygon DCUs, see the
-[UCX memory-type cache workaround](docs/hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
-`ddlaCommunicationAvailable` reports library and handle capability. Verify
-device-pointer support and performance with the MPI installation you intend
-to use. Choose `CCL` for GPU communication on a stack that accepts only host
-pointers through MPI, or select a CPU handle for host computation.
+**Production DCU check.** After `ddlaInit`, have every rank check that CCL
+is available and selected before starting the calculation. Use the same
+MPI communicator `comm` as for the process grid. Include `<cstdio>` and
+`<cstdlib>` for the error path.
 
 ```cpp
-// After ddlaInit and ddlaSet, every rank in this handle's communicator calls:
-if (ddla::ddlaCommunicationAvailable(handle, ddla::DdlaCommunication::CCL)) {
-    ddla::DDLA_CHECK(ddla::ddlaSetCommunication(
-        handle, ddla::DdlaCommunication::CCL));
+const auto ccl = ddla::DdlaCommunication::CCL;
+const int ready = ddla::ddlaCommunicationAvailable(handle, ccl) &&
+                  ddla::ddlaGetCommunication(handle) == ccl;
+int all_ready = 0;
+if (MPI_Allreduce(&ready, &all_ready, 1, MPI_INT, MPI_MIN, comm) != MPI_SUCCESS ||
+    !all_ready) {
+    std::fprintf(stderr, "DCU run requires CCL (RCCL) on every rank.\n");
+    MPI_Abort(comm, EXIT_FAILURE);
+    std::abort();
 }
-auto current = ddla::ddlaGetCommunication(handle);
 ```
 
-Before `ddlaSet`, the setter only stores a valid policy locally. After grid
+**Direct MPI diagnostics.** `ddlaCommunicationAvailable` reports library
+and handle capability. Validate GPU-aware MPI with
+[repeated transfers](docs/install.md#before-running-on-gpus) on the intended
+stack. The [`UCX_MEMTYPE_CACHE=n` experiment](docs/hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus)
+only diagnoses performance. It has not been shown to fix the data errors in
+[issue #38](https://github.com/userchba/LibDDLA/issues/38).
+
+Before `ddlaSet`, `ddlaSetCommunication` only stores a valid policy locally. After grid
 setup, switching is collective over the handle communicator: all ranks must
 call in the same order with the same requested mode, outside an active
 communication group and without concurrent operations on that handle. The

@@ -34,4 +34,12 @@ LibDDLA（Dense Distributed Linear Algebra）始终包含 CPU 后端。纯 CPU�
 
 ## GPU 运行前检查
 
-一次构建只启用 `DDLA_USE_CUDA` 和 `DDLA_USE_HIP` 中的一项。启用 `DDLA_USE_CCL=ON` 时 GPU handle 默认走 CCL，否则默认走 MPI。用直接 MPI 时，确认实际使用的 MPI 启动器、动态库和传输层都支持该 GPU 的设备缓冲区。先用与正式作业相同的启动器和设备映射跑一个小规模设备缓冲区集合通信测试。见 [通信模式](../README.md#communication-modes)和[安装后的冒烟测试](../README.md#testing)。
+一次构建只启用 `DDLA_USE_CUDA` 和 `DDLA_USE_HIP` 中的一项。启用 `DDLA_USE_CCL=ON` 时 GPU 句柄默认使用 CCL，否则默认使用 MPI。DCU 正式计算前，请[检查所有进程是否都在使用 CCL](../README.md#communication-modes)。
+
+**首次传输成功不足以验证 GPU-aware MPI 的正确性。** 如需排查直接 MPI 通信问题，先确认实际使用的启动器、MPI 动态库和传输层支持该设备的显存缓冲区，再做以下检查。
+
+1. 使用正式作业的消息大小和进程到设备的映射。多节点作业要确认通信双方确实位于不同节点。发送和接收都要测试显存分配的起始地址和内部偏移地址。
+2. 复用同一组缓冲区，至少连续传输三轮，每轮写入不同的数据。MPI 访问缓冲区前，同步所有准备收发数据的流。等 MPI 通信完成后再读取或复用缓冲区。
+3. 等待后续计算或回读所在的流完成，再逐元素核对本轮期望值。除 MPI 返回码外，还要检查应用的数值结果。
+
+见 [HIP 通信复现程序](hip-mpi-reproducer.md)和[安装后的冒烟测试](../README.md#testing)。

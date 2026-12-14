@@ -34,4 +34,12 @@ Load the Hygon DCU ToolKit (DTK) and driver appropriate for the node. The DTK de
 
 ## Before running on GPUs
 
-Enable one of `DDLA_USE_CUDA` and `DDLA_USE_HIP` per build. A GPU handle defaults to CCL when built with `DDLA_USE_CCL=ON` and to MPI otherwise. For direct MPI, confirm that the launcher, loaded MPI library, and selected transport support device buffers for your GPU vendor. Check a small device-buffer collective with the same launcher and device mapping you plan to use. See [communication modes](../README.md#communication-modes) and the [installed-library smoke test](../README.md#testing).
+Enable one of `DDLA_USE_CUDA` and `DDLA_USE_HIP` per build. A GPU handle defaults to CCL when built with `DDLA_USE_CCL=ON` and to MPI otherwise. For production DCU jobs, [check that every rank uses CCL](../README.md#communication-modes) before starting the calculation.
+
+**A successful first transfer is insufficient to validate direct GPU-aware MPI.** For diagnostics, first verify that the launcher, loaded MPI library and transport support your device buffers. Then run the following checks.
+
+1. Use the application's message sizes and rank-to-device mapping. For multi-node jobs, confirm that the communicating ranks are on different nodes. Test both allocation bases and interior offsets for sends and receives.
+2. Reuse the buffers for at least three transfers, filling them with distinct data each time. Synchronize all streams that prepare the buffers before MPI accesses them. Wait for MPI completion before reading or reusing either buffer.
+3. Synchronize the consumer or readback stream before comparing every element with its expected value for that iteration. Check the application's numerical output as well as MPI return codes.
+
+See the [HIP transfer reproducer](hip-mpi-reproducer.md) and the [installed-library smoke test](../README.md#testing).

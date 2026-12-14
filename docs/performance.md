@@ -116,7 +116,9 @@ cannot exercise this comparison.
 If direct GPU-aware MPI is slow on Hygon DCUs with Open MPI and UCX, compare
 the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
 [HIP/DTK troubleshooting note](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
-Keep this experiment specific to that stack and verify the numerical result.
+This is a performance diagnostic only. Disabling the cache has not been
+shown to fix [issue #38](https://github.com/userchba/LibDDLA/issues/38).
+Verify the numerical result on every iteration.
 
 For nontransposed `ptrtrm` on multi-node gfx906 device-aware MPI with both
 grid dimensions above one, UU descends on column-major grids and LL descends
