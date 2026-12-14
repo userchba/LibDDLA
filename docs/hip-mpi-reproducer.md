@@ -33,13 +33,24 @@ Request `--nodes=2 --ntasks-per-node=1 --cpus-per-task=2 --gres=dcu:1 --mem=6G`
 from Slurm. Verify that each rank sees only its assigned DCU.
 Use a clean shell with the matching DTK, UCX and Open MPI libraries on the
 loader path. Set `ROCM_PATH` to the DTK installation, `UCX_PREFIX` to the UCX
-installation, and use the matching
-`mpicxx` and `mpirun`. The MPI build requires no RCCL. The control uses
-MPI for setup and host synchronization only. Run the commands below from
-the repository root or save the [source](#standalone-source) as
-`exchange.cpp` and skip the extraction step.
+installation, and use the matching `mpicxx` and `mpirun`. The MPI build
+requires no RCCL. The control uses MPI for setup and host synchronization
+only. Run the following as a dedicated Bash batch script from the repository
+root or save the [source](#standalone-source) as `exchange.cpp` and skip
+the extraction step.
+
+Each launch uses [GNU timeout](https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html).
+Set `EXCHANGE_TIMEOUT_SEC` to a positive integer to override the 120-second
+limit. Allow another 10 seconds for shutdown before a forced kill. Give
+the Slurm job enough time for compilation and all seven launches.
 
 ```bash
+set -e
+limit=${EXCHANGE_TIMEOUT_SEC:-120}
+if ! [[ $limit =~ ^[1-9][0-9]*$ ]]; then
+    echo "EXCHANGE_TIMEOUT_SEC must be a positive integer" >&2
+    exit 2
+fi
 awk '/^```cpp$/ {copy=1; next} /^```$/ && copy {exit} copy' docs/hip-mpi-reproducer.md >exchange.cpp
 flags=(-std=c++17 -O2 -D__HIP_PLATFORM_AMD__ -I"$ROCM_PATH/include" -L"$ROCM_PATH/lib")
 mpicxx "${flags[@]}" exchange.cpp -lamdhip64 -o mpi-exchange
@@ -57,16 +68,44 @@ export OMP_NUM_THREADS=1 OMP_DYNAMIC=FALSE OPENBLAS_NUM_THREADS=1 DDLA_EIG_THREA
 export NCCL_DEBUG=WARN
 unset HSA_ENABLE_SDMA HSA_FORCE_FINE_GRAIN_PCIE UCX_IB_RCACHE_ADDR_ALIGN
 unset UCX_RCACHE_ENABLE UCX_IB_REG_METHODS UCX_PROTO_ENABLE
-run=(mpirun -np 2 --map-by ppr:1:node --bind-to none)
+result=0
+run_case() {
+    local label=$1 rc=0
+    shift
+    timeout -k 10s "${limit}s" mpirun -np 2 --map-by ppr:1:node --bind-to none "$@" || rc=$?
+    printf '%s exit=%d\n' "$label" "$rc"
+    case $rc in
+        0) ;;
+        3) result=3 ;;  # Keep the validation failure while running the controls.
+        *) exit "$rc" ;;
+    esac
+}
+
 for mode in interior base; do
-    args=()
-    if [[ $mode == base ]]; then args=(base); fi
-    "${run[@]}" ./mpi-exchange "${args[@]}" || echo "$mode MPI exit $?"
-    UCX_IB_GPU_DIRECT_RDMA=no "${run[@]}" ./mpi-exchange "${args[@]}" || echo "$mode MPI control exit $?"
-    "${run[@]}" ./rccl-exchange "${args[@]}" || echo "$mode RCCL exit $?"
+    set --
+    if [[ $mode == base ]]; then set -- base; fi
+    run_case "$mode MPI" ./mpi-exchange "$@"
+    UCX_IB_GPU_DIRECT_RDMA=no run_case "$mode MPI control" ./mpi-exchange "$@"
+    run_case "$mode RCCL" ./rccl-exchange "$@"
 done
-"${run[@]}" ./mpi-exchange || echo "interior MPI repeat exit $?"
+run_case "interior MPI repeat" ./mpi-exchange
+exit "$result"
 ```
+
+Every launch prints its exit code. A clean run returns `0`. The program
+returns `3` for a validation failure. Check the rank output to identify
+stale data. The script runs the remaining controls and retains that failure
+even if they pass. Any other nonzero status stops the script immediately
+and takes precedence over a previous `3`.
+
+A timeout normally returns `124`. Status `137` indicates a forced kill
+and can also have other causes. **Do not resume the sequence after a
+timeout.** The launcher exiting does not guarantee that remote ranks have
+exited. From outside the job, check `squeue --steps -j JOB_ID` and
+`sacct -j JOB_ID --format=JobID,JobName,State,ExitCode`. Cancel the
+dedicated job with `scancel JOB_ID` if steps linger. Confirm the job and
+its steps have finished and the allocation has been released before
+restarting the full comparison in a fresh allocation.
 
 Use the same allocation for every launch and compare the printed host and
 PCI mappings. Check that the selected InfiniBand port is active on both
@@ -95,7 +134,8 @@ different tag at each step and omits the registration tracer.
 
 ## Two-rank results
 
-Slurm job 23734335 used the commands above on `df_dcu`. Each launch used
+Slurm job 23734335 used the same test cases on `df_dcu` with
+`timeout -k 5s 42s`. No launch timed out. Each launch used
 the same two nodes and assigned DCUs, with fresh processes and allocations.
 Rank 0 ran on node A and rank 1 on node B. On each host, the launcher
 restored the local Slurm assignment (`HIP_VISIBLE_DEVICES=0` and
