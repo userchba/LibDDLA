@@ -94,8 +94,9 @@ operation can consume them there.
 | Setup | Choice | Check before scaling up |
 |---|---|---|
 | CPU handle | MPI | CPU computation uses host buffers even in a GPU-enabled build. |
+| Hygon DCU | Use CCL (RCCL) with `DDLA_USE_CCL=ON`, even when MPI accepts device pointers. | Check that `ddlaGetCommunication(handle)` returns `DdlaCommunication::CCL`. See [DCU communication guidance](hip-dtk.md#device-communication-on-hygon-dcus). |
 | GPU with host-only MPI | Build with `DDLA_USE_CCL=ON` and the matching NCCL or RCCL library. GPU handles then default to CCL. | MPI is still required for setup. Confirm the device collective succeeds. |
-| GPU with verified device-aware MPI | Try `DdlaCommunication::MPI`. This is the GPU default without CCL. | Validate device pointers with the production MPI stack, including a cross-node test for multi-node jobs. |
+| Other GPUs with verified device-aware MPI | Try `DdlaCommunication::MPI`. This is the GPU default without CCL. | Validate device pointers with the production MPI stack, including a cross-node test for multi-node jobs. |
 
 `ddlaCommunicationAvailable` checks library capability. It cannot verify
 the MPI installation's device support. GPU MPI passes device buffers directly.
@@ -115,7 +116,9 @@ cannot exercise this comparison.
 If direct GPU-aware MPI is slow on Hygon DCUs with Open MPI and UCX, compare
 the same job with and without `UCX_MEMTYPE_CACHE=n` as described in the
 [HIP/DTK troubleshooting note](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus).
-Keep this experiment specific to that stack and verify the numerical result.
+This is a performance diagnostic only. Disabling the cache has not been
+shown to fix [issue #38](https://github.com/userchba/LibDDLA/issues/38).
+Verify the numerical result on every iteration.
 
 For nontransposed `ptrtrm` on multi-node gfx906 device-aware MPI with both
 grid dimensions above one, UU descends on column-major grids and LL descends

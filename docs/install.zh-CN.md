@@ -29,9 +29,17 @@ LibDDLA（Dense Distributed Linear Algebra）始终包含 CPU 后端。纯 CPU�
 加载与节点适配的海光 DCU ToolKit（DTK）和驱动。DTK 开发环境需要提供 HIP 编译器和运行库、hipBLAS、hipSOLVER、hipRAND，以及 HIP 源码使用的 Thrust 和 CUB 兼容头文件。AMD GPU 则使用 ROCm 中对应的库。见 [KSSG DTK 验证配置](../.ci/kssg/README.md)。
 
 - 使用 CMake 3.21 或更新版本，设置 `DDLA_USE_HIP=ON`。让 CMake 从已加载的工具链中找到 HIP 编译器，必要时将 `ROCM_PATH` 指向 DTK 根目录。用 `CMAKE_HIP_ARCHITECTURES` 指定设备目标，例如 KSSG 验证使用的 `gfx906`。见 [HIP 构建示例](../README.md#cpu--hip--rocm)。
-- **RCCL 模式**。使用 DTK/ROCm 提供的 RCCL 开发头文件和库，并设置 `DDLA_USE_CCL=ON`。选择 `DdlaCommunication::CCL` 后，CCL 设备通信走 RCCL。
-- **直接 MPI 模式**。使用能接受当前 DTK 的 HIP 设备指针的 MPI 和传输层。运行时选择 `DdlaCommunication::MPI`，或设 `DDLA_USE_CCL=OFF` 直接构建为默认使用 MPI。HIP 构建在 `ROCM_PATH/lib` 或 `ROCM_PATH/lib64` 下发现 `librccl.so` 时仍会把它加入链接列表。若生成的库记录了这项依赖，运行时也需要能找到它。见 [DCU 直接 MPI 性能技巧](hip-dtk.md#practical-tip-for-slow-direct-mpi-on-hygon-dcus)。
+- **DCU 加速建议使用 CCL（RCCL）。** 使用 DTK/ROCm 提供的 RCCL 开发头文件和库，设置 `DDLA_USE_CCL=ON`。这样创建的 GPU 句柄默认使用 `DdlaCommunication::CCL`，无需手动切换。进程网格和主机数据通信仍需 MPI。
+- **正式计算不建议使用直接 MPI 模式。** 在 df_dcu 上，跨节点直接传递显存指针时曾出现[收到上一轮数据却没有报错的情况](hip-dtk.md#device-communication-on-hygon-dcus)。如需排查问题，请使用支持当前 DTK 的 HIP 设备指针的 MPI 和传输层，运行时选择 `DdlaCommunication::MPI`，或设置 `DDLA_USE_CCL=OFF` 让 GPU 句柄默认使用 MPI。HIP 构建在 `ROCM_PATH/lib` 或 `ROCM_PATH/lib64` 下发现 `librccl.so` 时仍会把它加入链接列表。若生成的库记录了这项依赖，运行时也需要能找到它。
 
 ## GPU 运行前检查
 
-一次构建只启用 `DDLA_USE_CUDA` 和 `DDLA_USE_HIP` 中的一项。启用 `DDLA_USE_CCL=ON` 时 GPU handle 默认走 CCL，否则默认走 MPI。用直接 MPI 时，确认实际使用的 MPI 启动器、动态库和传输层都支持该 GPU 的设备缓冲区。先用与正式作业相同的启动器和设备映射跑一个小规模设备缓冲区集合通信测试。见 [通信模式](../README.md#communication-modes)和[安装后的冒烟测试](../README.md#testing)。
+一次构建只启用 `DDLA_USE_CUDA` 和 `DDLA_USE_HIP` 中的一项。启用 `DDLA_USE_CCL=ON` 时 GPU 句柄默认使用 CCL，否则默认使用 MPI。DCU 正式计算前，请[检查所有进程是否都在使用 CCL](../README.md#communication-modes)。
+
+**首次传输成功不足以验证 GPU-aware MPI 的正确性。** 如需排查直接 MPI 通信问题，先确认实际使用的启动器、MPI 动态库和传输层支持该设备的显存缓冲区，再做以下检查。
+
+1. 使用正式作业的消息大小和进程到设备的映射。多节点作业要确认通信双方确实位于不同节点。发送和接收都要测试显存分配的起始地址和内部偏移地址。
+2. 复用同一组缓冲区，至少连续传输三轮，每轮写入不同的数据。MPI 访问缓冲区前，同步所有准备收发数据的流。等 MPI 通信完成后再读取或复用缓冲区。
+3. 等待后续计算或回读所在的流完成，再逐元素核对本轮期望值。除 MPI 返回码外，还要检查应用的数值结果。
+
+见 [HIP 通信复现程序](hip-mpi-reproducer.md)和[安装后的冒烟测试](../README.md#testing)。

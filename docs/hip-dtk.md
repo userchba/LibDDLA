@@ -1,6 +1,26 @@
 # HIP / DTK compatibility notes
 
+## Device communication on Hygon DCUs
+
+**Use CCL (RCCL) for production DCU runs.** Build with `DDLA_USE_HIP=ON`
+and `DDLA_USE_CCL=ON`. Keep the GPU handle's default
+`DdlaCommunication::CCL` policy. MPI still manages the process grid and
+host communication.
+
+On `df_dcu` (gfx906, DTK 25.04.3), cross-node MPI transfers starting at an
+offset within a HIP allocation sometimes timed out or triggered an mlx5
+protection error during a matrix transpose. See [issue #38](https://github.com/userchba/LibDDLA/issues/38).
+
+In a separate test with Open MPI 5.0.11 and UCX 1.23.0, we rewrote both
+buffers before every transfer. MPI reported success, but the third
+transfer delivered the second transfer's data at both the allocation base
+and an interior offset. See the [standalone reproducer and controls](hip-mpi-reproducer.md).
+These tests do not identify the component responsible.
+
 ## Practical tip for slow direct MPI on Hygon DCUs
+
+The following cache experiment diagnoses performance only. It has not
+been shown to fix [issue #38](https://github.com/userchba/LibDDLA/issues/38).
 
 If PGEMM is unexpectedly slow with `DdlaCommunication::MPI` on a HIP build
 using GPU-aware Open MPI with UCX, try disabling the UCX memory-type cache
