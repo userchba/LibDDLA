@@ -156,6 +156,48 @@ void exercise(DdlaHandle_t h,char uplo,char job,int n,bool alias=false,bool tigh
         }
     }
 }
+// A target plan must use only the selected row slab, including when the
+// requested vectors cross process columns. Reuse both plans on shifted inputs.
+template<DdlaBackend B> void target_workspace(DdlaHandle_t h) {
+    constexpr int n=41,nev=5,nb=3;
+    int da[DDLA_DLEN_],dz[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(da,h,n,n,nb,nb,0,0));
+    DDLA_CHECK(ddlaDescInit(dz,h,n,nev,nb,nb,0,0));
+    DeviceBuffer<double> a(h,local_size(h,da)),z(h,local_size(h,dz));
+    std::array<double,nev> w{};
+    for (char job : {'N','V'}) {
+        double* out=job=='V'?z.ptr:nullptr;
+        const auto p=spectral_impl::one_stage_check<double>(h,B,job,'U',n,a.ptr,da,
+            w.data(),out,job=='V'?dz:nullptr,nev,false,0.25);
+        spectral_impl::OneStageResources resources(h,p);
+        require_close(h,"target skips D&C",p.selected_plan.n==n &&
+            p.selected_plan.nev==nev && !resources.vectors?0:1,0);
+        std::size_t backend=0,host=0;
+        workspace_test::Scope query(true);
+        spectral_impl::one_stage_workspace_size<double>(h,p,&backend,&host);
+        const auto measured=query.finish();
+        require_close(h,"target workspace query purity",pure(measured)?0:1,0);
+        Guarded scratch(h,backend,host);
+        for (double shift : {0.,0.125}) {
+            const auto input=make_local<double>(h,da,[&](int i,int j) {
+                return i==j?i-n/2+shift:0.;
+            });
+            upload(h,a.ptr,input);
+            check_ddla_sync(h);
+            int info=-1;
+            workspace_test::Scope scope;
+            spectral_impl::one_stage_run<B,double>(h,p,resources,a.ptr,w.data(),out,info,nullptr,
+                scratch.backend(),backend,scratch.host(),host);
+            const auto snapshot=scope.finish();
+            require_close(h,"target run reuses scratch",no_scratch(snapshot)?0:1,0);
+            scratch.verify();
+            bool ok=info==0;
+            for(int j=0;j<nev;++j) ok=ok && w[j]==j-nev/2+shift;
+            require_close(h,"target repeated solve",ok?0:1,0);
+        }
+    }
+}
+
 // The last scatter pack is an unpadded number of reals. A following alias
 // tile must fit at the next aligned address in an exactly queried arena.
 template<DdlaBackend B> void selected_alias_alignment(DdlaHandle_t h) {
@@ -248,6 +290,7 @@ template<DdlaBackend B>void run(MPI_Comm comm,int pr,int pc,char major)
 {
     DdlaHandle_t h=nullptr;ddlaInit(h,B);ddlaSet(h,comm,pr,pc,major);
     selected_alias_alignment<B>(h);
+    target_workspace<B>(h);
     cases<B,float>(h);cases<B,double>(h);cases<B,std::complex<float>>(h);cases<B,std::complex<double>>(h);
     exercise<B,double>(h,'U','V',37,false,true);
     if constexpr (B==DdlaBackend::CPU) {

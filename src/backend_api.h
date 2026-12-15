@@ -408,6 +408,9 @@ template <DdlaBackend Backend, typename T>
 void pheevd_one_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
 
 template <DdlaBackend Backend, typename T>
+void pheevd_target(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, typename real_type<T>::type target, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
+
+template <DdlaBackend Backend, typename T>
 void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
 
 template <DdlaBackend Backend, typename T>

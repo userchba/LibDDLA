@@ -4,6 +4,7 @@
 #include "Eigensolver/two_stage/pheevd_impl.h"
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <type_traits>
 
 using namespace api_grid_test;
@@ -52,11 +53,13 @@ void solve(int method,const DdlaHandle_t& h,char job,char uplo,int n,int nev,
 }
 
 template<class T>
-void run(const DdlaHandle_t& h,int method,int n,int nev,char uplo,bool parent,bool alias,bool repeated=false) {
+void run(const DdlaHandle_t& h,int method,int n,int nev,char uplo,bool parent,bool alias,bool repeated=false,
+         std::optional<double> target=std::nullopt) {
     using R=typename real_type<T>::type;
     constexpr int nb=4;
     int pr0,pc0;ddlaGetGridDims(h,pr0,pc0);
     if(ddlaGetRank(h)==0)std::cout<<"nev case method="<<method<<" n="<<n<<" nev="<<nev
+        <<(target?" target="+std::to_string(*target):"")
         <<" uplo="<<uplo<<" parent="<<parent<<" alias="<<alias<<" bytes="<<sizeof(T)<<std::endl;
     int da[DDLA_DLEN_],dz[DDLA_DLEN_];
     const int outcols=parent?n+3:nev;
@@ -74,20 +77,36 @@ void run(const DdlaHandle_t& h,int method,int n,int nev,char uplo,bool parent,bo
     });
     std::vector<T> before(local_size(h,dz),sentinel);
     upload(h,a.ptr,input);upload(h,z.ptr,before);
-    std::vector<R> w(std::max(n,1)+4,R(-9876));int info=-1;
+    const int nw=target?nev:n;
+    std::vector<R> w(nw+4,R(-9876));int info=-1;
     T* output=nev?(alias?a.ptr:z.ptr):nullptr;
     if(!alias && local_size(h,dz)==0)output=nullptr;
-    solve<T>(method,h,'V',uplo,n,nev,a.ptr,da,w.data()+2,output,nev?dz:nullptr,info);
+    if(target) {
+        pheevd_target<T>(h,'V',uplo,n,nev,R(*target),a.ptr,da,nev?w.data()+2:nullptr,output,nev?dz:nullptr,info);
+        if(!nev) {
+            const auto after=download<T>(h,a.ptr,input.size());
+            require_close(h,"empty target leaves A intact",
+                input.empty() || !std::memcmp(after.data(),input.data(),input.size()*sizeof(T))?0:1,0);
+        }
+    } else solve<T>(method,h,'V',uplo,n,nev,a.ptr,da,w.data()+2,output,nev?dz:nullptr,info);
     check_ddla_sync(h);require_close(h,"nev info",info,0);
     const double eps=std::numeric_limits<R>::epsilon();
-    double ev_error=0;
-    for(int j=0;j<n;++j) {
-        const double expected=repeated?j/3+1:j+1;
-        if(!std::isfinite(w[j+2]))ev_error=1e30;
-        ev_error=std::max(ev_error,std::abs(double(w[j+2])-expected)/(eps*std::max(1,n)));
+    std::vector<double> expected(n);
+    for(int j=0;j<n;++j) expected[j]=repeated?j/3+1:j+1;
+    if(target) {
+        std::stable_sort(expected.begin(),expected.end(),[&](double a,double b) {
+            return std::abs(a-*target)<std::abs(b-*target);
+        });
+        expected.resize(nev);
+        std::sort(expected.begin(),expected.end());
     }
-    require_close(h,"all n eigenvalues match known spectrum",ev_error,100);
-    require_close(h,"eigenvalue guards",w[0]==R(-9876)&&w[1]==R(-9876)&&w[n+2]==R(-9876)&&w[n+3]==R(-9876)?0:1,0);
+    double ev_error=0;
+    for(int j=0;j<nw;++j) {
+        if(!std::isfinite(w[j+2]))ev_error=1e30;
+        ev_error=std::max(ev_error,std::abs(double(w[j+2])-expected[j])/(eps*std::max(1,n)));
+    }
+    require_close(h,"eigenvalues match known spectrum",ev_error,100);
+    require_close(h,"eigenvalue guards",w[0]==R(-9876)&&w[1]==R(-9876)&&w[nw+2]==R(-9876)&&w[nw+3]==R(-9876)?0:1,0);
     if(!nev)return;
     const auto result=download<T>(h,output,local_size(h,dz));
     std::vector<T> global(std::size_t(n)*nev,T(0));
@@ -124,7 +143,59 @@ void run(const DdlaHandle_t& h,int method,int n,int nev,char uplo,bool parent,bo
     require_close(h,"partial eigenvectors orthogonality",orthogonal,100);
 }
 
+// Exact split blocks in non-spectral order exercise multiplicities, a
+// distance tie, negative targets and values-only output without Z.
+template<class T> void target_values(const DdlaHandle_t& h) {
+    using R=typename real_type<T>::type;
+    constexpr int n=8;
+    const R diagonal[n]={5,-4,1,-1,-1,3,-2,9};
+    int da[DDLA_DLEN_];
+    DDLA_CHECK(ddlaDescInit(da,h,n,n,3,3,0,0));
+    DeviceBuffer<T> a(h,std::max(std::size_t(1),local_size(h,da)));
+    const auto input=make_local<T>(h,da,[&](int i,int j){return T(i==j?diagonal[i]:0);});
+    const auto check=[&](R target,R lo,R hi) {
+        upload(h,a.ptr,input);
+        R w[4]={91,0,0,92};
+        int info=-1;
+        pheevd_target<T>(h,'N','L',n,2,target,a.ptr,da,w+1,nullptr,nullptr,info);
+        require_close(h,"target eigenvalues only",info==0 && w[0]==91 && w[1]==lo &&
+                      w[2]==hi && w[3]==92?0:1,0);
+    };
+    check(0,-1,-1);
+    check(R(0.125),-1,1);
+    check(-1,-1,-1);
+    check(-3,-4,-2);
+    check(std::numeric_limits<R>::max(),5,9);
+    check(-std::numeric_limits<R>::max(),-4,-2);
+
+    // At a binade boundary the midpoint rounds to the target in double,
+    // but the upper candidate is closer by half an ulp.
+    const R eps=std::numeric_limits<R>::epsilon();
+    const auto close=make_local<T>(h,da,[&](int i,int j) {
+        return i!=j?T(0):T(i==0?1-1.5*eps:i==1?1+eps:4+i);
+    });
+    upload(h,a.ptr,close);
+    int info=-1;
+    R w=0;
+    pheevd_target<T>(h,'N','U',n,1,R(1),a.ptr,da,&w,nullptr,nullptr,info);
+    require_close(h,"nearest value at a rounded midpoint",info==0 && w==R(1)+eps?0:1,0);
+}
+
 template<class T> void cases(const DdlaHandle_t& h) {
+    target_values<T>(h);
+    for(char uplo:{'U','L'}) {
+        run<T>(h,-1,65,5,uplo,false,false,false,33.25);
+        run<T>(h,-1,17,4,uplo,true,false,false,8.75);
+        run<T>(h,-1,17,3,uplo,true,true,false,12.125);
+        run<T>(h,-1,17,2,uplo,false,false,true,3.0);
+        run<T>(h,-1,17,3,uplo,false,false,false,-7.0);
+        run<T>(h,-1,17,3,uplo,false,false,false,19.0);
+        run<T>(h,-1,7,7,uplo,false,false,false,5.0);
+        run<T>(h,-1,2,1,uplo,false,false,false,1.875);
+        run<T>(h,-1,1,1,uplo,false,false,false,1.0);
+        run<T>(h,-1,17,0,uplo,false,false,false,1.0);
+        run<T>(h,-1,0,0,uplo,false,false,false,1.0);
+    }
     for(int method:{0,1,2})for(char uplo:{'U','L'}) {
         for(int nev:{0,1,5,17})run<T>(h,method,17,nev,uplo,false,false);
         run<T>(h,method,17,5,uplo,true,false);
@@ -150,6 +221,24 @@ void errors(const DdlaHandle_t& h) {
     DeviceBuffer<double> a(h,std::max(std::size_t(1),local_size(h,da)));
     DeviceBuffer<double> z(h,std::max(std::size_t(1),local_size(h,dz)));
     double w[17];int info=0;
+    const auto reject=[&](int nev,double target,double* values) {
+        bool caught=false;
+        try { pheevd_target<double>(h,'V','U',17,nev,target,a.ptr,da,values,z.ptr,dz,info); }
+        catch(const std::invalid_argument&) { caught=true; }
+        require_close(h,"invalid target request rejected collectively",caught?0:1,0);
+    };
+    reject(-1,0,w);
+    reject(18,0,w);
+    reject(5,0,w);
+    reject(2,0,nullptr);
+    reject(2,0,a.ptr);
+    reject(2,0,z.ptr);
+    reject(2,std::numeric_limits<double>::infinity(),w);
+    reject(2,ddlaGetRank(h)?0:std::numeric_limits<double>::quiet_NaN(),w);
+    if(ddlaGetSize(h)>1) {
+        reject(2,ddlaGetRank(h)?0:1,w);
+        reject(ddlaGetRank(h)?2:0,0,w);
+    }
     for(int method:{0,1,2})for(int nev:{-1,18,5}) {
         bool caught=false;
         try{solve<double>(method,h,'V','U',17,nev,a.ptr,da,w,z.ptr,dz,info);}

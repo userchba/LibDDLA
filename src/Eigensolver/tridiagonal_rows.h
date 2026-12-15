@@ -62,8 +62,9 @@ void tridiagonal_rows_workspace_size(const DdlaHandle_t& h,const selected::Plan&
     if (ddlaGetBackend(h)==DdlaBackend::CPU)
         *backend_bytes=detail::padded_bytes<char>(selected::workspace_bytes(compact));
     else
-        *host_bytes=detail::padded_bytes<R>(std::size_t(compact.ldy)*compact.nev)+
-            detail::padded_bytes<char>(selected::workspace_bytes(compact));
+        *host_bytes=detail::padded_bytes<char>(selected::workspace_bytes(compact))+
+            (compact.selection==selected::Selection::target_values ? 0 :
+             detail::padded_bytes<R>(std::size_t(compact.ldy)*compact.nev));
 }
 
 template<DdlaBackend B,class R>
@@ -80,7 +81,8 @@ void tridiagonal_rows_run(const DdlaHandle_t& h,const selected::Plan& compact,
     void* scratch=backend_work;
     if constexpr (B==DdlaBackend::GPU) {
         char* cursor=static_cast<char*>(host_work);
-        rows=detail::take<R>(cursor,std::size_t(compact.ldy)*compact.nev);
+        if (compact.selection!=selected::Selection::target_values)
+            rows=detail::take<R>(cursor,std::size_t(compact.ldy)*compact.nev);
         scratch=cursor;
         assert(host_bytes>=std::size_t(cursor-static_cast<char*>(host_work))+selected::workspace_bytes(compact));
     } else {
@@ -102,6 +104,7 @@ void tridiagonal_rows_run(const DdlaHandle_t& h,const selected::Plan& compact,
         throw std::runtime_error(message);
     }
     if constexpr (B==DdlaBackend::GPU) {
+        if (compact.selection==selected::Selection::target_values) return;
         detail::agree_check(h,"pheevd selected row upload",[&](detail::Agree&) {
             if (compact.rows && compact.nev) {
                 DDLA_CHECK(ddlaMemcpy2D(h,Y,std::size_t(compact.ldy)*sizeof(R),rows,

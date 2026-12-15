@@ -1339,6 +1339,43 @@ route; an explicit one-stage request remains available. Single-rank automatic
 calls use the single-rank policy described above.
 
 
+### Eigenpairs nearest a target
+
+For a dense real symmetric or complex Hermitian matrix, use
+`pheevd_target` to find the `nev` states closest to a finite real `target`.
+For example, to request four states around zero from a complex double matrix,
+allocate `Z` with a distributed descriptor covering at least `n × 4` and call
+on every rank (for `n >= 4`)
+
+```cpp
+const int nev = 4;
+const double target = 0.0;
+double w[nev];
+int info = 0;
+ddla::pheevd_target<std::complex<double>>(handle, 'V', 'L', n, nev, target,
+                                          A, descA, w, Z, descZ, info);
+```
+
+- Each host receives exactly `nev` eigenvalues in ascending order. Column
+  `j` of `Z` corresponds to `w[j]`. An equal distance favors the lower
+  computed eigenvalue. A repeated eigenvalue may yield any orthonormal basis
+  for the selected part of its eigenspace.
+- Use `'N'` and null `Z` and `descZ` for values alone. All ranks must agree on
+  `target` and `0 <= nev <= n`. Zero requests leave the data untouched.
+- Supply the upper (`'U'`) or lower (`'L'`) triangle. Both halves of the active
+  matrix may be overwritten. As in `pheevd_one_stage`, use source-zero square
+  blocks for `A` and the same row distribution for `Z`. Keep `w` disjoint
+  from both matrices. Both precisions support real and complex matrices.
+
+The distributed one-stage Householder reduction still costs O(n³) operations.
+On the resulting real tridiagonal, rank zero uses a Sturm count and LAPACK
+bisection for at most `min(n, 2*nev)` candidates. Inverse iteration,
+distributed reorthogonalization and back-transformation process only the
+chosen vectors. The tridiagonal stage needs O(n*nev/P + n + P) storage per
+rank for P ranks. The dense matrix stays distributed. This entry ignores
+`DDLA_EIGEN_METHOD` and `DDLA_EIG_TRIDIAGONAL`. It throws on numerical
+failure, including failure to converge, without a full-spectrum fallback.
+
 ### Partial iterative Hermitian eigenproblems
 
 ```cpp
