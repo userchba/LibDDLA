@@ -92,6 +92,7 @@
 #include "lapack_impl.h"
 #include "matrix_transfer.h"
 #include "plan_util.h"
+#include "qr_driver_workspace.h"
 #include "require_backend.h"
 #include "instantiate.h"
 
@@ -285,23 +286,194 @@ void qr_block_workspace_size(const DdlaHandle_t& handle, const QrPlan& p, bool b
 
 namespace {
 
-// Step 3's column range: this rank's local columns that panel q updates -- QR right
-// of the panel, QL left of it (rows of the panel's window either way).  Returns false
-// when the panel has no columns to update or this rank owns none of them.
-inline bool qr_block_trailing(const QrPlan& p, const QrPanel& q, int& lct, int& nct)
-{
-    if (!qr_has_trailing(p, q)) return false;
-    const bool ql = (p.uplo == 'L');
-    lct = ql ? num_loc(p.ja, p.nb, p.mypcol, p.csrc, p.npcols)
-             : num_loc(q.j_hi, p.nb, p.mypcol, p.csrc, p.npcols);
-    nct = ql ? num_loc(q.j_lo, p.nb, p.mypcol, p.csrc, p.npcols) - lct
-             : num_loc(p.ja + p.n, p.nb, p.mypcol, p.csrc, p.npcols) - lct;
-    return nct > 0;
-}
+// One logical panel step of blocked QR/QL:
+//   [panel rows, panel cols] = [g0 : g0 + m_w, j_lo : j_hi) within one block column.
+// Trailing columns updated by Q_panel^H lie right of [j_lo, j_hi) for QR and left for QL.
+struct QrPanelStep {
+    QrPanel panel;
+    int jb, owner_col, local_col, local_row, local_rows, ldv;
+    bool has_trailing, need_T, broadcast_vt;
+    int trailing_col0, trailing_cols;
+};
+
+// Blocked right-looking (QR) / left-looking (QL) distributed factorization driver.
+// Carves QrWorkspace in exact qr_block_workspace_size order and advances panel by panel:
+//   factor_panel -> broadcast_panel -> export_panel_factors -> update_trailing_matrix.
+template <DdlaBackend Backend, typename T>
+class DistributedQr {
+    const DdlaHandle_t& handle_;
+    T* const A_;
+    const int* const descA_;
+    const QrPlan& plan_;
+    const bool bcast_all_;
+    const bool tau_by_block_;
+    const bool inplace_;
+    T* const vmr_;
+    const int ld_vmr_;
+    QrWorkspace<T> ws_;
+    T* vt_slot_;
+
+public:
+    DistributedQr(const DdlaHandle_t& handle, T* A, const int* descA, const QrPlan& p,
+                  bool bcast_all, bool tau_by_block, bool inplace,
+                  T* vmr, int ld_vmr, T* tout, int ld_tout,
+                  void* backend_work, std::size_t backend_bytes,
+                  void* host_work, std::size_t host_bytes)
+        : handle_(handle), A_(A), descA_(descA), plan_(p),
+          bcast_all_(bcast_all), tau_by_block_(tau_by_block), inplace_(inplace),
+          vmr_(vmr), ld_vmr_(ld_vmr)
+    {
+        using rt = typename real_type<T>::type;
+        const std::size_t jb = static_cast<std::size_t>(p.nbws);
+        char* const base = static_cast<char*>(backend_work);
+        char* w = base;
+        ws_.Wg = detail::take<T>(w, qr_window_elems(p, inplace));
+        ws_.S = detail::take<T>(w, qr_window_elems(p, inplace));
+        vt_slot_ = detail::take<T>(w, qr_slot_elems(p));
+        ws_.tau = detail::take<T>(w, qr_tau_elems(p, tau_by_block));
+        if (inplace) {
+            ws_.VV = detail::take<T>(w, jb * jb);
+            ws_.rec = detail::take<rt>(w, qr_record_elems<T>(p));
+            ws_.w = detail::take<T>(w, jb);
+            ws_.VVr = detail::take<T>(w, jb * jb);
+            ws_.recr = detail::take<rt>(w, qr_record_elems<T>(p));
+            ws_.wr = detail::take<T>(w, jb);
+        }
+        // The rest: gathered root's geqrf / larft scratch overlaid by W | Wp.
+        ws_.lib = w;
+        ws_.lib_bytes = backend_bytes - static_cast<std::size_t>(w - base);
+        ws_.W = detail::take<T>(w, qr_update_elems(p));
+        ws_.Wp = detail::take<T>(w, qr_update_elems(p));
+        assert(static_cast<std::size_t>(w - base) <= backend_bytes);
+
+        char* const hbase = static_cast<char*>(host_work);
+        char* hw = hbase;
+        if (inplace) {
+            ws_.rec_h = detail::take<rt>(hw, qr_record_elems<T>(p));
+            ws_.tau_h = detail::take<T>(hw, jb);
+            ws_.vv_h = detail::take<T>(hw, jb * jb);
+            ws_.t_h = detail::take<T>(hw, jb * jb);
+        } else {
+            ws_.blocks = detail::take<matrix_impl::Block<T>>(hw, static_cast<std::size_t>(handle->nprocs - 1));
+            ws_.blocks_bytes = host_bytes;
+        }
+        assert(static_cast<std::size_t>(hw - hbase) <= host_bytes);
+        ws_.tout = tout;
+        ws_.ld_tout = ld_tout;
+    }
+
+    QrPanelStep step_at(const QrPanel& q) const
+    {
+        const int jb = q.j_hi - q.j_lo;
+        // One block column per panel: owner_col owns every column of q contiguously.
+        assert(q.j_lo / plan_.nb == (q.j_hi - 1) / plan_.nb);
+        const int owner_col = indxg2p(q.j_lo, plan_.nb, plan_.csrc, plan_.npcols);
+        const int local_col = indxg2l(q.j_lo, plan_.nb, plan_.npcols);
+        const int local_row = num_loc(q.g0, plan_.mb, plan_.myprow, plan_.rsrc, plan_.nprows);
+        const int local_rows = num_loc(q.g0 + q.m_w, plan_.mb, plan_.myprow, plan_.rsrc, plan_.nprows) - local_row;
+        const int ldv = std::max(1, local_rows);
+        const bool has_trailing = qr_has_trailing(plan_, q);
+        // T is consumed by trailing larfb, Row broadcast, peers taking tau from diag(T),
+        // or the stage-1 T^H export; only a 1x1 grid's last panel with no export skips T.
+        const bool need_T = has_trailing || plan_.nprows > 1 || plan_.npcols > 1 || ws_.tout != nullptr;
+        const bool broadcast_vt = plan_.npcols > 1 && (has_trailing || bcast_all_);
+        const bool ql = (plan_.uplo == 'L');
+        const int trailing_col0 = has_trailing
+            ? num_loc(ql ? plan_.ja : q.j_hi, plan_.nb, plan_.mypcol, plan_.csrc, plan_.npcols)
+            : 0;
+        const int trailing_cols = has_trailing
+            ? num_loc(ql ? q.j_lo : plan_.ja + plan_.n, plan_.nb, plan_.mypcol, plan_.csrc, plan_.npcols)
+              - trailing_col0
+            : 0;
+        return {q, jb, owner_col, local_col, local_row, local_rows, ldv,
+                has_trailing, need_T, broadcast_vt, trailing_col0, std::max(0, trailing_cols)};
+    }
+
+    T* V_slot() const { return vt_slot_; }
+    T* T_slot(const QrPanelStep& s) const { return vt_slot_ + static_cast<std::size_t>(s.ldv) * s.jb; }
+    T* tau_slot(const QrPanelStep& s) const
+    {
+        return ws_.tau + (tau_by_block_ ? s.panel.j_lo - plan_.ja : s.local_col);
+    }
+    T* taus() const { return ws_.tau; }
+
+    void factor_panel(const QrPanelStep& s)
+    {
+        if (plan_.mypcol != s.owner_col) return;
+        T* const V = V_slot();
+        T* const T_panel = T_slot(s);
+        T* const taup = tau_slot(s);
+        if (inplace_) {
+            qr_panel_distributed<Backend, T>(handle_, A_, descA_, ws_, plan_.uplo,
+                                             s.panel.g0, s.panel.m_w, s.jb, s.local_col,
+                                             s.local_row, s.local_rows, s.ldv,
+                                             V, T_panel, taup, s.need_T);
+        } else {
+            qr_panel_gathered<Backend, T>(handle_, A_, descA_, ws_, plan_.uplo,
+                                          s.panel.g0, s.panel.m_w, s.jb, s.panel.j_lo, s.local_col,
+                                          s.local_row, s.local_rows, s.ldv,
+                                          V, T_panel, taup, s.need_T);
+        }
+    }
+
+    void broadcast_panel(const QrPanelStep& s)
+    {
+        if (!s.broadcast_vt) return;
+        // V and T travel together (contiguous in VT); uniform count on every rank of the row.
+        commBcast<Backend>(handle_, CommScope::Row, V_slot(),
+                           static_cast<std::size_t>(s.ldv) * s.jb
+                             + static_cast<std::size_t>(s.jb) * s.jb,
+                           s.owner_col);
+    }
+
+    void export_panel_factors(const QrPanelStep& s)
+    {
+        T* const V = V_slot();
+        T* const T_panel = T_slot(s);
+        if (ws_.tout != nullptr) {
+            DDLA_CHECK(ddlaMemset(handle_, ws_.tout, 0,
+                                  static_cast<std::size_t>(ws_.ld_tout) * ws_.ld_tout * sizeof(T)));
+            if constexpr (Backend == DdlaBackend::CPU) {
+                geam<Backend, T>(handle_, 'C', 'N', s.jb, s.jb,
+                                 T(1), T_panel, s.jb, T(0), nullptr, s.jb,
+                                 ws_.tout, ws_.ld_tout);
+            } else {
+    #if DDLA_HAS_GPU
+                // Vendor GEAM changes signed zeros/nonfinite complex components;
+                // T^H is an exact copy, so retain the existing GPU primitive.
+                detail::qr_adjoint_T<T>(handle_, ws_.tout, ws_.ld_tout, T_panel, s.jb);
+    #endif
+            }
+        }
+        if (vmr_ != nullptr && s.local_rows > 0 && s.jb > 0) {
+            DDLA_CHECK(ddlaMemcpy2D(handle_, vmr_ + static_cast<std::size_t>(s.panel.j_lo - plan_.ja) * ld_vmr_,
+                                    static_cast<std::size_t>(ld_vmr_) * sizeof(T), V,
+                                    static_cast<std::size_t>(s.ldv) * sizeof(T),
+                                    static_cast<std::size_t>(s.local_rows) * sizeof(T),
+                                    static_cast<std::size_t>(s.jb)));
+        }
+    }
+
+    void update_trailing_matrix(const QrPanelStep& s)
+    {
+        if (!s.has_trailing || s.trailing_cols <= 0) return;
+        T* block = A_;
+        if (s.local_rows > 0) {
+            block += static_cast<std::size_t>(s.local_row)
+                   + static_cast<std::size_t>(s.trailing_col0) * descA_[DDLA_LLD_];
+        }
+        const char trans = std::is_same<T, typename real_type<T>::type>::value ? 'T' : 'C';
+        detail::punmtr_run<Backend, T>(handle_, 'L', plan_.uplo, trans,
+                                       s.local_rows, s.trailing_cols, s.jb,
+                                       s.ldv, s.jb, descA_[DDLA_LLD_], s.jb,
+                                       plan_.nprows > 1, V_slot(), T_slot(s), block,
+                                       ws_.W, ws_.Wp);
+    }
+};
 
 } // namespace
 
-// ---- the loop: panel -> share -> update ----------------------------------------
+// ---- the loop: panel -> share -> export -> update -------------------------------
 // Every grid, a 1x1 grid included.  One [V | T] slot, one stream, one larfb per panel (on a
 // multi-rank grid the update's Col allreduce must not be split).  The buffers are carved in
 // the order qr_block_workspace_size counts them.
@@ -311,109 +483,18 @@ T* qr_block_run(const DdlaHandle_t& handle, T* A, const int* descA, const QrPlan
                 void* backend_work, std::size_t backend_bytes,
                 void* host_work, std::size_t host_bytes)
 {
-    using rt = typename real_type<T>::type;
     if (p.jr_lo == p.jr_hi) return nullptr;
-    const std::size_t jb = static_cast<std::size_t>(p.nbws);
-    QrWorkspace<T> ws;
-    char* const base = static_cast<char*>(backend_work);
-    char* w = base;
-    ws.Wg = detail::take<T>(w, qr_window_elems(p, inplace));
-    ws.S = detail::take<T>(w, qr_window_elems(p, inplace));
-    T* const VT = detail::take<T>(w, qr_slot_elems(p));
-    ws.tau = detail::take<T>(w, qr_tau_elems(p, tau_by_block));
-    if (inplace) {
-        ws.VV = detail::take<T>(w, jb * jb);
-        ws.rec = detail::take<rt>(w, qr_record_elems<T>(p));
-        ws.w = detail::take<T>(w, jb);
-        ws.VVr = detail::take<T>(w, jb * jb);
-        ws.recr = detail::take<rt>(w, qr_record_elems<T>(p));
-        ws.wr = detail::take<T>(w, jb);
-    }
-    // The rest: the root's geqrf / larft scratch, and the update's W | Wp from the same start.
-    ws.lib = w;
-    ws.lib_bytes = backend_bytes - static_cast<std::size_t>(w - base);
-    ws.W = detail::take<T>(w, qr_update_elems(p));
-    ws.Wp = detail::take<T>(w, qr_update_elems(p));
-    assert(static_cast<std::size_t>(w - base) <= backend_bytes);
-
-    char* const hbase = static_cast<char*>(host_work);
-    char* hw = hbase;
-    if (inplace) {
-        ws.rec_h = detail::take<rt>(hw, qr_record_elems<T>(p));
-        ws.tau_h = detail::take<T>(hw, jb);
-        ws.vv_h = detail::take<T>(hw, jb * jb);
-        ws.t_h = detail::take<T>(hw, jb * jb);
-    } else {
-        ws.blocks = detail::take<matrix_impl::Block<T>>(hw, static_cast<std::size_t>(handle->nprocs - 1));
-        ws.blocks_bytes = host_bytes;
-    }
-    assert(static_cast<std::size_t>(hw - hbase) <= host_bytes);
-    ws.tout = tout;
-    ws.ld_tout = ld_tout;
-
+    DistributedQr<Backend, T> qr(handle, A, descA, p, bcast_all, tau_by_block, inplace,
+                                 vmr, ld_vmr, tout, ld_tout,
+                                 backend_work, backend_bytes, host_work, host_bytes);
     qr_for_each_panel(p, [&](const QrPanel& q) {
-        const int jb = q.j_hi - q.j_lo;
-        // One block column per panel: the owner process column below is then the owner of
-        // EVERY column of the panel, and its columns are contiguous locally.
-        assert(q.j_lo / p.nb == (q.j_hi - 1) / p.nb);
-        const int pc = indxg2p(q.j_lo, p.nb, p.csrc, p.npcols);
-        const int lc0 = indxg2l(q.j_lo, p.nb, p.npcols);
-        const int lr0 = num_loc(q.g0, p.mb, p.myprow, p.rsrc, p.nprows);
-        const int lrp = num_loc(q.g0 + q.m_w, p.mb, p.myprow, p.rsrc, p.nprows) - lr0;
-        const int ldv = std::max(1, lrp);
-        T* const V = VT;
-        T* const T_panel = V + static_cast<std::size_t>(ldv) * jb;
-        T* const taup = ws.tau + (tau_by_block ? q.j_lo - p.ja : lc0);
-        const bool trailing = qr_has_trailing(p, q);   // global: all ranks agree
-        // T is consumed by the trailing larfb, by the Row bcast (npcols > 1), by the peers
-        // (they take tau from diag(T), so nprows > 1) and by the stage-1 T^H hook (tout); a
-        // panel where none of these applies (a 1x1 grid's last panel) skips the T build.
-        const bool need_T = trailing || p.nprows > 1 || p.npcols > 1 || ws.tout != nullptr;
-        if (p.mypcol == pc) {
-            if (inplace)
-                qr_panel_distributed<Backend, T>(handle, A, descA, ws, p.uplo, q.g0, q.m_w, jb, lc0, lr0, lrp,
-                                                 ldv, V, T_panel, taup, need_T);
-            else
-                qr_panel_gathered<Backend, T>(handle, A, descA, ws, p.uplo, q.g0, q.m_w, jb, q.j_lo, lc0, lr0, lrp,
-                                              ldv, V, T_panel, taup, need_T);
-        }
-        const bool bc = p.npcols > 1 && (trailing || bcast_all);
-        if (bc) {
-            // V and T travel together (contiguous in the slot); the count is
-            // uniform on every rank of the row communicator (same myprow).
-            commBcast<Backend>(handle, CommScope::Row, V,
-                               static_cast<std::size_t>(ldv) * jb
-                                 + static_cast<std::size_t>(jb) * jb, pc);
-        }
-        if (ws.tout != nullptr) {
-            DDLA_CHECK(ddlaMemset(handle, ws.tout, 0,
-                                  static_cast<std::size_t>(ws.ld_tout) * ws.ld_tout * sizeof(T)));
-            if constexpr (Backend == DdlaBackend::CPU) {
-                geam<Backend, T>(handle, 'C', 'N', jb, jb,
-                                 T(1), T_panel, jb, T(0), nullptr, jb,
-                                 ws.tout, ws.ld_tout);
-            } else {
-    #if DDLA_HAS_GPU
-                // Vendor GEAM changes signed zeros/nonfinite complex components;
-                // T^H is an exact copy, so retain the existing GPU primitive.
-                detail::qr_adjoint_T<T>(handle, ws.tout, ws.ld_tout, T_panel, jb);
-    #endif
-            }
-        }
-        if (vmr != nullptr && lrp > 0 && jb > 0)
-            DDLA_CHECK(ddlaMemcpy2D(handle, vmr + static_cast<std::size_t>(q.j_lo - p.ja) * ld_vmr,
-                                    static_cast<std::size_t>(ld_vmr) * sizeof(T), V,
-                                    static_cast<std::size_t>(ldv) * sizeof(T),
-                                    static_cast<std::size_t>(lrp) * sizeof(T), static_cast<std::size_t>(jb)));
-        int lct = 0, nct = 0;
-        if (qr_block_trailing(p, q, lct, nct)) {                        // 3) BLAS-3 update
-            T* block = A;
-            if (lrp > 0) block += static_cast<std::size_t>(lr0) + static_cast<std::size_t>(lct) * descA[DDLA_LLD_];
-
-            detail::punmtr_run<Backend,T>(handle,'L',p.uplo,(std::is_same<T, typename real_type<T>::type>::value ? 'T' : 'C'),lrp,nct,jb,ldv,jb,descA[DDLA_LLD_],jb,('L'=='L'?handle->nprows_:handle->npcols_)>1, V, T_panel, block, ws.W, ws.Wp);
-        }
+        const QrPanelStep step = qr.step_at(q);
+        qr.factor_panel(step);
+        qr.broadcast_panel(step);
+        qr.export_panel_factors(step);
+        qr.update_trailing_matrix(step);
     });
-    return ws.tau;
+    return qr.taus();
 }
 
 #define INSTANTIATE_QR_SETUP(TYPE)                                                    \
@@ -554,19 +635,13 @@ void factorize(
     const bool inplace = qr_impl::pgeqrf_check<Backend>(handle, uplo, m, n, descA, tau);
     if (m == 0 || n == 0) return;
     std::size_t backend_bytes = 0, host_bytes = 0;
-    vector<char> backend_work(handle);
-    std::vector<char> host_work;
-    auto prepare = [&] {
-        qr_impl::pgeqrf_workspace_size<T>(handle, uplo, inplace, m, n, A, descA, tau, &backend_bytes, &host_bytes);
-        backend_work.resize(backend_bytes);
-        host_work.resize(host_bytes);
-    };
-    if (handle->nprocs > 1)
-        detail::agree_local(handle, "pgeqrf workspace preparation", prepare);
-    else
-        prepare();
+    qr_impl::QrDriverWorkspace ws(handle, "pgeqrf workspace preparation", [&](std::size_t* b_bytes, std::size_t* h_bytes) {
+        qr_impl::pgeqrf_workspace_size<T>(handle, uplo, inplace, m, n, A, descA, tau, b_bytes, h_bytes);
+        backend_bytes = *b_bytes;
+        host_bytes = *h_bytes;
+    });
     qr_impl::pgeqrf_run<Backend, T>(handle, uplo, inplace, m, n, A, descA, tau,
-                                    backend_work.data(), backend_bytes, host_work.data(), host_bytes);
+                                    ws.backend.data(), backend_bytes, ws.host.data(), host_bytes);
 }
 
 } // namespace

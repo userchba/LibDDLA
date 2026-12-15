@@ -44,7 +44,7 @@ $$
 
 这三步把面板外的更新写成矩阵乘法和小三角矩阵乘法。逐列分解的依赖依然留在面板内部。
 
-分布式面板由对应进程列的多个进程持有。默认 $\texttt{gather}$ 路径在拥有该面板的进程列内汇集到一个 rank，分解后散回；$\texttt{inplace}$ 路径由这个进程列协作生成反射。向同一进程行上的其它进程广播 $V,T$ 后，各进程计算自己持有的 $V^HC$ 部分和，再沿进程列归约。见 [面板分解](../../src/QR/pgeqr2_panel.cpp) 和 [分解驱动](../../src/QR/pgeqrf.cpp)。
+分布式面板由对应进程列的多个进程持有。默认 $\texttt{gather}$ 路径由 `GatheredQrPanel` 在拥有该面板的进程列内汇集到一个 rank，分解并构造 $T$ 后散回并广播 $T$；$\texttt{inplace}$ 路径由 `InplaceQrPanel` 在这个进程列上逐列生成反射、更新同面板其余列并归约 $V^H V$。外层的 `DistributedQr` 将每个面板写成面板分解、行广播 $[V\mid T]$、导出面板因子和更新余矩阵四个连续阶段；在广播 $V,T$ 后，各进程计算自己持有的 $V^HC$ 部分和并沿进程列归约。见 [面板分解](../../src/QR/pgeqr2_panel.cpp) 和 [分解驱动](../../src/QR/pgeqrf.cpp)。
 
 ## 从同一反射得到 QL、LQ 和 RQ
 
@@ -53,11 +53,11 @@ $$
 - **LQ** 对 $A^H$ 做 QR。$A^H=\widehat Q\widehat R$ 给出 $A=\widehat R^H\widehat Q^H$，取 $L=\widehat R^H$，$Q=\widehat Q^H$。
 - **RQ** 对 $A^H$ 做 QL。$A^H=\widehat Q\widehat L$ 给出 $A=\widehat L^H\widehat Q^H$，取 $R=\widehat L^H$，$Q=\widehat Q^H$。
 
-后两者的分布式实现沿转置后的布局复用分解。见 [QR 和 QL](../../src/QR/pgeqrf.cpp) 与 [LQ 和 RQ](../../src/QR/pgelqf.cpp)。
+后两者的分布式实现（`DistributedRowFactorization`）通过共轭转置输入、`TransposedGrid` 下的分块 QR/QL，以及共轭转置输出三个连续阶段复用分块分解。见 [QR 和 QL](../../src/QR/pgeqrf.cpp) 与 [LQ 和 RQ](../../src/QR/pgelqf.cpp)。
 
 ## 应用 Q、生成 Q 与求解最小二乘
 
-给定存下来的反射，PORMQR 按应用的方向使用它们。比如 $Q^HC=H_k^H\cdots H_1^HC$，从计算次序看最先作用的是 $H_1^H$。PORGQR 从单位矩阵的所需列出发生成相应的 $Q$，也涵盖复数例程 UNGQR 的语义。见 [应用和生成 Q 的实现](../../src/QR/ormqr.cpp)。
+给定存下来的反射，`ReflectorApplication` 在 `PORMQR` / `PORGQR` 中按应用方向打包或汇总面板反射、构造块因子 $T$、提取局部视图并施加到目标矩阵（单进程 `ORMQR` / `ORGQR` 直接调用本地 LAPACK 与 GPU solver）。比如 $Q^HC=H_k^H\cdots H_1^H C$，从计算次序看最先作用的是 $H_1^H$。`PORGQR` 从单位矩阵的所需列出发生成相应的 $Q$，也涵盖复数例程 `UNGQR` 的语义。见 [本地应用与生成](../../src/QR/ormqr.cpp) 和 [分布式应用与生成](../../src/QR/pormqr.cpp)。
 
 对于 $m\ge n$ 且满列秩的 $A$，写成 $Q^HA=\begin{bmatrix}R\\0\end{bmatrix}$。把相同的反射施加到右端 $B$，令 $Q^HB=\begin{bmatrix}B_1\\B_2\end{bmatrix}$，则
 
@@ -65,4 +65,4 @@ $$
 \|AX-B\|_F^2=\|RX-B_1\|_F^2+\|B_2\|_F^2.
 $$
 
-所以 PGEQRS 先做 $B\leftarrow Q^HB$，再对前 $n$ 行求解 $RX=B_1$。余下行对应变换后的残差分量。见 [PGEQRS](../../src/QR/pgeqrs.cpp)。
+所以 `DistributedLeastSquares` 在 `PGEQRS` 中先做 $B\leftarrow Q^HB$（正交左乘共轭转置），再对前 $n$ 行求解 $RX=B_1$（上三角求解）。余下行对应变换后的残差分量。见 [PGEQRS](../../src/QR/pgeqrs.cpp)。
