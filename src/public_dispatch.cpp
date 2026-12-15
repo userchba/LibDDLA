@@ -2066,6 +2066,21 @@ template void pheevd_target<std::complex<float>>(const DdlaHandle_t& handle, cha
 template void pheevd_target<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, typename real_type<std::complex<double>>::type target, std::complex<double>* A, const int* descA, typename real_type<std::complex<double>>::type* w, std::complex<double>* Z, const int* descZ, int& info);
 
 template <typename T>
+void pheevd_krylov(const DdlaHandle_t& handle, char uplo, int n, int nev, const char* which, int ncv, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, double tolerance, int max_iterations, int& info, typename real_type<T>::type target, int* iterations, int* converged)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return pheevd_krylov<DdlaBackend::GPU, T>(handle, uplo, n, nev, which, ncv, A, descA, w, Z, descZ, tolerance, max_iterations, info, target, iterations, converged);
+#endif
+    return pheevd_krylov<DdlaBackend::CPU, T>(handle, uplo, n, nev, which, ncv, A, descA, w, Z, descZ, tolerance, max_iterations, info, target, iterations, converged);
+}
+
+template void pheevd_krylov<float>(const DdlaHandle_t& handle, char uplo, int n, int nev, const char* which, int ncv, float* A, const int* descA, typename real_type<float>::type* w, float* Z, const int* descZ, double tolerance, int max_iterations, int& info, typename real_type<float>::type target, int* iterations, int* converged);
+template void pheevd_krylov<double>(const DdlaHandle_t& handle, char uplo, int n, int nev, const char* which, int ncv, double* A, const int* descA, typename real_type<double>::type* w, double* Z, const int* descZ, double tolerance, int max_iterations, int& info, typename real_type<double>::type target, int* iterations, int* converged);
+template void pheevd_krylov<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, int nev, const char* which, int ncv, std::complex<float>* A, const int* descA, typename real_type<std::complex<float>>::type* w, std::complex<float>* Z, const int* descZ, double tolerance, int max_iterations, int& info, typename real_type<std::complex<float>>::type target, int* iterations, int* converged);
+template void pheevd_krylov<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, int nev, const char* which, int ncv, std::complex<double>* A, const int* descA, typename real_type<std::complex<double>>::type* w, std::complex<double>* Z, const int* descZ, double tolerance, int max_iterations, int& info, typename real_type<std::complex<double>>::type target, int* iterations, int* converged);
+
+template <typename T>
 void pheevd_uplo(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* A, const int* descA, typename real_type<T>::type* w, T* Z, const int* descZ, int& info)
 {
 #if DDLA_HAS_GPU

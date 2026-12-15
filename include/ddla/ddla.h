@@ -3026,6 +3026,39 @@ void pheevd_target(const DdlaHandle_t& handle, char jobz, char uplo, int n, int 
     typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
 
 /**
+ * @brief Thick-restarted Hermitian Krylov-Schur for a few distributed eigenpairs.
+ *
+ * which is "LA" (largest algebraic), "SA" (smallest algebraic), "LM"
+ * (largest magnitude), or "TM" (nearest to target by shift-and-invert).
+ * Only TM factors a shifted matrix. It uses pivoted distributed LU and
+ * reuses the factors. A singular shift returns info=4. Use pheevd_target
+ * when the shift may coincide with an eigenvalue.
+ *
+ * For nev>0 require nev < ncv <= n, or nev=ncv=n for a full space.
+ * ncv is the maximum basis dimension. max_iterations >= 1 counts complete
+ * expansion/projection cycles. tolerance must be positive and finite.
+ * Optional host counters report completed cycles and converged pairs.
+ * On info=0 or 1, w holds nev ascending values on every host, with matching
+ * columns in the leading n-by-nev block of Z. The residual test uses
+ * ||Ax-wx||_2 <= tolerance (||A||_inf + |w|) ||x||_2 on the original problem.
+ * Selection assumes adequate starting overlap. A small residual alone does
+ * not certify the global spectral index. Equal selection scores favor the
+ * lower algebraic value. nev=0 ignores matrix data and outputs.
+ *
+ * Read UPLO of A with square source-zero blocks. A is destroyed by scaling
+ * and Hermitian completion. Z may use any valid 2D block-cyclic layout.
+ * A, w and Z must be disjoint. Invalid arguments throw collectively.
+ * info=0 means convergence, 1 iteration limit, 2 numerical breakdown,
+ * 3 nonfinite input, 4 singular shift, 5 projected solve failure, 6 scaling
+ * or representability failure. Only 0 and 1 promise eigenpair outputs.
+ */
+template <typename T>
+void pheevd_krylov(const DdlaHandle_t& handle, char uplo, int n, int nev,
+    const char* which, int ncv, T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, double tolerance, int max_iterations, int& info,
+    typename real_type<T>::type target = 0, int* iterations = nullptr, int* converged = nullptr);
+
+/**
  * @brief Hermitian eigensolvers that access only the UPLO triangle of A.
  *
  * Use 'U' for the upper triangle or 'L' for the lower triangle in ordinary

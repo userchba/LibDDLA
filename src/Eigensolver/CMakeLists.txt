@@ -21,6 +21,7 @@ target_sources(ddla_lib PRIVATE
     pherm_complete.cpp
     hermBatched.cpp
     chebyshev.cpp
+    krylov.cpp
 )
 
 # Selected inverse iteration operates on host scratch even for GPU matrices.
@@ -35,14 +36,14 @@ if(DDLA_USE_CUDA)
     target_sources(ddla_lib PRIVATE hermBatched_kernels.cpp heevdBatched_kernels.cpp stedcBatched_kernels.cpp)
     set_source_files_properties(
         pvector_redist.cpp pstedc_run.cpp stedc.cpp pheevd.cpp
-        heevd.cpp hegvd.cpp phegvd.cpp phegst.cpp syevd.cpp pheevd_adapter.cpp pherm_complete.cpp chebyshev.cpp hermBatched_kernels.cpp heevdBatched_kernels.cpp stedcBatched_kernels.cpp
+        heevd.cpp hegvd.cpp phegvd.cpp phegst.cpp syevd.cpp pheevd_adapter.cpp pherm_complete.cpp chebyshev.cpp krylov.cpp hermBatched_kernels.cpp heevdBatched_kernels.cpp stedcBatched_kernels.cpp
         TARGET_DIRECTORY ddla_lib PROPERTIES LANGUAGE CUDA)
 endif()
 if(DDLA_USE_HIP)
     target_sources(ddla_lib PRIVATE hermBatched_kernels.cpp heevdBatched_kernels.cpp stedcBatched_kernels.cpp)
     set_source_files_properties(
         pvector_redist.cpp pstedc_run.cpp stedc.cpp pheevd.cpp
-        heevd.cpp hegvd.cpp phegvd.cpp phegst.cpp syevd.cpp pheevd_adapter.cpp pherm_complete.cpp chebyshev.cpp hermBatched_kernels.cpp heevdBatched_kernels.cpp stedcBatched_kernels.cpp
+        heevd.cpp hegvd.cpp phegvd.cpp phegst.cpp syevd.cpp pheevd_adapter.cpp pherm_complete.cpp chebyshev.cpp krylov.cpp hermBatched_kernels.cpp heevdBatched_kernels.cpp stedcBatched_kernels.cpp
         TARGET_DIRECTORY ddla_lib PROPERTIES LANGUAGE HIP)
 endif()
 
