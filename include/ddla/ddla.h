@@ -3006,6 +3006,26 @@ void pheevd_one_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, i
     T* Z, const int* descZ, int& info);
 
 /**
+ * @brief Find the nev eigenvalues nearest a real target and optionally their vectors.
+ *
+ * Collective standard symmetric/Hermitian problem. All ranks supply the same
+ * finite target and 0 <= nev <= n. On success info is zero and w holds only
+ * nev ascending eigenvalues on each host. Equal computed distances prefer the
+ * smaller eigenvalue. JOBZ='V' writes the corresponding n by nev distributed
+ * columns of Z. JOBZ='N' ignores Z and descZ. For nev=0 no data is accessed.
+ * Use pheevd_one_stage's A/Z descriptor and overwrite rules. Keep w disjoint
+ * from A and Z. Invalid arguments and numerical failures throw collectively.
+ *
+ * Uses distributed one-stage reduction, host tridiagonal bisection and, for
+ * vectors, selected inverse iteration and distributed back-transformation.
+ * Ignores DDLA_EIGEN_METHOD and DDLA_EIG_TRIDIAGONAL.
+ */
+template <typename T>
+void pheevd_target(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    typename real_type<T>::type target, T* A, const int* descA,
+    typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
+
+/**
  * @brief Hermitian eigensolvers that access only the UPLO triangle of A.
  *
  * Use 'U' for the upper triangle or 'L' for the lower triangle in ordinary
