@@ -27,6 +27,7 @@ target_sources(ddla_lib PRIVATE
     trmm.cpp
     trtrm.cpp
     gemmBatched.cpp
+    trsmBatched.cpp
     scal.cpp
     rscl.cpp
     scalBatched.cpp
@@ -57,7 +58,7 @@ unset(_ddla_blas2_routines)
 # BLAS/geam.cpp (the OpenMP CPU arm of ddla::geam) and BLAS/gemmBatched.cpp (its CPU arm runs one BLAS gemm per OpenMP thread) are plain host C++
 # rounded with -ffp-contract=off, like the eigensolver host kernels
 # (src/CMakeLists.txt computes ${_ddla_cpu_kernel_opts}).
-set_source_files_properties(geam.cpp gemmBatched.cpp level2/gemvBatched_run.cpp
+set_source_files_properties(geam.cpp gemmBatched.cpp trsmBatched.cpp level2/gemvBatched_run.cpp
     level2/gemvStridedBatched_run.cpp TARGET_DIRECTORY ddla_lib
     PROPERTIES COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
 

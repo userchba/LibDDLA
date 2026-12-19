@@ -222,6 +222,9 @@ template <DdlaBackend Backend, typename T>
 void trsm(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const T& alpha, T* A, int lda, T* B, int ldb);
 
 template <DdlaBackend Backend, typename T>
+void trsmBatched(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const T& alpha, const T* const Aarray[], int lda, T* const Barray[], int ldb, int batchCount);
+
+template <DdlaBackend Backend, typename T>
 void syrk(const DdlaHandle_t& handle, char uplo, char trans, int n, int k, const T& alpha, const T* A, int lda, const T& beta, T* C, int ldc);
 
 template <DdlaBackend Backend, typename T>
@@ -324,6 +327,9 @@ template <DdlaBackend Backend, typename T>
 void potrf(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info);
 
 template <DdlaBackend Backend, typename T>
+void potrfBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int* infoArray, int batchCount);
+
+template <DdlaBackend Backend, typename T>
 void laswp(const DdlaHandle_t& handle, int n, T* A, int lda, int k1, int k2, const int* ipiv, int incx);
 
 template <DdlaBackend Backend, typename T>
@@ -355,6 +361,12 @@ void herm_complete(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda);
 
 template <DdlaBackend Backend, typename T>
 void syrm_complete(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda);
+
+template <DdlaBackend Backend, typename T>
+void hermBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount);
+
+template <DdlaBackend Backend, typename T>
+void syrmBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount);
 
 template <DdlaBackend Backend, typename T>
 void psyrm_complete(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA);

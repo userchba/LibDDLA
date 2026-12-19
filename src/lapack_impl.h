@@ -188,6 +188,33 @@ template <DdlaBackend B, class T>
 void heevd_allocate(const DdlaHandle_t&, char, char, int, T*, int,
                      typename real_type<T>::type*, int*);
 
+template <DdlaBackend Backend>
+char potrfBatched_check(
+    const DdlaHandle_t& handle, char uplo, int n,
+    const void* const* Aarray, int lda, const int* infoArray,
+    int batchCount, std::size_t elem_bytes);
+
+template <typename T>
+void potrfBatched_workspace_size(
+    const DdlaHandle_t& handle, char uplo, int n,
+    T* const Aarray[], int lda, int batchCount, std::size_t* backend_bytes);
+
+template <DdlaBackend Backend, typename T>
+void potrfBatched_run(
+    const DdlaHandle_t& handle, char uplo, int n,
+    T* const Aarray[], int lda, int* infoArray, int batchCount,
+    void* backend_work, std::size_t backend_bytes);
+
+template <DdlaBackend Backend, typename T>
+char hermBatched_check(
+    const DdlaHandle_t& handle, char uplo, int n,
+    T* const Aarray[], int lda, int batchCount, bool hermitian);
+
+template <DdlaBackend Backend, typename T>
+void hermBatched_run(
+    const DdlaHandle_t& handle, char uplo, int n,
+    T* const Aarray[], int lda, int batchCount, bool hermitian);
+
 }} // namespace ddla::lapack_impl
 
 #endif // DDLA_LAPACK_IMPL_H

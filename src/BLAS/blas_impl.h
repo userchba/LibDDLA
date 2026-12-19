@@ -394,6 +394,25 @@ void trsm_run(
     T* B, int ldb);
 
 template <DdlaBackend Backend, typename T>
+void trsmBatched_check(
+    const DdlaHandle_t& handle,
+    char side, char uplo, char trans, char diag,
+    int m, int n,
+    const T& alpha,
+    const T* const Aarray[], int lda,
+    T* const Barray[], int ldb,
+    int batchCount);
+template <DdlaBackend Backend, typename T>
+void trsmBatched_run(
+    const DdlaHandle_t& handle,
+    char side, char uplo, char trans, char diag,
+    int m, int n,
+    const T& alpha,
+    const T* const Aarray[], int lda,
+    T* const Barray[], int ldb,
+    int batchCount);
+
+template <DdlaBackend Backend, typename T>
 void trmm_check(
     const DdlaHandle_t& handle,
     char side, char uplo, char trans, char diag,
