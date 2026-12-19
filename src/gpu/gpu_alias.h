@@ -316,6 +316,23 @@ constexpr auto gpucclSum = ncclSum;
 #define gpusolverZgebrd DDLA_GPU_SOLVER(Zgebrd)
 #define gpusolverZgebrd_bufferSize DDLA_GPU_SOLVER(Zgebrd_bufferSize)
 
+#define gpusolverSormqr_bufferSize DDLA_GPU_SOLVER(Sormqr_bufferSize)
+#define gpusolverDormqr_bufferSize DDLA_GPU_SOLVER(Dormqr_bufferSize)
+#define gpusolverCunmqr_bufferSize DDLA_GPU_SOLVER(Cunmqr_bufferSize)
+#define gpusolverZunmqr_bufferSize DDLA_GPU_SOLVER(Zunmqr_bufferSize)
+#define gpusolverSormqr DDLA_GPU_SOLVER(Sormqr)
+#define gpusolverDormqr DDLA_GPU_SOLVER(Dormqr)
+#define gpusolverCunmqr DDLA_GPU_SOLVER(Cunmqr)
+#define gpusolverZunmqr DDLA_GPU_SOLVER(Zunmqr)
+#define gpusolverSorgqr_bufferSize DDLA_GPU_SOLVER(Sorgqr_bufferSize)
+#define gpusolverDorgqr_bufferSize DDLA_GPU_SOLVER(Dorgqr_bufferSize)
+#define gpusolverCungqr_bufferSize DDLA_GPU_SOLVER(Cungqr_bufferSize)
+#define gpusolverZungqr_bufferSize DDLA_GPU_SOLVER(Zungqr_bufferSize)
+#define gpusolverSorgqr DDLA_GPU_SOLVER(Sorgqr)
+#define gpusolverDorgqr DDLA_GPU_SOLVER(Dorgqr)
+#define gpusolverCungqr DDLA_GPU_SOLVER(Cungqr)
+#define gpusolverZungqr DDLA_GPU_SOLVER(Zungqr)
+
 // rand
 #define gpurandCreateGenerator DDLA_GPU_RAND(CreateGenerator)
 #define gpurandDestroyGenerator DDLA_GPU_RAND(DestroyGenerator)

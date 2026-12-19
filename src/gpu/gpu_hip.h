@@ -62,6 +62,33 @@ inline gpusolverFillMode_t gpusolverFillMode(gpublasFillMode_t uplo)
     throw std::runtime_error("gpusolverFillMode: invalid fill mode");
 }
 
+using gpusolverSideMode_t = hipsolverSideMode_t;
+constexpr auto GPUSOLVER_SIDE_LEFT = HIPSOLVER_SIDE_LEFT;
+constexpr auto GPUSOLVER_SIDE_RIGHT = HIPSOLVER_SIDE_RIGHT;
+inline gpusolverSideMode_t gpusolverSideMode(gpublasSideMode_t side)
+{
+    if (side == GPUBLAS_SIDE_LEFT)
+        return GPUSOLVER_SIDE_LEFT;
+    if (side == GPUBLAS_SIDE_RIGHT)
+        return GPUSOLVER_SIDE_RIGHT;
+    throw std::runtime_error("gpusolverSideMode: invalid side mode");
+}
+
+using gpusolverOperation_t = hipsolverOperation_t;
+constexpr auto GPUSOLVER_OP_N = HIPSOLVER_OP_N;
+constexpr auto GPUSOLVER_OP_T = HIPSOLVER_OP_T;
+constexpr auto GPUSOLVER_OP_C = HIPSOLVER_OP_C;
+inline gpusolverOperation_t gpusolverOperation(gpublasOperation_t op)
+{
+    if (op == GPUBLAS_OP_N)
+        return GPUSOLVER_OP_N;
+    if (op == GPUBLAS_OP_T)
+        return GPUSOLVER_OP_T;
+    if (op == GPUBLAS_OP_C)
+        return GPUSOLVER_OP_C;
+    throw std::runtime_error("gpusolverOperation: invalid operation");
+}
+
 } // namespace ddla
 
 // ---- functions (global macros) ------------------------------------------------------------

@@ -45,92 +45,122 @@ void qr_tau_from_T(const DdlaHandle_t& handle, T* taup, const T* T_panel, int jb
     DDLA_CHECK(ddlaMemcpy2D(handle, taup, sizeof(T), T_panel, static_cast<std::size_t>(jb + 1) * sizeof(T),
                             sizeof(T), jb));
 }
+
+// Geometry and buffers of the gathered panel on the owning process column:
+//   gather_window -> factor_window_on_root -> scatter_rows_and_broadcast_T -> build_explicit_V_and_tau.
+template <typename T>
+struct GatheredPanelGeometry {
+    const char uplo;
+    const bool ql;
+    const int g0, m_w, jb, j0, lc0, lr0, lrp, ldv;
+    const int mb, rsrc, lld, nprows, myprow;
+    const int root_row, col_owner, root_rank;
+    const bool is_root;
+    T* const W;
+    const int ldw;
+    T* const packed;
+    const std::size_t packed_bytes;
+
+    GatheredPanelGeometry(const DdlaHandle_t& handle, T* A, const int* descA, QrWorkspace<T>& ws,
+                          char uplo_in, int g0_in, int m_w_in, int jb_in, int j0_in,
+                          int lc0_in, int lr0_in, int lrp_in, int ldv_in, T* V)
+        : uplo(uplo_in), ql(uplo_in == 'L'),
+          g0(g0_in), m_w(m_w_in), jb(jb_in), j0(j0_in),
+          lc0(lc0_in), lr0(lr0_in), lrp(lrp_in), ldv(ldv_in),
+          mb(descA[DDLA_MB_]), rsrc(descA[DDLA_RSRC_]), lld(descA[DDLA_LLD_]),
+          nprows(handle->nprows_), myprow(handle->myprow_),
+          root_row(indxg2p(ql ? g0 + m_w - 1 : g0, mb, rsrc, nprows)),
+          col_owner(indxg2p(j0, descA[DDLA_NB_], descA[DDLA_CSRC_], handle->npcols_)),
+          root_rank(handle->rc_to_rank(root_row, col_owner)),
+          is_root(myprow == root_row),
+          // Single process row factors A in place; multi-row gathers into ws.Wg.
+          W(nprows == 1 ? A + static_cast<std::size_t>(lr0) + static_cast<std::size_t>(lc0) * lld : ws.Wg),
+          ldw(nprows == 1 ? lld : m_w),
+          // Root stages peers' blocks in S; peers pack into their V slot.
+          packed(is_root ? ws.S : V),
+          packed_bytes((is_root ? (nprows > 1 ? std::size_t(m_w) * jb : 0) : std::size_t(ldv) * jb) * sizeof(T))
+    {
+        assert(uplo == 'U' || uplo == 'L');
+        assert(!ql || g0 == 0);
+    }
+};
+
+template <DdlaBackend Backend, typename T>
+class GatheredQrPanel {
+    const DdlaHandle_t& handle_;
+    T* const A_;
+    const int* const descA_;
+    QrWorkspace<T>& ws_;
+    const GatheredPanelGeometry<T> g_;
+    T* const V_;
+    T* const T_panel_;
+    T* const taup_;
+    const bool need_T_;
+
+public:
+    GatheredQrPanel(const DdlaHandle_t& handle, T* A, const int* descA, QrWorkspace<T>& ws,
+                    char uplo, int g0, int m_w, int jb, int j0, int lc0, int lr0, int lrp, int ldv,
+                    T* V, T* T_panel, T* taup, bool need_T)
+        : handle_(handle), A_(A), descA_(descA), ws_(ws),
+          g_(handle, A, descA, ws, uplo, g0, m_w, jb, j0, lc0, lr0, lrp, ldv, V),
+          V_(V), T_panel_(T_panel), taup_(taup), need_T_(need_T)
+    {}
+
+    void gather_window()
+    {
+        matrix_impl::gather_run<Backend, T>(handle_, g_.m_w, g_.jb, A_, g_.g0 + 1, g_.j0 + 1, descA_,
+                                            g_.root_rank, g_.W, g_.ldw,
+                                            g_.packed, g_.packed_bytes, ws_.blocks, ws_.blocks_bytes);
+    }
+
+    void factor_window_on_root()
+    {
+        if (!g_.is_root) return;
+        lapack_impl::geqrf_run<Backend, T>(handle_, g_.uplo, g_.m_w, g_.jb, g_.W, g_.ldw,
+                                           taup_, ws_.lib, ws_.lib_bytes);
+        if (need_T_) {
+            lapack_impl::larft_run<Backend, T>(handle_, g_.ql ? 'B' : 'F', g_.m_w, g_.jb, g_.W, g_.ldw,
+                                               taup_, T_panel_, g_.jb, ws_.lib, ws_.lib_bytes);
+        }
+    }
+
+    void scatter_rows_and_broadcast_T()
+    {
+        if (g_.nprows <= 1) return;
+        if (g_.is_root) commGroupStart<Backend>(handle_);
+        matrix_impl::scatter_run<Backend, T>(handle_, g_.m_w, g_.jb, A_, g_.g0 + 1, g_.j0 + 1, descA_,
+                                             g_.root_rank, g_.W, g_.ldw, false,
+                                             g_.packed, g_.packed_bytes, ws_.blocks, ws_.blocks_bytes);
+        if (g_.is_root) commGroupEnd<Backend>(handle_);
+        commBcast<Backend>(handle_, CommScope::Col, T_panel_, std::size_t(g_.jb) * g_.jb, g_.root_row);
+        if (!g_.is_root && g_.lrp == 0)
+            DDLA_CHECK(ddlaMemset(handle_, V_, 0, std::size_t(g_.jb) * sizeof(T)));
+    }
+
+    void build_explicit_V_and_tau()
+    {
+        const bool from_window = g_.is_root;   // nprows == 1: the only rank is the root
+        detail::qr_build_v<Backend, T>(handle_, !from_window, g_.ql ? 1 : 0, V_, g_.ldv,
+            from_window ? g_.W : V_, from_window ? g_.ldw : g_.ldv, g_.lrp, g_.jb, g_.g0, g_.m_w,
+            g_.lr0, g_.mb, g_.myprow, g_.rsrc, g_.nprows);
+        // Non-root owner-column peers read tau from diag(T); root already has tau from geqrf.
+        if (!from_window) qr_tau_from_T<T>(handle_, taup_, T_panel_, g_.jb);
+    }
+};
+
 } // namespace
 
-// ---------------------------------------------------------------------------
-// qr_panel_gathered: the PANEL step of pgeqrf and spectral_impl::phe2hb_panel_run, BOTH factorizations --
-// factor the jb panel columns on the owner process column.  The window is the
-// block of rows [g0, g0 + m_w) of the panel columns, in natural order:
-//   uplo 'U' (QR, A = Q R): g0 = j0 (the panel's first column), m_w = m - j0;
-//            root = the process row owning global row g0;
-//   uplo 'L' (QL, A = Q L): g0 = 0, m_w = the window height (the reflector of the
-//            LAST panel column has its unit entry at row m_w - 1); root = the
-//            owner of window row m_w - 1.
-// On a single process row the root factors A itself (QR and QL alike); otherwise it gathers
-// the window rows of its peers into Wg.  The root then factors the whole window with the
-// single-process geqrf(uplo) on ws.lib (LAPACK ?geqrf / ?geqlf on the CPU, the vendor geqrf on
-// the GPU; geqrf.cpp), which leaves R / L and V in LAPACK storage and the taus at taup, and
-// builds T (the LARFT part: larft, 'F' for QR / 'B' for QL; larft.cpp: LAPACK ?larft on
-// the CPU, herk + the reflector_build_T kernel on the GPU), and scatters the final rows back and bcasts
-// T over the column (one Col bcast from the root: every rank takes the same matrix); every
-// owner-column rank ends with its explicit V window, T, and the jb taus at taup (QR and QL: the
-// root has them from geqrf, every peer takes them from diag(T)).  need_T == false skips the T
-// build.  The panel is ONE block column of the descriptor (jb <= nb, never crossing a block
-// boundary): the gather/scatter stays on the owner process column's Col communicator.
-// ---------------------------------------------------------------------------
 template <DdlaBackend Backend, typename T>
 void qr_panel_gathered(const DdlaHandle_t& handle, T* A, const int* descA, QrWorkspace<T>& ws, char uplo,
                        int g0, int m_w, int jb, int j0, int lc0, int lr0_, int lrp_, int ldv,
                        T* V, T* T_panel, T* taup, bool need_T)
 {
-    const int mb = descA[DDLA_MB_], rsrc = descA[DDLA_RSRC_], lld = descA[DDLA_LLD_];
-    const int nprows = handle->nprows_, myprow = handle->myprow_;
-    T* const Wg = ws.Wg;
-    T* const S = ws.S;
-    const bool ql = (uplo == 'L');
-    assert(uplo == 'U' || uplo == 'L');
-    assert(!ql || g0 == 0);
-    // One process row factors A itself (no gathered window); everything else goes through Wg.
-    const bool inplace = nprows == 1;
-    const int pr0 = indxg2p(ql ? g0 + m_w - 1 : g0, mb, rsrc, nprows);
-    T* const Apan = A + static_cast<std::size_t>(lr0_) + static_cast<std::size_t>(lc0) * lld;
-    T* const W = inplace ? Apan : Wg;
-    const int ldw = inplace ? lld : m_w;
-    const bool root = (myprow == pr0);
-    const int pc = indxg2p(j0, descA[DDLA_NB_], descA[DDLA_CSRC_], handle->npcols_);
-    const int root_rank = handle->rc_to_rank(pr0, pc);
-    // Packing: the root stages its peers' blocks in S, a peer packs its own block in its V slot.
-    T* const packed = root ? S : V;
-    const std::size_t packed_bytes = (root ? (nprows > 1 ? std::size_t(m_w) * jb : 0)
-                                           : std::size_t(ldv) * jb) * sizeof(T);
-    matrix_impl::gather_run<Backend, T>(handle, m_w, jb, A, g0+1, j0+1, descA, root_rank, W, ldw,
-                                        packed, packed_bytes, ws.blocks, ws.blocks_bytes);
-
-    // ---- factor the window on the root (every rank of a single-process-row grid): the library
-    // QR / QL, then T (larft writes the whole jb x jb block, the other triangle as zeros: T is
-    // shipped and transposed as a whole block, the stage-1 hook stores T^H).
-    if (root) {
-        lapack_impl::geqrf_run<Backend, T>(handle, uplo, m_w, jb, W, ldw, taup, ws.lib, ws.lib_bytes);
-        if (need_T)
-            lapack_impl::larft_run<Backend, T>(handle, ql ? 'B' : 'F', m_w, jb, W, ldw, taup, T_panel, jb,
-                                               ws.lib, ws.lib_bytes);
-    }
-
-    // The caller groups the scatter sends on root; peers complete the shared scatter
-    // receive before unpacking their local rows.  T is ONE matrix for the whole owner
-    // column -- every peer takes the same bytes (taus off its diagonal, then the driver
-    // row-broadcasts [V | T]) -- so a single Col bcast from the panel root replaces the
-    // root's per-peer send loop and the peers' matching receives.
-    if (nprows > 1) {
-        if (root) commGroupStart<Backend>(handle);
-        matrix_impl::scatter_run<Backend, T>(handle, m_w, jb, A, g0+1, j0+1, descA, root_rank, W, ldw, false,
-                                             packed, packed_bytes, ws.blocks, ws.blocks_bytes);
-        if (root) commGroupEnd<Backend>(handle);
-        commBcast<Backend>(handle, CommScope::Col, T_panel, std::size_t(jb)*jb, pr0);
-        if (!root && lrp_ == 0) DDLA_CHECK(ddlaMemset(handle, V, 0, std::size_t(jb)*sizeof(T)));
-    }
-
-    // ---- explicit V and tau on every owner-column rank.  The root (and
-    // every rank of a single-process-row grid) builds V straight from the
-    // window; peers with rows convert their received block in place.
-    const bool from_window = root;   // nprows == 1: the only rank is the root
-    detail::qr_build_v<Backend, T>(handle, !from_window, ql ? 1 : 0, V, ldv,
-        from_window ? W : V, from_window ? ldw : ldv, lrp_, jb, g0, m_w,
-        lr0_, mb, myprow, rsrc, nprows);
-    // Non-root owner-column ranks without rows keep the zeroed 1 x jb V slot from above.  The root
-    // wrote the taus (geqrf); EVERY peer takes them from T's diagonal -- the lrp == 0 ranks own tau
-    // slots too, and the root only wrote its own.
-    if (!from_window) qr_tau_from_T<T>(handle, taup, T_panel, jb);
+    GatheredQrPanel<Backend, T> panel(handle, A, descA, ws, uplo, g0, m_w, jb, j0,
+                                      lc0, lr0_, lrp_, ldv, V, T_panel, taup, need_T);
+    panel.gather_window();
+    panel.factor_window_on_root();
+    panel.scatter_rows_and_broadcast_T();
+    panel.build_explicit_V_and_tau();
 }
 
 // ---------------------------------------------------------------------------
@@ -179,187 +209,241 @@ void qr_panel_gathered(const DdlaHandle_t& handle, T* A, const int* descA, QrWor
 // ---------------------------------------------------------------------------
 // qr_panel_distributed: see the header comment of this file and pgeqrf_impl.h.
 // ---------------------------------------------------------------------------
+namespace {
+
+template <typename T>
+struct InplaceColumnGeometry {
+    int jj, anchor_row;
+    bool owns_anchor;
+    int local_anchor;
+    int s_lo, s_hi, x_lo, x_hi, ns, nx, nx_global;
+    T* Acol;
+    T* x;
+};
+
+// In-place Householder panel factorization on the owner process column:
+//   for each column jj:
+//     stage_anchor -> compute_reflector (Col norm record) -> scale_reflector_tail ->
+//     update_remaining_columns (gemv + Col allreduce + gerc) -> store_diagonal_beta
+//   then build_explicit_V_and_tau -> build_triangular_factor (herk V^H V + Col allreduce + T).
+template <DdlaBackend Backend, typename T>
+class InplaceQrPanel {
+    using rt = typename real_type<T>::type;
+    static constexpr bool CPLX = !std::is_same<rt, T>::value;
+    static constexpr int NR = CPLX ? 2 : 1;
+
+    const DdlaHandle_t& handle_;
+    T* const A_;
+    QrWorkspace<T>& ws_;
+    const bool ql_;
+    const char adj_;
+    const int g0_, m_w_, g_end_, jb_, lc0_, lr0_, lrp_, ldv_;
+    const int mb_, rsrc_, lld_, nprows_, myprow_, nrec_;
+    T* const V_;
+    T* const T_panel_;
+    T* const taup_;
+    const bool need_T_;
+    const rt safmin_r_;
+
+    int loc(int g) const { return num_loc(g, mb_, myprow_, rsrc_, nprows_); }
+
+    void norm_round(const T* x, int nx, bool use_dot) const
+    {
+        const rt zero2[2] = {rt(0), rt(0)};
+        rt* const slot = ws_.rec + 2 + NR * myprow_;
+        if (nx > 0) {
+            if (use_dot) blas_impl::dotc_run<Backend, T>(handle_, nx, x, 1, x, 1, reinterpret_cast<T*>(slot));
+            else blas_impl::nrm2_run<Backend, T>(handle_, nx, x, 1, slot);
+        } else {
+            DDLA_CHECK(ddlaMemcpy(handle_, slot, zero2, static_cast<std::size_t>(NR) * sizeof(rt)));
+        }
+        const rt* red = ws_.rec;
+        if (nprows_ > 1) {
+            commAllReduce<Backend>(handle_, CommScope::Col, ws_.rec, ws_.recr,
+                                   static_cast<std::size_t>(nrec_), cclSum);
+            red = ws_.recr;
+        }
+        DDLA_CHECK(ddlaMemcpy(handle_, ws_.rec_h, red, static_cast<std::size_t>(nrec_) * sizeof(rt)));
+        DDLA_CHECK(ddlaSynchronize(handle_));
+    }
+
+    rt column_norm(const T* x, int nx, int nx_global) const
+    {
+        norm_round(x, nx, true);
+        rt sumsq = rt(0);
+        for (int p = nprows_ - 1; p >= 0; --p) sumsq += ws_.rec_h[2 + NR * p];
+        if (sumsq >= safmin_r_ && sumsq <= rt(1) / safmin_r_) return std::sqrt(sumsq);
+        if (nx_global <= 0) return rt(0);
+        norm_round(x, nx, false);
+        rt xn = rt(0);
+        for (int p = nprows_ - 1; p >= 0; --p) xn = detail::qr_lapy2<rt>(xn, ws_.rec_h[2 + NR * p]);
+        return xn;
+    }
+
+public:
+    InplaceQrPanel(const DdlaHandle_t& handle, T* A, const int* descA, QrWorkspace<T>& ws,
+                   char uplo, int g0, int m_w, int jb, int lc0, int lr0, int lrp, int ldv,
+                   T* V, T* T_panel, T* taup, bool need_T)
+        : handle_(handle), A_(A), ws_(ws), ql_(uplo == 'L'),
+          adj_(CPLX ? 'C' : 'T'),
+          g0_(g0), m_w_(m_w), g_end_(g0 + m_w), jb_(jb), lc0_(lc0), lr0_(lr0), lrp_(lrp), ldv_(ldv),
+          mb_(descA[DDLA_MB_]), rsrc_(descA[DDLA_RSRC_]), lld_(descA[DDLA_LLD_]),
+          nprows_(handle->nprows_), myprow_(handle->myprow_), nrec_(2 + nprows_ * NR),
+          V_(V), T_panel_(T_panel), taup_(taup), need_T_(need_T),
+          safmin_r_(detail::qr_safmin<rt>())
+    {
+        assert(uplo == 'U' || uplo == 'L');
+        assert(!ql_ || g0_ == 0);
+        std::fill(ws_.tau_h, ws_.tau_h + jb_, T(0));
+        // Pad every record slot with -0.0 (exact additive identity under IEEE SUM allreduce).
+        std::fill(ws_.rec_h, ws_.rec_h + nrec_, -rt(0));
+        DDLA_CHECK(ddlaMemcpy(handle_, ws_.rec, ws_.rec_h, static_cast<std::size_t>(nrec_) * sizeof(rt)));
+    }
+
+    InplaceColumnGeometry<T> column_at(int step) const
+    {
+        const int jj = ql_ ? jb_ - 1 - step : step;
+        const int ga = ql_ ? g_end_ - jb_ + jj : g0_ + jj;
+        const bool mine = (indxg2p(ga, mb_, rsrc_, nprows_) == myprow_);
+        const int la = indxg2l(ga, mb_, nprows_);
+        const int s_lo = ql_ ? loc(g0_) : loc(ga);
+        const int s_hi = ql_ ? loc(ga + 1) : loc(g_end_);
+        const int x_lo = ql_ ? loc(g0_) : loc(ga + 1);
+        const int x_hi = ql_ ? loc(ga) : loc(g_end_);
+        T* const Acol = A_ + static_cast<std::size_t>(lc0_ + jj) * lld_;
+        return {jj, ga, mine, la, s_lo, s_hi, x_lo, x_hi,
+                s_hi - s_lo, x_hi - x_lo,
+                ql_ ? ga - g0_ : std::max(0, g_end_ - (ga + 1)),
+                Acol, Acol + x_lo};
+    }
+
+    void stage_anchor(const InplaceColumnGeometry<T>& c) const
+    {
+        const rt negz[2] = {-rt(0), -rt(0)};
+        if (c.owns_anchor) DDLA_CHECK(ddlaMemcpy(handle_, ws_.rec, c.Acol + c.local_anchor, sizeof(T)));
+        else DDLA_CHECK(ddlaMemcpy(handle_, ws_.rec, negz, static_cast<std::size_t>(NR) * sizeof(rt)));
+    }
+
+    detail::QrLarfg<rt, CPLX> compute_reflector(const InplaceColumnGeometry<T>& c, T& tau_v) const
+    {
+        rt xn = column_norm(c.x, c.nx, c.nx_global);
+        const rt ar = ws_.rec_h[0];
+        const rt ai = CPLX ? ws_.rec_h[1] : rt(0);
+        detail::QrLarfg<rt, CPLX> s;
+        detail::qr_larfg_from_norms<rt, CPLX>(ar, ai, xn, xn, s);
+        // Subnormal guard: rescale tiny x by power-of-two rsafmn so vendor norms do not flush to 0.
+        if ((!s.trivial && s.knt > 0)
+            || (s.trivial && std::max(std::fabs(ar), std::fabs(ai)) < s.safmin)) {
+            if (c.nx > 0) blas_impl::scal_run<Backend, T>(handle_, c.nx, T(s.rsafmn), c.x, 1);
+            const rt xns = column_norm(c.x, c.nx, c.nx_global);
+            xn = xns * s.safmin;
+            detail::qr_larfg_from_norms<rt, CPLX>(ar, ai, xn, xns, s);
+            if (!s.trivial && s.knt == 0 && c.nx > 0)
+                blas_impl::scal_run<Backend, T>(handle_, c.nx, T(s.safmin), c.x, 1);
+            assert(s.knt <= 1);
+        }
+        if constexpr (CPLX) tau_v = T(s.tau_r, s.tau_i);
+        else tau_v = T(s.tau_r);
+        ws_.tau_h[c.jj] = tau_v;
+        return s;
+    }
+
+    void scale_reflector_tail(const InplaceColumnGeometry<T>& c, const detail::QrLarfg<rt, CPLX>& s) const
+    {
+        if (c.nx <= 0) return;
+        T vfac;
+        if constexpr (CPLX) vfac = T(s.vfac_r, s.vfac_i);
+        else vfac = T(s.vfac_r);
+        blas_impl::scal_run<Backend, T>(handle_, c.nx, vfac, c.x, 1);
+    }
+
+    void update_remaining_columns(const InplaceColumnGeometry<T>& c, T tau_v) const
+    {
+        const int ncr = ql_ ? c.jj : jb_ - c.jj - 1;
+        if (ncr <= 0) return;
+        const T one = T(1);
+        T* const A_rest = A_ + static_cast<std::size_t>(c.s_lo)
+                        + static_cast<std::size_t>(ql_ ? lc0_ : lc0_ + c.jj + 1) * lld_;
+        if (c.owns_anchor) DDLA_CHECK(ddlaMemcpy(handle_, c.Acol + c.local_anchor, &one, sizeof(T)));
+        if (c.ns > 0) {
+            blas_impl::gemv_run<Backend, T>(handle_, adj_, c.ns, ncr, T(1), A_rest, lld_,
+                                            c.Acol + c.s_lo, 1, T(0), ws_.w, 1);
+        } else {
+            DDLA_CHECK(ddlaMemset(handle_, ws_.w, 0, static_cast<std::size_t>(ncr) * sizeof(T)));
+        }
+        const T* w = ws_.w;
+        if (nprows_ > 1) {
+            commAllReduce<Backend>(handle_, CommScope::Col, ws_.w, ws_.wr,
+                                   static_cast<std::size_t>(ncr), cclSum);
+            w = ws_.wr;
+        }
+        if (c.ns > 0) {
+            blas_impl::gerc_run<Backend, T>(handle_, c.ns, ncr, T(-1) * detail::host_conj(tau_v),
+                                            c.Acol + c.s_lo, 1, w, 1, A_rest, lld_);
+        }
+    }
+
+    void store_diagonal_beta(const InplaceColumnGeometry<T>& c, const detail::QrLarfg<rt, CPLX>& s) const
+    {
+        if (!c.owns_anchor) return;
+        const T beta_t = T(s.beta);
+        DDLA_CHECK(ddlaMemcpy(handle_, c.Acol + c.local_anchor, &beta_t, sizeof(T)));
+    }
+
+    void build_explicit_V_and_tau() const
+    {
+        // Ranks without window rows keep a zeroed 1 x jb V slot for Row broadcasts.
+        T* const Apan = A_ + static_cast<std::size_t>(lr0_) + static_cast<std::size_t>(lc0_) * lld_;
+        if (lrp_ > 0) {
+            detail::qr_build_v<Backend, T>(handle_, true, ql_ ? 1 : 0, V_, ldv_, Apan, lld_,
+                                           lrp_, jb_, g0_, m_w_, lr0_, mb_, myprow_, rsrc_, nprows_);
+        } else {
+            DDLA_CHECK(ddlaMemset(handle_, V_, 0, static_cast<std::size_t>(ldv_) * jb_ * sizeof(T)));
+        }
+        DDLA_CHECK(ddlaMemcpy(handle_, taup_, ws_.tau_h, static_cast<std::size_t>(jb_) * sizeof(T)));
+    }
+
+    void build_triangular_factor() const
+    {
+        if (!need_T_) return;
+        // VV = V^H V over the window; zero fill keeps the unused lower triangle defined.
+        DDLA_CHECK(ddlaMemset(handle_, ws_.VV, 0, static_cast<std::size_t>(jb_) * jb_ * sizeof(T)));
+        if (lrp_ > 0)
+            blas_impl::herk_run<Backend, T>(handle_, 'U', 'C', jb_, lrp_, rt(1), V_, ldv_, rt(0), ws_.VV, jb_);
+        const T* vv = ws_.VV;
+        if (nprows_ > 1) {
+            commAllReduce<Backend>(handle_, CommScope::Col, ws_.VV, ws_.VVr,
+                                   static_cast<std::size_t>(jb_) * jb_, cclSum);
+            vv = ws_.VVr;
+        }
+        DDLA_CHECK(ddlaMemcpy(handle_, ws_.vv_h, vv, static_cast<std::size_t>(jb_) * jb_ * sizeof(T)));
+        DDLA_CHECK(ddlaSynchronize(handle_));
+        detail::reflector_build_T<DdlaBackend::CPU, T>(handle_, jb_, ws_.vv_h, ws_.tau_h, ws_.t_h, jb_, ql_);
+        DDLA_CHECK(ddlaMemcpy(handle_, T_panel_, ws_.t_h, static_cast<std::size_t>(jb_) * jb_ * sizeof(T)));
+    }
+};
+
+} // namespace
+
 template <DdlaBackend Backend, typename T>
 void qr_panel_distributed(const DdlaHandle_t& handle, T* A, const int* descA, QrWorkspace<T>& ws, char uplo,
                           int g0, int m_w, int jb, int lc0, int lr0, int lrp, int ldv,
                           T* V, T* T_panel, T* taup, bool need_T)
 {
-    using rt = typename real_type<T>::type;
-    constexpr bool CPLX = !std::is_same<rt, T>::value;
-    constexpr int NR = CPLX ? 2 : 1;   // rt entries per T
-    const int mb = descA[DDLA_MB_], rsrc = descA[DDLA_RSRC_], lld = descA[DDLA_LLD_];
-    const int nprows = handle->nprows_, myprow = handle->myprow_;
-    const char adj = (std::is_same<T, typename real_type<T>::type>::value ? 'T' : 'C');
-    const bool ql = (uplo == 'L');
-    assert(uplo == 'U' || uplo == 'L');
-    assert(!ql || g0 == 0);
-    const int g_end = g0 + m_w;
-    const int nrec = 2 + nprows * NR;   // [ar, ai, one slot of NR entries per process row]
-
-    // Local row count below a global row index (rows [0, g) of the matrix this rank owns).
-    auto loc = [&](int g) { return num_loc(g, mb, myprow, rsrc, nprows); };
-
-    // ---- host state of the panel -------------------------------------------------------------
-    rt* const rec_h = ws.rec_h;
-    T* const tau_h = ws.tau_h;
-    std::fill(tau_h, tau_h + jb, T(0));
-    const rt zero2[2] = {rt(0), rt(0)};
-    const rt negz[2] = {-rt(0), -rt(0)};
-    const T one = T(1);
-
-    // The record sent: every slot -0.0 (the additive identity of the SUM allreduce); a column
-    // rewrites only the slots this rank contributes.
-    std::fill(rec_h, rec_h + nrec, -rt(0));
-    DDLA_CHECK(ddlaMemcpy(handle, ws.rec, rec_h, static_cast<std::size_t>(nrec) * sizeof(rt)));
-
-    // One norm round: this rank's rows of x reduced into its record slot -- x^H x by the vendor
-    // dot (use_dot) or ||x||_2 by the vendor nrm2 -- the record summed over the owner process
-    // column and fetched to the host.  The one blocking wait of a column.
-    auto norm_round = [&](const T* x, int nx, bool use_dot) {
-        rt* const slot = ws.rec + 2 + NR * myprow;
-        if (nx > 0) {
-            if (use_dot) blas_impl::dotc_run<Backend,T>(handle, nx, x, 1, x, 1, reinterpret_cast<T*>(slot));
-            else blas_impl::nrm2_run<Backend,T>(handle, nx, x, 1, slot);
-        } else {
-            DDLA_CHECK(ddlaMemcpy(handle, slot, zero2, static_cast<std::size_t>(NR) * sizeof(rt)));
-        }
-        const rt* red = ws.rec;
-        if (nprows > 1) {
-            commAllReduce<Backend>(handle, CommScope::Col, ws.rec, ws.recr,
-                                   static_cast<std::size_t>(nrec), cclSum);
-            red = ws.recr;
-        }
-        DDLA_CHECK(ddlaMemcpy(handle, rec_h, red, static_cast<std::size_t>(nrec) * sizeof(rt)));
-        DDLA_CHECK(ddlaSynchronize(handle));
-    };
-    // ||x||_2 over the whole column.  The first round is the vendor dot (x^H x, summed over the
-    // process rows from the last down -- the fixed order every rank uses): two light kernels, but
-    // its square can under- or overflow, so a sum outside [safmin, 1/safmin] (or NaN) -- an x
-    // with a tiny, huge or non-finite norm -- is redone with the scale-safe vendor nrm2 (slots
-    // folded by lapy2).  nx_global == 0 (no x row anywhere) is exactly zero.
-    const rt safmin_r = detail::qr_safmin<rt>();
-    auto column_norm = [&](const T* x, int nx, int nx_global) -> rt {
-        norm_round(x, nx, true);
-        rt sumsq = rt(0);
-        for (int p = nprows - 1; p >= 0; --p) sumsq += rec_h[2 + NR * p];
-        if (sumsq >= safmin_r && sumsq <= rt(1) / safmin_r) return std::sqrt(sumsq);
-        if (nx_global <= 0) return rt(0);
-        norm_round(x, nx, false);
-        rt xn = rt(0);
-        for (int p = nprows - 1; p >= 0; --p) xn = detail::qr_lapy2<rt>(xn, rec_h[2 + NR * p]);
-        return xn;
-    };
-
-    // ---- the columns, one after the other -------------------------------------------------------
+    InplaceQrPanel<Backend, T> panel(handle, A, descA, ws, uplo, g0, m_w, jb,
+                                     lc0, lr0, lrp, ldv, V, T_panel, taup, need_T);
     for (int step = 0; step < jb; ++step) {
-        const int jj = ql ? jb - 1 - step : step;
-        const int ga = ql ? g_end - jb + jj : g0 + jj;          // global row of the unit entry
-        const bool mine = (indxg2p(ga, mb, rsrc, nprows) == myprow);
-        const int la = indxg2l(ga, mb, nprows);                  // local row of it (owner only)
-        // Local row ranges: the reflector's support [s_lo, s_hi) (unit entry + x) and x itself.
-        const int s_lo = ql ? loc(g0) : loc(ga);
-        const int s_hi = ql ? loc(ga + 1) : loc(g_end);
-        const int x_lo = ql ? loc(g0) : loc(ga + 1);
-        const int x_hi = ql ? loc(ga) : loc(g_end);
-        const int nx = x_hi - x_lo, ns = s_hi - s_lo;
-        T* const Acol = A + static_cast<std::size_t>(lc0 + jj) * lld;
-        T* const x = Acol + x_lo;
-
-        // alpha into the head of the record (the anchor owner), -0.0 from everyone else.
-        if (mine) DDLA_CHECK(ddlaMemcpy(handle, ws.rec, Acol + la, sizeof(T)));
-        else DDLA_CHECK(ddlaMemcpy(handle, ws.rec, negz, static_cast<std::size_t>(NR) * sizeof(rt)));
-
-        // ---- the reflector: xLARFG on the distributed column ------------------------------------
-        const int nx_global = ql ? ga - g0 : std::max(0, g_end - (ga + 1));
-        rt xn = column_norm(x, nx, nx_global);
-        const rt ar = rec_h[0];
-        const rt ai = CPLX ? rec_h[1] : rt(0);
-        detail::QrLarfg<rt, CPLX> s;
-        // xns (the norm of the rescaled x) is read only by the trivial test and the rescale path.
-        detail::qr_larfg_from_norms<rt, CPLX>(ar, ai, xn, xn, s);
-        // The vendor norms are accurate on normal numbers but lose (or flush) subnormal entries, so
-        // two cases take a second norm on x scaled up by the power of two rsafmn (exact; the
-        // scaled entries are normal again): the xLARFG rescale (|beta| < safmin), and a zero norm
-        // next to a tiny alpha, which could be subnormals read as zero.
-        if ((!s.trivial && s.knt > 0)
-            || (s.trivial && std::max(std::fabs(ar), std::fabs(ai)) < s.safmin)) {
-            if (nx > 0) blas_impl::scal_run<Backend,T>(handle, nx, T(s.rsafmn), x, 1);
-            const rt xns = column_norm(x, nx, nx_global);
-            xn = xns * s.safmin;   // the true norm of x (a power-of-two scaling)
-            detail::qr_larfg_from_norms<rt, CPLX>(ar, ai, xn, xns, s);
-            if (!s.trivial && s.knt == 0 && nx > 0)   // scaled although beta turned out fine: undo
-                blas_impl::scal_run<Backend,T>(handle, nx, T(s.safmin), x, 1);
-            assert(s.knt <= 1);
-        }
-        T tau_v;
-        if constexpr (CPLX) tau_v = T(s.tau_r, s.tau_i);
-        else tau_v = T(s.tau_r);
-        tau_h[jj] = tau_v;
-        if (s.trivial) continue;   // H = I: tau = 0, the column (alpha and x) stays as it is
-
-        if (nx > 0) {
-            T vfac;
-            if constexpr (CPLX) vfac = T(s.vfac_r, s.vfac_i);
-            else vfac = T(s.vfac_r);
-            blas_impl::scal_run<Backend,T>(handle, nx, vfac, x, 1);   // v = x / (alpha - beta)
-        }
-
-        // ---- the other panel columns: A_rest -= conj(tau) v (v^H A_rest) ------------------------
-        const int ncr = ql ? jj : jb - jj - 1;
-        if (ncr > 0) {
-            T* const A_rest = A + static_cast<std::size_t>(s_lo)
-                            + static_cast<std::size_t>(ql ? lc0 : lc0 + jj + 1) * lld;
-            if (mine) DDLA_CHECK(ddlaMemcpy(handle, Acol + la, &one, sizeof(T)));   // v's unit entry
-            if (ns > 0)
-                blas_impl::gemv_run<Backend,T>(handle, adj, ns, ncr, T(1), A_rest, lld, Acol + s_lo, 1, T(0), ws.w, 1);
-            else
-                DDLA_CHECK(ddlaMemset(handle, ws.w, 0, static_cast<std::size_t>(ncr) * sizeof(T)));
-            const T* w = ws.w;
-            if (nprows > 1) {
-                commAllReduce<Backend>(handle, CommScope::Col, ws.w, ws.wr,
-                                       static_cast<std::size_t>(ncr), cclSum);
-                w = ws.wr;
-            }
-            if (ns > 0)
-                blas_impl::gerc_run<Backend,T>(handle, ns, ncr, T(-1) * detail::host_conj(tau_v), Acol + s_lo, 1, w, 1, A_rest, lld);
-        }
-        // beta replaces the unit entry / alpha.
-        if (mine) {
-            const T beta_t = T(s.beta);
-            DDLA_CHECK(ddlaMemcpy(handle, Acol + la, &beta_t, sizeof(T)));
-        }
+        const auto col = panel.column_at(step);
+        panel.stage_anchor(col);
+        T tau_v{};
+        const auto s = panel.compute_reflector(col, tau_v);
+        if (s.trivial) continue;
+        panel.scale_reflector_tail(col, s);
+        panel.update_remaining_columns(col, tau_v);
+        panel.store_diagonal_beta(col, s);
     }
-
-    // ---- explicit V, the taus, T ---------------------------------------------------------------
-    // A rank without window rows keeps a zeroed 1 x jb V slot: the Row broadcast reads it.
-    T* const Apan = A + static_cast<std::size_t>(lr0) + static_cast<std::size_t>(lc0) * lld;
-    if (lrp > 0) {
-        detail::qr_build_v<Backend, T>(handle, true, ql ? 1 : 0, V, ldv, Apan, lld,
-            lrp, jb, g0, m_w, lr0, mb, myprow, rsrc, nprows);
-    } else {
-        DDLA_CHECK(ddlaMemset(handle, V, 0, static_cast<std::size_t>(ldv) * jb * sizeof(T)));
-    }
-
-    DDLA_CHECK(ddlaMemcpy(handle, taup, tau_h, static_cast<std::size_t>(jb) * sizeof(T)));
-
-    if (!need_T) return;
-    // VV = V^H V over the whole window: the local part by herk, summed over the owner column.
-    // (The zero fill keeps the lower triangle -- never read -- defined for the allreduce.)
-    DDLA_CHECK(ddlaMemset(handle, ws.VV, 0, static_cast<std::size_t>(jb) * jb * sizeof(T)));
-    if (lrp > 0)
-        blas_impl::herk_run<Backend,T>(handle, 'U', 'C', jb, lrp, rt(1), V, ldv, rt(0), ws.VV, jb);
-    const T* vv = ws.VV;
-    if (nprows > 1) {
-        commAllReduce<Backend>(handle, CommScope::Col, ws.VV, ws.VVr,
-                               static_cast<std::size_t>(jb) * jb, cclSum);
-        vv = ws.VVr;
-    }
-    T* const vv_h = ws.vv_h;
-    T* const t_h = ws.t_h;
-    DDLA_CHECK(ddlaMemcpy(handle, vv_h, vv, static_cast<std::size_t>(jb) * jb * sizeof(T)));
-    DDLA_CHECK(ddlaSynchronize(handle));
-    detail::reflector_build_T<DdlaBackend::CPU, T>(handle, jb, vv_h, tau_h, t_h, jb, ql);
-    DDLA_CHECK(ddlaMemcpy(handle, T_panel, t_h, static_cast<std::size_t>(jb) * jb * sizeof(T)));
+    panel.build_explicit_V_and_tau();
+    panel.build_triangular_factor();
 }
 
 #define INSTANTIATE_QR_PANEL_DIST(BACKEND, TYPE)                                    \

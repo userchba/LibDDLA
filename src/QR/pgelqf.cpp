@@ -6,6 +6,7 @@
 #include "ddla_stream.h"
 #include "instantiate.h"
 #include "pgeqrf_impl.h"
+#include "qr_driver_workspace.h"
 #include "require_backend.h"
 
 #include <algorithm>
@@ -39,104 +40,163 @@ public:
     TransposedGrid& operator=(const TransposedGrid&) = delete;
 };
 
-template<DdlaBackend Backend, class T>
-void factorize(const DdlaHandle_t& h, bool rq, int m, int n, T* a, const int* da, T* tau, int& info)
+struct RowFactorGeometry {
+    bool rq = false;
+    bool inplace = false;
+    int m = 0, n = 0, ml = 0, nl = 0, ld = 1;
+    int dt[DDLA_DLEN_]{};
+    const char* name = "pgelqf";
+};
+
+template <DdlaBackend Backend, class T>
+RowFactorGeometry row_factor_check(const DdlaHandle_t& h, bool rq, int m, int n,
+                                   const T* a, const int* da, const T* tau)
 {
-    info = 0;
-    const char* name = rq ? "pgerqf" : "pgelqf";
-    int ml = 0, nl = 0;
-    const bool inplace = detail::agree_check(h, name, [&](detail::Agree& agree) {
-        detail::require_backend<Backend>(h, name);
+    RowFactorGeometry g;
+    g.rq = rq;
+    g.name = rq ? "pgerqf" : "pgelqf";
+    g.m = m;
+    g.n = n;
+    g.inplace = detail::agree_check(h, g.name, [&](detail::Agree& agree) {
+        detail::require_backend<Backend>(h, g.name);
         check_desc(da, h);
         agree.mode("LQ/RQ factorization", rq ? 1 : 0);
         if (h->communication_group_depth)
-            throw std::invalid_argument(std::string(name) + ": active communication group");
+            throw std::invalid_argument(std::string(g.name) + ": active communication group");
         if (m < 0 || n < 0 || m > da[DDLA_M_] || n > da[DDLA_N_])
-            throw std::invalid_argument(std::string(name) + ": dimensions outside descriptor");
-        ml = num_loc(m, da[DDLA_MB_], h->myprow_, da[DDLA_RSRC_], h->nprows_);
-        nl = num_loc(n, da[DDLA_NB_], h->mypcol_, da[DDLA_CSRC_], h->npcols_);
-        if (ml > 0 && nl > 0 && !a)
-            throw std::invalid_argument(std::string(name) + ": null local matrix");
+            throw std::invalid_argument(std::string(g.name) + ": dimensions outside descriptor");
+        g.ml = num_loc(m, da[DDLA_MB_], h->myprow_, da[DDLA_RSRC_], h->nprows_);
+        g.nl = num_loc(n, da[DDLA_NB_], h->mypcol_, da[DDLA_CSRC_], h->npcols_);
+        if (g.ml > 0 && g.nl > 0 && !a)
+            throw std::invalid_argument(std::string(g.name) + ": null local matrix");
         const int first = rq ? m - std::min(m, n) : 0;
         const int last = first + std::min(m, n);
         if (!tau && num_loc(last, da[DDLA_MB_], h->myprow_, da[DDLA_RSRC_], h->nprows_) >
                     num_loc(first, da[DDLA_MB_], h->myprow_, da[DDLA_RSRC_], h->nprows_))
-            throw std::invalid_argument(std::string(name) + ": null local tau");
+            throw std::invalid_argument(std::string(g.name) + ": null local tau");
         const bool panel = std::min(m, n) > 0 && qr_impl::qr_panel_inplace_env();
         agree.mode("DDLA_QR_PANEL", panel ? 1 : 0);
         return panel;
     });
     int signature[9] = {m, n};
     detail::descriptor_signature(signature + 2, da);
-    detail::agree_signature(h, name, signature);
+    detail::agree_signature(h, g.name, signature);
+
+    // Transpose A descriptor: A = LQ <-> A^H = Q_hat R_hat, A = RQ <-> A^H = Q_hat L_hat.
+    g.ld = std::max(1, g.nl);
+    std::copy(da, da + DDLA_DLEN_, g.dt);
+    g.dt[DDLA_M_] = n;
+    g.dt[DDLA_N_] = m;
+    std::swap(g.dt[DDLA_MB_], g.dt[DDLA_NB_]);
+    std::swap(g.dt[DDLA_RSRC_], g.dt[DDLA_CSRC_]);
+    g.dt[DDLA_LLD_] = g.ld;
+    return g;
+}
+
+template <DdlaBackend Backend, class T>
+void run_single_process_row_factor(const DdlaHandle_t& h, const RowFactorGeometry& g,
+                                   T* a, const int* da, T* tau)
+{
+    const int k = std::min(g.m, g.n), first = g.rq ? g.m - k : 0;
+    vector<T> device_tau(h);
+    T* factors = tau + first;
+    if constexpr (Backend == DdlaBackend::GPU) {
+        device_tau.resize(k);
+        factors = device_tau.data();
+    }
+    if (g.rq) gerqf(h, g.m, g.n, a, da[DDLA_LLD_], factors);
+    else gelqf(h, g.m, g.n, a, da[DDLA_LLD_], factors);
+    if constexpr (Backend == DdlaBackend::GPU) {
+        DDLA_CHECK(ddlaMemcpy(h, tau + first, factors, std::size_t(k) * sizeof(T)));
+        DDLA_CHECK(ddlaSynchronize(h));
+    }
+}
+
+// Distributed LQ/RQ via conjugate-transposed duality on the swapped processor grid:
+//   1. adjoint_input:              A_adj <- A^H
+//   2. factor_transposed_qr_or_ql: pgeqrf(uplo='U' for LQ, 'L' for RQ) on (A_adj, transposed grid)
+//   3. adjoint_output:             A <- (A_adj)^H
+template <DdlaBackend Backend, class T>
+class DistributedRowFactorization {
+    const DdlaHandle_t& h_;
+    const RowFactorGeometry& g_;
+    T* const a_;
+    const int* const da_;
+    T* const tau_;
+    vector<T> adjoint_;
+
+public:
+    DistributedRowFactorization(const DdlaHandle_t& h, const RowFactorGeometry& g,
+                                T* a, const int* da, T* tau)
+        : h_(h), g_(g), a_(a), da_(da), tau_(tau), adjoint_(h)
+    {}
+
+    void adjoint_input()
+    {
+        detail::agree_local(h_, "LQ/RQ local adjoint storage", [&] {
+            adjoint_.resize(std::size_t(g_.ld) * g_.ml);
+        });
+        if (g_.ml > 0 && g_.nl > 0) {
+            blas_impl::geam_run<Backend, T>(h_, 'C', 'N', g_.nl, g_.ml, T(1), a_, da_[DDLA_LLD_],
+                T(0), static_cast<const T*>(nullptr), g_.nl, adjoint_.data(), g_.ld, h_->stream);
+        }
+    }
+
+    void factor_transposed_qr_or_ql()
+    {
+        TransposedGrid grid(h_);
+        const auto plan = qr_impl::qr_geometry(h_, g_.dt, g_.rq ? 'L' : 'U', g_.n, g_.m, 0,
+                                               /*panel_width_limit=*/64);
+        qr_impl::QrDriverWorkspace ws(h_, "LQ/RQ factorization workspace",
+            [&](std::size_t* backend_bytes, std::size_t* host_bytes) {
+                qr_impl::qr_block_workspace_size<T>(h_, plan, false, false, g_.inplace,
+                    adjoint_.data(), g_.ld, tau_, backend_bytes, host_bytes);
+            });
+        try {
+            const T* factors = qr_impl::qr_block_run<Backend, T>(h_, adjoint_.data(), g_.dt, plan,
+                false, false, g_.inplace, nullptr, 0, nullptr, 0,
+                ws.backend.data(), ws.backend.size(), ws.host.data(), ws.host.size());
+            // Transposed local columns are the original local rows.
+            const int lo = num_loc(plan.jr_lo, plan.nb, plan.mypcol, plan.csrc, plan.npcols);
+            const int hi = num_loc(plan.jr_hi, plan.nb, plan.mypcol, plan.csrc, plan.npcols);
+            if (hi > lo)
+                DDLA_CHECK(ddlaMemcpy(h_, tau_ + lo, factors + lo, std::size_t(hi - lo) * sizeof(T)));
+            DDLA_CHECK(ddlaSynchronize(h_));
+        } catch (...) {
+            // Retire queued host reads before the metadata scratch is freed.
+            if constexpr (Backend == DdlaBackend::GPU)
+                try { (void)ddlaSynchronize(h_); } catch (...) {}
+            throw;
+        }
+    }
+
+    void adjoint_output()
+    {
+        if (g_.ml > 0 && g_.nl > 0) {
+            blas_impl::geam_run<Backend, T>(h_, 'C', 'N', g_.ml, g_.nl, T(1), adjoint_.data(), g_.ld,
+                T(0), static_cast<const T*>(nullptr), g_.ml, a_, da_[DDLA_LLD_], h_->stream);
+        }
+        DDLA_CHECK(ddlaSynchronize(h_));
+    }
+};
+
+template<DdlaBackend Backend, class T>
+void factorize(const DdlaHandle_t& h, bool rq, int m, int n, T* a, const int* da, T* tau, int& info)
+{
+    info = 0;
+    const RowFactorGeometry g = row_factor_check<Backend>(h, rq, m, n, a, da, tau);
     if (m == 0 || n == 0) return;
 
-    if (h->nprocs == 1 && !inplace) {
-        const int k = std::min(m, n), first = rq ? m - k : 0;
-        vector<T> device_tau(h);
-        T* factors = tau + first;
-        if constexpr (Backend == DdlaBackend::GPU) {
-            device_tau.resize(k);
-            factors = device_tau.data();
-        }
-        if (rq) gerqf(h, m, n, a, da[DDLA_LLD_], factors);
-        else gelqf(h, m, n, a, da[DDLA_LLD_], factors);
-        if constexpr (Backend == DdlaBackend::GPU) {
-            DDLA_CHECK(ddlaMemcpy(h, tau + first, factors, std::size_t(k) * sizeof(T)));
-            DDLA_CHECK(ddlaSynchronize(h));
-        }
+    if (h->nprocs == 1 && !g.inplace) {
+        run_single_process_row_factor<Backend>(h, g, a, da, tau);
         return;
     }
 
-    const int ld = std::max(1, nl);
-    int dt[DDLA_DLEN_];
-    std::copy(da, da + DDLA_DLEN_, dt);
-    dt[DDLA_M_] = n;
-    dt[DDLA_N_] = m;
-    std::swap(dt[DDLA_MB_], dt[DDLA_NB_]);
-    std::swap(dt[DDLA_RSRC_], dt[DDLA_CSRC_]);
-    dt[DDLA_LLD_] = ld;
-    vector<T> adjoint(h);
-    detail::agree_local(h, "LQ/RQ local adjoint storage", [&] {
-        adjoint.resize(std::size_t(ld) * ml);
-    });
+    DistributedRowFactorization<Backend, T> factor(h, g, a, da, tau);
     try {
-        if (ml > 0 && nl > 0)
-            blas_impl::geam_run<Backend, T>(h, 'C', 'N', nl, ml, T(1), a, da[DDLA_LLD_],
-                T(0), static_cast<const T*>(nullptr), nl, adjoint.data(), ld, h->stream);
-        {
-            TransposedGrid grid(h);
-            const auto plan = qr_impl::qr_geometry(h, dt, rq ? 'L' : 'U', n, m, 0, /*panel_width_limit=*/64);
-            std::size_t backend_bytes = 0, host_bytes = 0;
-            vector<char> work(h);
-            std::vector<char> host;
-            detail::agree_local(h, "LQ/RQ factorization workspace", [&] {
-                qr_impl::qr_block_workspace_size<T>(h, plan, false, false, inplace,
-                    adjoint.data(), ld, tau, &backend_bytes, &host_bytes);
-                work.resize(backend_bytes);
-                host.resize(host_bytes);
-            });
-            try {
-                const T* factors = qr_impl::qr_block_run<Backend, T>(h, adjoint.data(), dt, plan,
-                    false, false, inplace, nullptr, 0, nullptr, 0,
-                    work.data(), backend_bytes, host.data(), host_bytes);
-                // Transposed local columns are the original local rows.
-                const int lo = num_loc(plan.jr_lo, plan.nb, plan.mypcol, plan.csrc, plan.npcols);
-                const int hi = num_loc(plan.jr_hi, plan.nb, plan.mypcol, plan.csrc, plan.npcols);
-                if (hi > lo)
-                    DDLA_CHECK(ddlaMemcpy(h, tau + lo, factors + lo, std::size_t(hi - lo) * sizeof(T)));
-                DDLA_CHECK(ddlaSynchronize(h));
-            } catch (...) {
-                // Retire queued host reads before the metadata scratch is freed.
-                if constexpr (Backend == DdlaBackend::GPU)
-                    try { (void)ddlaSynchronize(h); } catch (...) {}
-                throw;
-            }
-        }
-        if (ml > 0 && nl > 0)
-            blas_impl::geam_run<Backend, T>(h, 'C', 'N', ml, nl, T(1), adjoint.data(), ld,
-                T(0), static_cast<const T*>(nullptr), ml, a, da[DDLA_LLD_], h->stream);
-        DDLA_CHECK(ddlaSynchronize(h));
+        factor.adjoint_input();
+        factor.factor_transposed_qr_or_ql();
+        factor.adjoint_output();
     } catch (...) {
         if constexpr (Backend == DdlaBackend::GPU)
             try { (void)ddlaSynchronize(h); } catch (...) {}

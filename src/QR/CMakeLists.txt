@@ -29,4 +29,4 @@ if(DDLA_USE_HIP)
 endif()
 
 # Local/distributed application and generation of QR factors.
-target_sources(ddla_lib PRIVATE ormqr.cpp)
+target_sources(ddla_lib PRIVATE ormqr.cpp pormqr.cpp)

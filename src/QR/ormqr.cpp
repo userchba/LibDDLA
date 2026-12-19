@@ -1,335 +1,495 @@
+// ---------------------------------------------------------------------------
+// Local (single-process) Householder reflector application (ormqr / unmqr) and
+// orthogonal Q generation (orgqr / ungqr) backed by LAPACK on CPU and
+// cuSOLVER / hipSOLVER on GPU.
+//
+// Three components (plan_util.h): check -> workspace_size -> run.
+// ---------------------------------------------------------------------------
 #include <ddla/ddla.h>
 #include <ddla/ddla_vector.h>
+
 #include "BLAS/blas_impl.h"
-#include "check_agree.h"
-#include "comm_traits.h"
-#include "ddla_desc.h"
+#include "ddla_connector.h"
+#include "ddla_stream.h"
 #include "helpers.h"
-#include "lapack_impl.h"
-#include "QR/qr_tau.h"
-#include "punmtr_impl.h"
-#include "require_backend.h"
 #include "instantiate.h"
+#include "require_backend.h"
+
 #include <algorithm>
+#include <cassert>
 #include <climits>
+#include <cmath>
 #include <complex>
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
-#include <vector>
+
+extern "C" {
+void sormqr_(const char*, const char*, const int*, const int*, const int*, const float*,
+             const int*, const float*, float*, const int*, float*, const int*, int*);
+void dormqr_(const char*, const char*, const int*, const int*, const int*, const double*,
+             const int*, const double*, double*, const int*, double*, const int*, int*);
+void cunmqr_(const char*, const char*, const int*, const int*, const int*,
+             const std::complex<float>*, const int*, const std::complex<float>*,
+             std::complex<float>*, const int*, std::complex<float>*, const int*, int*);
+void zunmqr_(const char*, const char*, const int*, const int*, const int*,
+             const std::complex<double>*, const int*, const std::complex<double>*,
+             std::complex<double>*, const int*, std::complex<double>*, const int*, int*);
+
+void sorgqr_(const int*, const int*, const int*, float*, const int*, const float*,
+             float*, const int*, int*);
+void dorgqr_(const int*, const int*, const int*, double*, const int*, const double*,
+             double*, const int*, int*);
+void cungqr_(const int*, const int*, const int*, std::complex<float>*, const int*,
+             const std::complex<float>*, std::complex<float>*, const int*, int*);
+void zungqr_(const int*, const int*, const int*, std::complex<double>*, const int*,
+             const std::complex<double>*, std::complex<double>*, const int*, int*);
+}
 
 namespace ddla {
-namespace qr_apply_impl {
-struct Geometry {
-    char side = 'L', trans = 'N';
-    int m = 0, n = 0, k = 0, nq = 0, rows = 0, cols = 0, lda = 1, ldc = 1;
-    int mb = 1, nb = 1, rsrc = 0, csrc = 0, cap = 0;
+namespace {
+
+inline void lapack_ormqr(char side, char trans, int m, int n, int k, const float* a, int lda,
+                         const float* tau, float* c, int ldc, float* work, int lwork, int* info)
+{
+    sormqr_(&side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork, info);
+}
+inline void lapack_ormqr(char side, char trans, int m, int n, int k, const double* a, int lda,
+                         const double* tau, double* c, int ldc, double* work, int lwork, int* info)
+{
+    dormqr_(&side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork, info);
+}
+inline void lapack_ormqr(char side, char trans, int m, int n, int k,
+                         const std::complex<float>* a, int lda, const std::complex<float>* tau,
+                         std::complex<float>* c, int ldc, std::complex<float>* work, int lwork,
+                         int* info)
+{
+    cunmqr_(&side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork, info);
+}
+inline void lapack_ormqr(char side, char trans, int m, int n, int k,
+                         const std::complex<double>* a, int lda, const std::complex<double>* tau,
+                         std::complex<double>* c, int ldc, std::complex<double>* work, int lwork,
+                         int* info)
+{
+    zunmqr_(&side, &trans, &m, &n, &k, a, &lda, tau, c, &ldc, work, &lwork, info);
+}
+
+inline void lapack_orgqr(int m, int n, int k, float* a, int lda, const float* tau,
+                         float* work, int lwork, int* info)
+{
+    sorgqr_(&m, &n, &k, a, &lda, tau, work, &lwork, info);
+}
+inline void lapack_orgqr(int m, int n, int k, double* a, int lda, const double* tau,
+                         double* work, int lwork, int* info)
+{
+    dorgqr_(&m, &n, &k, a, &lda, tau, work, &lwork, info);
+}
+inline void lapack_orgqr(int m, int n, int k, std::complex<float>* a, int lda,
+                         const std::complex<float>* tau, std::complex<float>* work, int lwork,
+                         int* info)
+{
+    cungqr_(&m, &n, &k, a, &lda, tau, work, &lwork, info);
+}
+inline void lapack_orgqr(int m, int n, int k, std::complex<double>* a, int lda,
+                         const std::complex<double>* tau, std::complex<double>* work, int lwork,
+                         int* info)
+{
+    zungqr_(&m, &n, &k, a, &lda, tau, work, &lwork, info);
+}
+
+template <typename T>
+int validate_lapack_lwork(T opt, const char* who)
+{
+    const auto optimal = std::real(opt);
+    if (!std::isfinite(optimal) || optimal < 0
+        || static_cast<long double>(optimal) > std::numeric_limits<int>::max())
+        throw std::length_error(std::string(who) + ": LAPACK workspace length overflow");
+    return std::max(1, static_cast<int>(optimal));
+}
+
+template <typename T>
+int cpu_ormqr_lwork(char side, char trans, int m, int n, int k, const T* a, int lda,
+                    const T* tau, T* c, int ldc)
+{
+    int info = 0;
+    T opt{};
+    lapack_ormqr(side, trans, m, n, k, a, lda, tau, c, ldc, &opt, -1, &info);
+    if (info != 0) throw std::runtime_error("ormqr: LAPACK workspace query failed");
+    return validate_lapack_lwork(opt, "ormqr");
+}
+
+template <typename T>
+int cpu_orgqr_lwork(int m, int n, int k, T* a, int lda, const T* tau)
+{
+    int info = 0;
+    T opt{};
+    lapack_orgqr(m, n, k, a, lda, tau, &opt, -1, &info);
+    if (info != 0) throw std::runtime_error("orgqr: LAPACK workspace query failed");
+    return validate_lapack_lwork(opt, "orgqr");
+}
+
+#if DDLA_HAS_GPU
+
+inline gpusolverStatus_t ormqr_buffer_size(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                           gpusolverOperation_t trans, int m, int n, int k,
+                                           const float* a, int lda, const float* tau, float* c,
+                                           int ldc, int* lwork)
+{
+    return gpusolverSormqr_bufferSize(h, side, trans, m, n, k, const_cast<float*>(a), lda,
+                                      const_cast<float*>(tau), c, ldc, lwork);
+}
+inline gpusolverStatus_t ormqr_buffer_size(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                           gpusolverOperation_t trans, int m, int n, int k,
+                                           const double* a, int lda, const double* tau, double* c,
+                                           int ldc, int* lwork)
+{
+    return gpusolverDormqr_bufferSize(h, side, trans, m, n, k, const_cast<double*>(a), lda,
+                                      const_cast<double*>(tau), c, ldc, lwork);
+}
+inline gpusolverStatus_t ormqr_buffer_size(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                           gpusolverOperation_t trans, int m, int n, int k,
+                                           const std::complex<float>* a, int lda,
+                                           const std::complex<float>* tau, std::complex<float>* c,
+                                           int ldc, int* lwork)
+{
+    return gpusolverCunmqr_bufferSize(h, side, trans, m, n, k,
+                                      reinterpret_cast<gpusolverComplex*>(const_cast<std::complex<float>*>(a)),
+                                      lda,
+                                      reinterpret_cast<gpusolverComplex*>(const_cast<std::complex<float>*>(tau)),
+                                      reinterpret_cast<gpusolverComplex*>(c), ldc, lwork);
+}
+inline gpusolverStatus_t ormqr_buffer_size(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                           gpusolverOperation_t trans, int m, int n, int k,
+                                           const std::complex<double>* a, int lda,
+                                           const std::complex<double>* tau, std::complex<double>* c,
+                                           int ldc, int* lwork)
+{
+    return gpusolverZunmqr_bufferSize(h, side, trans, m, n, k,
+                                      reinterpret_cast<gpusolverDoubleComplex*>(const_cast<std::complex<double>*>(a)),
+                                      lda,
+                                      reinterpret_cast<gpusolverDoubleComplex*>(const_cast<std::complex<double>*>(tau)),
+                                      reinterpret_cast<gpusolverDoubleComplex*>(c), ldc, lwork);
+}
+
+inline gpusolverStatus_t ormqr_call(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                    gpusolverOperation_t trans, int m, int n, int k,
+                                    const float* a, int lda, const float* tau, float* c, int ldc,
+                                    float* work, int lwork, int* info)
+{
+    return gpusolverSormqr(h, side, trans, m, n, k, const_cast<float*>(a), lda,
+                           const_cast<float*>(tau), c, ldc, work, lwork, info);
+}
+inline gpusolverStatus_t ormqr_call(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                    gpusolverOperation_t trans, int m, int n, int k,
+                                    const double* a, int lda, const double* tau, double* c, int ldc,
+                                    double* work, int lwork, int* info)
+{
+    return gpusolverDormqr(h, side, trans, m, n, k, const_cast<double*>(a), lda,
+                           const_cast<double*>(tau), c, ldc, work, lwork, info);
+}
+inline gpusolverStatus_t ormqr_call(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                    gpusolverOperation_t trans, int m, int n, int k,
+                                    const std::complex<float>* a, int lda,
+                                    const std::complex<float>* tau, std::complex<float>* c,
+                                    int ldc, std::complex<float>* work, int lwork, int* info)
+{
+    return gpusolverCunmqr(h, side, trans, m, n, k,
+                           reinterpret_cast<gpusolverComplex*>(const_cast<std::complex<float>*>(a)),
+                           lda,
+                           reinterpret_cast<gpusolverComplex*>(const_cast<std::complex<float>*>(tau)),
+                           reinterpret_cast<gpusolverComplex*>(c), ldc,
+                           reinterpret_cast<gpusolverComplex*>(work), lwork, info);
+}
+inline gpusolverStatus_t ormqr_call(gpusolverHandle_t h, gpusolverSideMode_t side,
+                                    gpusolverOperation_t trans, int m, int n, int k,
+                                    const std::complex<double>* a, int lda,
+                                    const std::complex<double>* tau, std::complex<double>* c,
+                                    int ldc, std::complex<double>* work, int lwork, int* info)
+{
+    return gpusolverZunmqr(h, side, trans, m, n, k,
+                           reinterpret_cast<gpusolverDoubleComplex*>(const_cast<std::complex<double>*>(a)),
+                           lda,
+                           reinterpret_cast<gpusolverDoubleComplex*>(const_cast<std::complex<double>*>(tau)),
+                           reinterpret_cast<gpusolverDoubleComplex*>(c), ldc,
+                           reinterpret_cast<gpusolverDoubleComplex*>(work), lwork, info);
+}
+
+inline gpusolverStatus_t orgqr_buffer_size(gpusolverHandle_t h, int m, int n, int k, float* a,
+                                           int lda, const float* tau, int* lwork)
+{
+    return gpusolverSorgqr_bufferSize(h, m, n, k, a, lda, const_cast<float*>(tau), lwork);
+}
+inline gpusolverStatus_t orgqr_buffer_size(gpusolverHandle_t h, int m, int n, int k, double* a,
+                                           int lda, const double* tau, int* lwork)
+{
+    return gpusolverDorgqr_bufferSize(h, m, n, k, a, lda, const_cast<double*>(tau), lwork);
+}
+inline gpusolverStatus_t orgqr_buffer_size(gpusolverHandle_t h, int m, int n, int k,
+                                           std::complex<float>* a, int lda,
+                                           const std::complex<float>* tau, int* lwork)
+{
+    return gpusolverCungqr_bufferSize(h, m, n, k, reinterpret_cast<gpusolverComplex*>(a), lda,
+                                      reinterpret_cast<gpusolverComplex*>(const_cast<std::complex<float>*>(tau)),
+                                      lwork);
+}
+inline gpusolverStatus_t orgqr_buffer_size(gpusolverHandle_t h, int m, int n, int k,
+                                           std::complex<double>* a, int lda,
+                                           const std::complex<double>* tau, int* lwork)
+{
+    return gpusolverZungqr_bufferSize(h, m, n, k, reinterpret_cast<gpusolverDoubleComplex*>(a), lda,
+                                      reinterpret_cast<gpusolverDoubleComplex*>(const_cast<std::complex<double>*>(tau)),
+                                      lwork);
+}
+
+inline gpusolverStatus_t orgqr_call(gpusolverHandle_t h, int m, int n, int k, float* a, int lda,
+                                    const float* tau, float* work, int lwork, int* info)
+{
+    return gpusolverSorgqr(h, m, n, k, a, lda, const_cast<float*>(tau), work, lwork, info);
+}
+inline gpusolverStatus_t orgqr_call(gpusolverHandle_t h, int m, int n, int k, double* a, int lda,
+                                    const double* tau, double* work, int lwork, int* info)
+{
+    return gpusolverDorgqr(h, m, n, k, a, lda, const_cast<double*>(tau), work, lwork, info);
+}
+inline gpusolverStatus_t orgqr_call(gpusolverHandle_t h, int m, int n, int k,
+                                    std::complex<float>* a, int lda,
+                                    const std::complex<float>* tau, std::complex<float>* work,
+                                    int lwork, int* info)
+{
+    return gpusolverCungqr(h, m, n, k, reinterpret_cast<gpusolverComplex*>(a), lda,
+                           reinterpret_cast<gpusolverComplex*>(const_cast<std::complex<float>*>(tau)),
+                           reinterpret_cast<gpusolverComplex*>(work), lwork, info);
+}
+inline gpusolverStatus_t orgqr_call(gpusolverHandle_t h, int m, int n, int k,
+                                    std::complex<double>* a, int lda,
+                                    const std::complex<double>* tau, std::complex<double>* work,
+                                    int lwork, int* info)
+{
+    return gpusolverZungqr(h, m, n, k, reinterpret_cast<gpusolverDoubleComplex*>(a), lda,
+                           reinterpret_cast<gpusolverDoubleComplex*>(const_cast<std::complex<double>*>(tau)),
+                           reinterpret_cast<gpusolverDoubleComplex*>(work), lwork, info);
+}
+
+#endif // DDLA_HAS_GPU
+
+struct LocalApplyGeometry {
+    char side = 'L';
+    char trans = 'N';
+    int m = 0, n = 0, k = 0, nq = 0, lda = 1, ldc = 1;
 };
 
-template <bool Distributed, class Function>
-void checked_setup(const DdlaHandle_t &h, Function &&function) {
-    if constexpr (Distributed)
-        detail::agree_check(h, "qr application", [&](detail::Agree &) { function(); });
-    else
-        function();
-}
-
-template <DdlaBackend B, bool Distributed, bool Generate, class T>
-Geometry check(const DdlaHandle_t &h, char side, char trans, int m, int n, int k, const T *a,
-               int lda, const int *da, const T *tau, T *c, int ldc, const int *dc) {
-    Geometry p;
-    checked_setup<Distributed>(h, [&] {
-        detail::require_backend<B>(h, "qr application");
-        p.side = blas_impl::upper(side);
-        p.trans = blas_impl::upper(trans);
-        constexpr bool real = std::is_arithmetic_v<T>;
-        if ((p.side != 'L' && p.side != 'R') ||
-            (p.trans != 'N' && p.trans != 'C' && !(real && p.trans == 'T')))
-            throw std::invalid_argument("qr application invalid side or transpose");
-        if (real && p.trans == 'T')
-            p.trans = 'C';
-        p.m = m;
-        p.n = n;
-        p.k = k;
-        p.nq = p.side == 'L' ? m : n;
-        if (m < 0 || n < 0 || k < 0 || k > p.nq || (Generate && (n > m || k > n)))
-            throw std::invalid_argument("qr application invalid dimensions");
-        p.cap = std::min(k, 32);
-        if (p.cap && p.nq > INT_MAX / 2 / p.cap)
-            throw std::overflow_error("qr application panel collective exceeds int");
-        int ar = p.nq, ac = k, tc = k;
-        if constexpr (Distributed) {
-            check_desc(da, h);
-            check_desc(dc, h);
-            if (p.nq > da[DDLA_M_] || k > da[DDLA_N_] || m > dc[DDLA_M_] || n > dc[DDLA_N_])
-                throw std::invalid_argument("qr application extents exceed descriptors");
-            p.lda = da[DDLA_LLD_];
-            p.ldc = dc[DDLA_LLD_];
-            p.mb = da[DDLA_MB_];
-            p.nb = da[DDLA_NB_];
-            p.rsrc = da[DDLA_RSRC_];
-            p.csrc = da[DDLA_CSRC_];
-            ar = num_loc(p.nq, p.mb, h->myprow_, p.rsrc, h->nprows_);
-            ac = tc = num_loc(k, p.nb, h->mypcol_, p.csrc, h->npcols_);
-            p.rows = num_loc(m, dc[DDLA_MB_], h->myprow_, dc[DDLA_RSRC_], h->nprows_);
-            p.cols = num_loc(n, dc[DDLA_NB_], h->mypcol_, dc[DDLA_CSRC_], h->npcols_);
-        } else {
-            p.lda = lda;
-            p.ldc = ldc;
-            p.rows = m;
-            p.cols = n;
-            if (lda < std::max(1, p.nq) || ldc < std::max(1, m))
-                throw std::invalid_argument("qr application invalid leading dimension");
-        }
-        if (p.cap && std::max(1, p.side == 'L' ? p.cols : p.rows) > INT_MAX / 2 / p.cap)
-            throw std::overflow_error("qr application product collective exceeds int");
-        if (!m || !n)
-            return;
-        if ((Generate || k) && p.rows && p.cols && !c)
-            throw std::invalid_argument("qr application missing output");
-        if (!k)
-            return;
-        if ((ar && ac && !a) || (tc && !tau))
-            throw std::invalid_argument("qr application missing reflector data");
-        if constexpr (!Generate) {
-            if (detail::matrix_overlaps(a, p.lda, ar, ac, c, p.ldc, p.rows, p.cols) ||
-                detail::memory_overlaps(
-                    tau, std::size_t(tc) * sizeof(T), c,
-                    p.rows && p.cols ? (std::size_t(p.cols - 1) * p.ldc + p.rows) * sizeof(T) : 0))
-                throw std::invalid_argument("qr application output overlaps factors or tau");
-        } else if (detail::memory_overlaps(
-                       tau, std::size_t(tc) * sizeof(T), c,
-                       p.rows && p.cols ? (std::size_t(p.cols - 1) * p.ldc + p.rows) * sizeof(T)
-                                        : 0))
-            throw std::invalid_argument("orgqr output overlaps tau");
-    });
-    if constexpr (Distributed) {
-        int signature[8 + 7 + 7] = {int(B), Generate, p.side, p.trans, m, n, k, int(sizeof(T))};
-        detail::descriptor_signature(signature + 8, da);
-        detail::descriptor_signature(signature + 15, dc);
-        detail::agree_signature(h, "qr application", signature);
-    }
-    return p;
-}
-
-// Storage is prepared once. Panel execution reuses LARFT and PUNMTR scratch.
-template <class T> struct Workspace {
-    vector<T> panel, reduced, view, tmat, product, reduced_product, device_tau;
-    vector<char> larft;
-    std::vector<T> host_tau;
-    std::size_t larft_bytes = 0;
-    explicit Workspace(const DdlaHandle_t &h)
-        : panel(h), reduced(h), view(h), tmat(h), product(h), reduced_product(h), device_tau(h),
-          larft(h) {}
-};
-
-template <DdlaBackend B, bool Distributed, class T>
-void prepare(const DdlaHandle_t &h, const Geometry &p, const T *tau, Workspace<T> &w) {
-    checked_setup<Distributed>(h, [&] {
-        const auto count = std::size_t(p.nq) * p.cap;
-        w.panel.resize(count);
-        w.tmat.resize(std::size_t(p.cap) * p.cap);
-        const auto work = std::size_t(p.cap) * std::max(1, p.side == 'L' ? p.cols : p.rows);
-        w.product.resize(work);
-        if constexpr (Distributed) {
-            w.reduced.resize(count);
-            w.view.resize(std::size_t(std::max(1, p.side == 'L' ? p.rows : p.cols)) * p.cap);
-            w.reduced_product.resize(work);
-            w.device_tau.resize(p.k);
-            w.host_tau.assign(p.k, T(0));
-        }
-        lapack_impl::larft_workspace_size<T>(h, p.nq, p.cap, &w.larft_bytes);
-        w.larft.resize(w.larft_bytes);
-    });
-    if constexpr (Distributed) {
-        qr_impl::replicate_tau(h, p.k, p.nb, p.csrc, tau, w.host_tau.data());
-        DDLA_CHECK(
-            ddlaMemcpy(h, w.device_tau.data(), w.host_tau.data(), std::size_t(p.k) * sizeof(T)));
-    }
-}
-
-// Entries on/above R's diagonal are never copied. The unit entry is explicit.
-template <bool Distributed, class T>
-void pack(const DdlaHandle_t &h, const Geometry &p, int first, int width, const T *a, T *panel) {
-    const int height = p.nq - first;
-    DDLA_CHECK(ddlaMemset(h, panel, 0, std::size_t(height) * width * sizeof(T)));
-    for (int j = 0; j < width; ++j) {
-        const int column = first + j;
-        if constexpr (Distributed) {
-            if (indxg2p(column, p.nb, p.csrc, h->npcols_) != h->mypcol_)
-                continue;
-            const int lc = indxg2l(column, p.nb, h->npcols_);
-            const int end = num_loc(p.nq, p.mb, h->myprow_, p.rsrc, h->nprows_);
-            for (int i = num_loc(column + 1, p.mb, h->myprow_, p.rsrc, h->nprows_); i < end;) {
-                const int global = indxl2g(i, p.mb, h->myprow_, p.rsrc, h->nprows_);
-                const int count = std::min(end - i, p.mb - global % p.mb);
-                DDLA_CHECK(ddlaMemcpy(h, panel + (global - first) + std::size_t(j) * height,
-                                      a + i + std::size_t(lc) * p.lda,
-                                      std::size_t(count) * sizeof(T)));
-                i += count;
-            }
-        } else if (column + 1 < p.nq)
-            DDLA_CHECK(ddlaMemcpy(h, panel + j + 1 + std::size_t(j) * height,
-                                  a + column + 1 + std::size_t(column) * p.lda,
-                                  std::size_t(p.nq - column - 1) * sizeof(T)));
-    }
-}
-
-template <DdlaBackend B, bool Distributed, class T>
-void apply_run(const DdlaHandle_t &h, const Geometry &p, const T *a, const T *tau, T *c,
-               const int *dc, Workspace<T> &w) {
-    const T one = T(1);
-    const bool backwards = (p.side == 'L') == (p.trans == 'N');
-    const int panels = (p.k - 1) / p.cap + 1;
-    for (int index = 0; index < panels; ++index) {
-        const int first = (backwards ? panels - 1 - index : index) * p.cap;
-        const int width = std::min(p.cap, p.k - first);
-        // Each panel acts as the identity on the first 'first' coordinates.
-        // Pack and communicate only the suffix, and apply it to the matching
-        // local suffix of C. Empty contraction ranks still join the reduction.
-        const int height = p.nq - first;
-        const bool left = p.side == 'L';
-        pack<Distributed>(h, p, first, width, a, w.panel.data());
-        T *full = w.panel.data();
-        if constexpr (Distributed) {
-            commAllReduce<B>(h, CommScope::Grid, w.panel.data(), w.reduced.data(),
-                             std::size_t(height) * width, cclSum);
-            full = w.reduced.data();
-        }
-        for (int j = 0; j < width; ++j)
-            DDLA_CHECK(ddlaMemcpy(h, full + j + std::size_t(j) * height, &one, sizeof(T)));
-        const T *scalars = Distributed ? w.device_tau.data() : tau;
-        lapack_impl::larft_run<B, T>(h, 'F', height, width, full, height, scalars + first,
-                                     w.tmat.data(), p.cap, w.larft.data(), w.larft_bytes);
-        T *v = full;
-        int ldv = height;
-        int skip = first;
-        if constexpr (Distributed) {
-            const int block = dc[left ? DDLA_MB_ : DDLA_NB_],
-                      source = dc[left ? DDLA_RSRC_ : DDLA_CSRC_];
-            const int me = left ? h->myprow_ : h->mypcol_, ranks = left ? h->nprows_ : h->npcols_;
-            const int count = left ? p.rows : p.cols;
-            skip = num_loc(first, block, me, source, ranks);
-            ldv = std::max(1, count - skip);
-            v = w.view.data();
-            for (int i = skip; i < count;) {
-                const int global = indxl2g(i, block, me, source, ranks),
-                          run = std::min(count - i, block - global % block);
-                DDLA_CHECK(ddlaMemcpy2D(h, v + (i - skip), std::size_t(ldv) * sizeof(T),
-                                        full + (global - first), std::size_t(height) * sizeof(T),
-                                        std::size_t(run) * sizeof(T), width));
-                i += run;
-            }
-        }
-        const int rows = left ? p.rows - skip : p.rows;
-        const int cols = left ? p.cols : p.cols - skip;
-        T *target = rows && cols ? c + (left ? std::size_t(skip) : std::size_t(skip) * p.ldc) : c;
-        const bool reduce = Distributed && (left ? h->nprows_ : h->npcols_) > 1;
-        detail::punmtr_run<B, T>(h, p.side, 'U', p.trans, rows, cols, width, ldv, p.cap, p.ldc,
-                                 left ? width : std::max(1, rows), reduce, v, w.tmat.data(), target,
-                                 w.product.data(), w.reduced_product.data());
-    }
-    DDLA_CHECK(ddlaSynchronize(h));
-}
-
-template <bool Distributed, class T>
-void identity(const DdlaHandle_t &h, const Geometry &p, T *a, const int *da) {
-    const T one = T(1);
-    for (int j = 0; j < p.cols; ++j) {
-        if (p.rows)
-            DDLA_CHECK(
-                ddlaMemset(h, a + std::size_t(j) * p.ldc, 0, std::size_t(p.rows) * sizeof(T)));
-        const int global =
-            Distributed ? indxl2g(j, da[DDLA_NB_], h->mypcol_, da[DDLA_CSRC_], h->npcols_) : j;
-        if (global >= p.m)
-            continue;
-        if constexpr (Distributed) {
-            if (indxg2p(global, da[DDLA_MB_], da[DDLA_RSRC_], h->nprows_) != h->myprow_)
-                continue;
-        }
-        const int row = Distributed ? indxg2l(global, da[DDLA_MB_], h->nprows_) : global;
-        DDLA_CHECK(ddlaMemcpy(h, a + row + std::size_t(j) * p.ldc, &one, sizeof(T)));
-    }
-    DDLA_CHECK(ddlaSynchronize(h));
-}
-
-template <DdlaBackend B, bool Distributed, class T>
-void apply(const DdlaHandle_t &h, char side, char trans, int m, int n, int k, const T *a, int lda,
-           const int *da, const T *tau, T *c, int ldc, const int *dc, int &info) {
-    const auto p =
-        check<B, Distributed, false>(h, side, trans, m, n, k, a, lda, da, tau, c, ldc, dc);
-    info = 0;
-    if (!m || !n || !k)
-        return;
-    Workspace<T> w(h);
-    prepare<B, Distributed>(h, p, tau, w);
-    apply_run<B, Distributed>(h, p, a, tau, c, dc, w);
-}
-
-template <DdlaBackend B, bool Distributed, class T>
-void generate(const DdlaHandle_t &h, int m, int n, int k, T *a, int lda, const int *da,
-              const T *tau, int &info) {
-    const auto p = check<B, Distributed, true>(h, 'L', 'N', m, n, k, a, lda, da, tau, a, lda, da);
-    info = 0;
+template <DdlaBackend Backend, bool Generate, typename T>
+LocalApplyGeometry check_local(const DdlaHandle_t& h, char side, char trans, int m, int n, int k,
+                               const T* a, int lda, const T* tau, T* c, int ldc)
+{
+    detail::require_backend<Backend>(h, "qr application");
+    LocalApplyGeometry g;
+    g.side = blas_impl::upper(side);
+    g.trans = blas_impl::upper(trans);
+    constexpr bool real = std::is_arithmetic_v<T>;
+    if ((g.side != 'L' && g.side != 'R') ||
+        (g.trans != 'N' && g.trans != 'C' && !(real && g.trans == 'T')))
+        throw std::invalid_argument("qr application invalid side or transpose");
+    // Standard LAPACK / vendor ORMQR expects 'T' rather than 'C' for real scalars.
+    if (real && g.trans == 'C')
+        g.trans = 'T';
+    g.m = m;
+    g.n = n;
+    g.k = k;
+    g.nq = g.side == 'L' ? m : n;
+    g.lda = lda;
+    g.ldc = ldc;
+    if (m < 0 || n < 0 || k < 0 || k > g.nq || (Generate && (n > m || k > n)))
+        throw std::invalid_argument("qr application invalid dimensions");
+    if (lda < std::max(1, g.nq) || ldc < std::max(1, m))
+        throw std::invalid_argument("qr application invalid leading dimension");
+    const int cap = std::min(k, 32);
+    if (cap && (g.nq > INT_MAX / 2 / cap || std::max(1, g.side == 'L' ? n : m) > INT_MAX / 2 / cap))
+        throw std::overflow_error("qr application product collective exceeds int");
     if (!m || !n)
-        return;
-    if (!k) {
-        identity<Distributed>(h, p, a, da);
-        return;
+        return g;
+    if ((Generate || k) && !c)
+        throw std::invalid_argument("qr application missing output");
+    if (!k)
+        return g;
+    if (!a || !tau)
+        throw std::invalid_argument("qr application missing reflector data");
+    const std::size_t out_bytes = (std::size_t(n - 1) * ldc + m) * sizeof(T);
+    if constexpr (!Generate) {
+        if (detail::matrix_overlaps(a, lda, g.nq, k, c, ldc, m, n) ||
+            detail::memory_overlaps(tau, std::size_t(k) * sizeof(T), c, out_bytes))
+            throw std::invalid_argument("qr application output overlaps factors or tau");
+    } else if (detail::memory_overlaps(tau, std::size_t(k) * sizeof(T), c, out_bytes)) {
+        throw std::invalid_argument("orgqr output overlaps tau");
     }
-    Workspace<T> w(h);
-    vector<T> saved(h);
-    Geometry stored = p;
-    checked_setup<Distributed>(h, [&] {
-        const int columns = Distributed ? num_loc(k, p.nb, h->mypcol_, p.csrc, h->npcols_) : k;
-        stored.lda = std::max(1, p.rows);
-        saved.resize(std::size_t(stored.lda) * columns);
-    });
-    prepare<B, Distributed>(h, p, tau, w);
-    // Save only tails before A becomes I. R and parent padding stay unread.
-    for (int j = 0; j < k; ++j) {
-        if constexpr (Distributed)
-            if (indxg2p(j, p.nb, p.csrc, h->npcols_) != h->mypcol_)
-                continue;
-        const int column = Distributed ? indxg2l(j, p.nb, h->npcols_) : j;
-        const int first =
-            Distributed ? num_loc(j + 1, p.mb, h->myprow_, p.rsrc, h->nprows_) : j + 1;
-        if (p.rows > first)
-            DDLA_CHECK(ddlaMemcpy(h, saved.data() + first + std::size_t(column) * stored.lda,
-                                  a + first + std::size_t(column) * p.lda,
-                                  std::size_t(p.rows - first) * sizeof(T)));
-    }
-    identity<Distributed>(h, p, a, da);
-    apply_run<B, Distributed>(h, stored, saved.data(), tau, a, da, w);
+    return g;
 }
-} // namespace qr_apply_impl
+
+template <typename T>
+void identity_local(const DdlaHandle_t& h, int m, int n, T* a, int lda)
+{
+    const T one = T(1);
+    for (int j = 0; j < n; ++j) {
+        DDLA_CHECK(ddlaMemset(h, a + std::size_t(j) * lda, 0, std::size_t(m) * sizeof(T)));
+        if (j < m)
+            DDLA_CHECK(ddlaMemcpy(h, a + j + std::size_t(j) * lda, &one, sizeof(T)));
+    }
+    DDLA_CHECK(ddlaSynchronize(h));
+}
+
+template <typename T>
+std::size_t ormqr_workspace_size(const DdlaHandle_t& h, const LocalApplyGeometry& g,
+                                 const T* a, const T* tau, T* c)
+{
+    if (!g.m || !g.n || !g.k) return 0;
+    if (h->backend == DdlaBackend::CPU) {
+        return static_cast<std::size_t>(
+            cpu_ormqr_lwork(g.side, g.trans, g.m, g.n, g.k, a, g.lda, tau, c, g.ldc)) * sizeof(T);
+    }
+#if DDLA_HAS_GPU
+    int lwork = 0;
+    SOLVER_CHECK(ormqr_buffer_size(
+        static_cast<gpusolverHandle_t>(h->solverH),
+        gpusolverSideMode(blas_impl::side(g.side)),
+        gpusolverOperation(blas_impl::op(g.trans)),
+        g.m, g.n, g.k, a, g.lda, tau, c, g.ldc, &lwork));
+    return detail::padded_bytes<int>(1) + static_cast<std::size_t>(std::max(1, lwork)) * sizeof(T);
+#else
+    return 0;
+#endif
+}
+
+template <typename T>
+std::size_t orgqr_workspace_size(const DdlaHandle_t& h, const LocalApplyGeometry& g,
+                                 T* a, const T* tau)
+{
+    if (!g.m || !g.n || !g.k) return 0;
+    if (h->backend == DdlaBackend::CPU) {
+        return static_cast<std::size_t>(
+            cpu_orgqr_lwork(g.m, g.n, g.k, a, g.lda, tau)) * sizeof(T);
+    }
+#if DDLA_HAS_GPU
+    int lwork = 0;
+    SOLVER_CHECK(orgqr_buffer_size(
+        static_cast<gpusolverHandle_t>(h->solverH),
+        g.m, g.n, g.k, a, g.lda, tau, &lwork));
+    return detail::padded_bytes<int>(1) + static_cast<std::size_t>(std::max(1, lwork)) * sizeof(T);
+#else
+    return 0;
+#endif
+}
+
+template <DdlaBackend Backend, typename T>
+void ormqr_run(const DdlaHandle_t& h, const LocalApplyGeometry& g, const T* a, const T* tau, T* c,
+               void* backend_work, std::size_t backend_bytes)
+{
+    if (!g.m || !g.n || !g.k) return;
+    if constexpr (Backend == DdlaBackend::CPU) {
+        const int lwork = static_cast<int>(
+            std::min<std::size_t>(backend_bytes / sizeof(T), std::numeric_limits<int>::max()));
+        int info = 0;
+        lapack_ormqr(g.side, g.trans, g.m, g.n, g.k, a, g.lda, tau, c, g.ldc,
+                     static_cast<T*>(backend_work), lwork, &info);
+        if (info != 0) throw std::runtime_error("ormqr: LAPACK call failed");
+    } else {
+#if DDLA_HAS_GPU
+        char* const base = static_cast<char*>(backend_work);
+        char* w = base;
+        int* const d_info = detail::take<int>(w, 1);
+        T* const work = reinterpret_cast<T*>(w);
+        assert(static_cast<std::size_t>(w - base) <= backend_bytes);
+        const std::size_t rest = backend_bytes - static_cast<std::size_t>(w - base);
+        const int lwork = static_cast<int>(
+            std::min<std::size_t>(rest / sizeof(T), std::numeric_limits<int>::max()));
+        try {
+            SOLVER_CHECK(ormqr_call(
+                static_cast<gpusolverHandle_t>(h->solverH),
+                gpusolverSideMode(blas_impl::side(g.side)),
+                gpusolverOperation(blas_impl::op(g.trans)),
+                g.m, g.n, g.k, a, g.lda, tau, c, g.ldc, work, lwork, d_info));
+            DDLA_CHECK(ddlaSynchronize(h));
+        } catch (...) {
+            try { (void)ddlaSynchronize(h); } catch (...) {}
+            throw;
+        }
+#endif
+    }
+}
+
+template <DdlaBackend Backend, typename T>
+void orgqr_run(const DdlaHandle_t& h, const LocalApplyGeometry& g, T* a, const T* tau,
+               void* backend_work, std::size_t backend_bytes)
+{
+    if (!g.m || !g.n) return;
+    if (!g.k) {
+        identity_local(h, g.m, g.n, a, g.lda);
+        return;
+    }
+    if constexpr (Backend == DdlaBackend::CPU) {
+        const int lwork = static_cast<int>(
+            std::min<std::size_t>(backend_bytes / sizeof(T), std::numeric_limits<int>::max()));
+        int info = 0;
+        lapack_orgqr(g.m, g.n, g.k, a, g.lda, tau, static_cast<T*>(backend_work), lwork, &info);
+        if (info != 0) throw std::runtime_error("orgqr: LAPACK call failed");
+    } else {
+#if DDLA_HAS_GPU
+        char* const base = static_cast<char*>(backend_work);
+        char* w = base;
+        int* const d_info = detail::take<int>(w, 1);
+        T* const work = reinterpret_cast<T*>(w);
+        assert(static_cast<std::size_t>(w - base) <= backend_bytes);
+        const std::size_t rest = backend_bytes - static_cast<std::size_t>(w - base);
+        const int lwork = static_cast<int>(
+            std::min<std::size_t>(rest / sizeof(T), std::numeric_limits<int>::max()));
+        try {
+            SOLVER_CHECK(orgqr_call(
+                static_cast<gpusolverHandle_t>(h->solverH),
+                g.m, g.n, g.k, a, g.lda, tau, work, lwork, d_info));
+            DDLA_CHECK(ddlaSynchronize(h));
+        } catch (...) {
+            try { (void)ddlaSynchronize(h); } catch (...) {}
+            throw;
+        }
+#endif
+    }
+}
+
+} // namespace
 
 template <DdlaBackend B, class T>
-void ormqr(const DdlaHandle_t &h, char side, char trans, int m, int n, int k, const T *a, int lda,
-           const T *tau, T *c, int ldc, int &info) {
-    qr_apply_impl::apply<B, false>(h, side, trans, m, n, k, a, lda, nullptr, tau, c, ldc, nullptr,
-                                   info);
+void ormqr(const DdlaHandle_t& h, char side, char trans, int m, int n, int k,
+           const T* a, int lda, const T* tau, T* c, int ldc, int& info)
+{
+    const auto g = check_local<B, false>(h, side, trans, m, n, k, a, lda, tau, c, ldc);
+    info = 0;
+    if (!m || !n || !k) return;
+    const std::size_t bytes = ormqr_workspace_size(h, g, a, tau, c);
+    vector<char> work(h, bytes);
+    ormqr_run<B>(h, g, a, tau, c, work.data(), bytes);
 }
+
 template <DdlaBackend B, class T>
-void orgqr(const DdlaHandle_t &h, int m, int n, int k, T *a, int lda, const T *tau, int &info) {
-    qr_apply_impl::generate<B, false>(h, m, n, k, a, lda, nullptr, tau, info);
+void orgqr(const DdlaHandle_t& h, int m, int n, int k, T* a, int lda, const T* tau, int& info)
+{
+    const auto g = check_local<B, true>(h, 'L', 'N', m, n, k, a, lda, tau, a, lda);
+    info = 0;
+    if (!m || !n) return;
+    if (!k) {
+        identity_local(h, m, n, a, lda);
+        return;
+    }
+    const std::size_t bytes = orgqr_workspace_size(h, g, a, tau);
+    vector<char> work(h, bytes);
+    orgqr_run<B>(h, g, a, tau, work.data(), bytes);
 }
-template <DdlaBackend B, class T>
-void pormqr(const DdlaHandle_t &h, char side, char trans, int m, int n, int k, const T *a,
-            const int *da, const T *tau, T *c, const int *dc, int &info) {
-    qr_apply_impl::apply<B, true>(h, side, trans, m, n, k, a, 1, da, tau, c, 1, dc, info);
-}
-template <DdlaBackend B, class T>
-void porgqr(const DdlaHandle_t &h, int m, int n, int k, T *a, const int *da, const T *tau,
-            int &info) {
-    qr_apply_impl::generate<B, true>(h, m, n, k, a, 1, da, tau, info);
-}
-#define DDLA_QR_APPLY(B, T)                                                                        \
-    template void ormqr<B, T>(const DdlaHandle_t &, char, char, int, int, int, const T *, int,     \
-                              const T *, T *, int, int &);                                         \
-    template void orgqr<B, T>(const DdlaHandle_t &, int, int, int, T *, int, const T *, int &);    \
-    template void pormqr<B, T>(const DdlaHandle_t &, char, char, int, int, int, const T *,         \
-                               const int *, const T *, T *, const int *, int &);                   \
-    template void porgqr<B, T>(const DdlaHandle_t &, int, int, int, T *, const int *, const T *,   \
-                               int &)
-DDLA_FOR_EACH_BACKEND_TYPE(DDLA_QR_APPLY)
-#undef DDLA_QR_APPLY
+
+#define DDLA_LOCAL_QR_APPLY(B, T)                                                                  \
+    template void ormqr<B, T>(const DdlaHandle_t&, char, char, int, int, int, const T*, int,       \
+                              const T*, T*, int, int&);                                            \
+    template void orgqr<B, T>(const DdlaHandle_t&, int, int, int, T*, int, const T*, int&)
+DDLA_FOR_EACH_BACKEND_TYPE(DDLA_LOCAL_QR_APPLY)
+#undef DDLA_LOCAL_QR_APPLY
+
 } // namespace ddla

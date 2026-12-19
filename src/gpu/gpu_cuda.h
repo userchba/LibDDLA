@@ -57,6 +57,17 @@ constexpr auto GPUSOLVER_FILL_MODE_LOWER = GPUBLAS_FILL_MODE_LOWER;
 constexpr auto GPUSOLVER_FILL_MODE_UPPER = GPUBLAS_FILL_MODE_UPPER;
 inline gpusolverFillMode_t gpusolverFillMode(gpublasFillMode_t uplo) { return uplo; }
 
+using gpusolverSideMode_t = gpublasSideMode_t;
+constexpr auto GPUSOLVER_SIDE_LEFT = GPUBLAS_SIDE_LEFT;
+constexpr auto GPUSOLVER_SIDE_RIGHT = GPUBLAS_SIDE_RIGHT;
+inline gpusolverSideMode_t gpusolverSideMode(gpublasSideMode_t side) { return side; }
+
+using gpusolverOperation_t = gpublasOperation_t;
+constexpr auto GPUSOLVER_OP_N = GPUBLAS_OP_N;
+constexpr auto GPUSOLVER_OP_T = GPUBLAS_OP_T;
+constexpr auto GPUSOLVER_OP_C = GPUBLAS_OP_C;
+inline gpusolverOperation_t gpusolverOperation(gpublasOperation_t op) { return op; }
+
 } // namespace ddla
 
 // ---- functions (global macros) ------------------------------------------------------------
