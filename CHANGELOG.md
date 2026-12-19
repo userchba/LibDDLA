@@ -68,6 +68,10 @@ final contracts below supersede intermediate `develop` interfaces.
   and hardware-scoped eigensolver routing. These are workload-dependent changes,
   not a release-wide speedup guarantee. A small large-case CPU PSTEDC regression
   was accepted; see the [performance notes](docs/releases/0.0.7.md#performance-and-limitations).
+- Automatic PGEMM selection for nontransposed long contractions, `k >= 8 max(m, n)`, now
+  takes the branch with the smallest logical payload instead of keeping `C`
+  stationary. On four DCUs this removed 1.8-4.4x penalties at
+  `(1024, 1024, 32768)`.
 
 Release-wide validation and publication remain pending; the release guide
 records the scope of checks actually run for this preparation.

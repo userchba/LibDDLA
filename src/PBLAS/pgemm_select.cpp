@@ -8,7 +8,24 @@ Algorithm select(char ta, char tb, int m, int n, int k,
                  const int* a, const int* b, const int* c, int pr, int pc)
 {
     if (pr == 1 && pc == 1) return Algorithm::AB;
-    // ScaLAPACK 2.2.2 PBLAS/SRC/pdgemm_.c, communication-volume model.
+    // Nontransposed long contractions, k >= 8 max(m, n): both inputs are then
+    // far larger than C, but the NN scores below keep C stationary on square
+    // grids for every k. Choose the smallest logical payload instead, one copy
+    // per additional receiver: AB broadcasts A and B, BC broadcasts B and
+    // reduces C, AC broadcasts A and reduces C. Ties prefer AB, then BC.
+    // Element widths are ignored, as in the scores. On four DCUs (nb = 128)
+    // this picks the fastest branch for (1024, 1024, 32768) on 2x2, 1x4 and
+    // 4x1, where the scores chose AB at 1.8-4.4 times the best time. The
+    // transposed scores already avoid AB there and were as fast or faster.
+    if (ta == 'N' && tb == 'N' && std::int64_t(k) >= 8 * std::int64_t(std::max(m, n))) {
+        const double mk = double(m) * k, kn = double(k) * n, mn = double(m) * n;
+        const double ab = mk * (pc - 1) + kn * (pr - 1);
+        const double bc = kn * (pr - 1) + mn * (pc - 1);
+        const double ac = mk * (pc - 1) + mn * (pr - 1);
+        if (ab <= std::min(bc, ac)) return Algorithm::AB;
+        return bc <= ac ? Algorithm::BC : Algorithm::AC;
+    }
+    // Otherwise: ScaLAPACK 2.2.2 PBLAS/SRC/pdgemm_.c, communication-volume model.
     // DNROC estimates the largest local extent in whole blocks. Use wide
     // arithmetic before rounding: dimensions themselves are public ints.
     auto loc = [](int extent, int block, int procs) {
