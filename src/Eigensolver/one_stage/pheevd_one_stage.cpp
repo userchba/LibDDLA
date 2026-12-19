@@ -23,6 +23,8 @@
 #include <array>
 #include <cassert>
 #include <climits>
+#include <cmath>
+#include <cstring>
 #include <complex>
 #include <optional>
 #include <stdexcept>
@@ -33,12 +35,13 @@ namespace ddla { namespace detail {
 template <DdlaBackend B, class T>
 static void one_stage_driver(const DdlaHandle_t& h, char job, char uplo, int n, T* a, const int* da,
                      typename real_type<T>::type* eval, T* z, const int* dz, int& info,
-                     OneStageTimes* times, int nev, bool stored_only) {
+                     OneStageTimes* times, int nev, bool stored_only,
+                     std::optional<double> target = std::nullopt) {
     info = 0;
-    const auto p = spectral_impl::one_stage_check<T>(h, B, job, uplo, n, a, da, eval, z, dz, nev, stored_only);
+    const auto p = spectral_impl::one_stage_check<T>(h, B, job, uplo, n, a, da, eval, z, dz, nev, stored_only, target);
     if (times)
         *times = {};
-    if (!n)
+    if (!p.n)
         return;
     // size, allocation and resources may fail on one rank only: agree before the collective run
     std::size_t backend_bytes = 0, host_bytes = 0;
@@ -69,7 +72,7 @@ template <class T>
 OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char job,
                              char uplo, int n, const T* a, const int* da,
                              const typename real_type<T>::type* eval, const T* z, const int* dz, int nev,
-                             bool stored_only) {
+                             bool stored_only, std::optional<double> target) {
     using R = typename real_type<T>::type;
     if (job == 'V' && nev == 0) job = 'N';
     auto p = detail::agree_check(h, "pheevd_one_stage", [&](detail::Agree&) {
@@ -78,6 +81,8 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         if (ddlaGetBackend(h) != backend || n < 0 || nev < 0 || nev > n || (job != 'N' && job != 'V') ||
             (uplo != 'U' && uplo != 'L'))
             throw std::invalid_argument("pheevd_one_stage: invalid arguments");
+        if (target && !std::isfinite(*target))
+            throw std::invalid_argument("pheevd_target: target must be finite");
         const auto check_layout = [&](const int* d) {
             if (d && (static_cast<long long>(d[DDLA_MB_]) * h->nprows_ > INT_MAX ||
                       static_cast<long long>(d[DDLA_NB_]) * h->npcols_ > INT_MAX))
@@ -89,7 +94,8 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
             n > da[DDLA_N_] || n > INT_MAX / 2)
             throw std::invalid_argument(
                 "pheevd_one_stage: requires square source-zero blocks and valid extent");
-        if (n && !eval)
+        const bool empty_target = target && !nev;
+        if (n && !empty_target && !eval)
             throw std::invalid_argument("pheevd_one_stage: missing eigenvalues");
         OneStagePlan result;
         result.backend = backend;
@@ -97,15 +103,18 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         result.job = job;
         result.uplo = uplo;
         result.stored_only = stored_only;
-        result.n = n;
+        result.n = empty_target ? 0 : n;
         result.nev = nev;
         ddlaGetGridDims(h, result.pr, result.pc);
         ddlaGetGridCoords(h, result.mr, result.mc);
         std::copy(da, da + DDLA_DLEN_, result.a.begin());
+        if (empty_target) return result;
         const int ar = num_loc(n, da[DDLA_MB_], result.mr, 0, result.pr),
                   ac = num_loc(n, da[DDLA_NB_], result.mc, 0, result.pc);
         if (ar > 0 && ac > 0 && !a)
             throw std::invalid_argument("pheevd_one_stage: missing active input");
+        if (target && detail::matrix_overlaps(a, da[DDLA_LLD_], ar, ac, eval, nev, nev, 1))
+            throw std::invalid_argument("pheevd_target: A and w overlap");
         if (job == 'V') {
             check_layout(dz);
             if (dz[DDLA_MB_] != da[DDLA_MB_] || dz[DDLA_RSRC_] != 0 || n > dz[DDLA_M_] || nev > dz[DDLA_N_])
@@ -114,6 +123,8 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
             const int zc = num_loc(nev, dz[DDLA_NB_], result.mc, dz[DDLA_CSRC_], result.pc);
             if (zr > 0 && zc > 0 && !z)
                 throw std::invalid_argument("pheevd_one_stage: missing active output");
+            if (target && detail::matrix_overlaps(z, dz[DDLA_LLD_], zr, zc, eval, nev, nev, 1))
+                throw std::invalid_argument("pheevd_target: Z and w overlap");
             std::copy(dz, dz + DDLA_DLEN_, result.z.begin());
             result.z[DDLA_M_] = n;
             result.z[DDLA_N_] = nev;
@@ -135,17 +146,33 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         }
         return result;
     });
-    int sig[22] = {n, job, uplo, int(backend), h->nprows_, h->npcols_};
+    int sig[27] = {n, job, uplo, int(backend), h->nprows_, h->npcols_};
     sig[20] = nev;
     sig[21] = int(stored_only);
+    sig[22] = int(target.has_value());
+    sig[23] = sizeof(T);
+    sig[24] = int(std::is_arithmetic_v<T>);
+    static_assert(sizeof(double) == 2*sizeof(int), "unexpected scalar size");
+    if (target && *target != 0) std::memcpy(sig + 25, &*target, sizeof(double));
     detail::descriptor_signature(sig + 6, da);
     if (job == 'V')
         detail::descriptor_signature(sig + 13, dz);
     detail::agree_signature(h, "pheevd_one_stage", sig);
+    if (target && !p.n) return p;
     if (stored_only)
         detail::pheevd_uplo_check_alias<T>(h, job, n, nev, a, da, eval, z, dz);
     const detail::RowShare row_share(n,h->nprocs);
-    p.selected_plan=selected_rows_policy<R>(h,job,n,nev,std::max(1,row_share.count(h->myid)));
+    const int ldy = std::max(1, row_share.count(h->myid));
+    if (target) {
+        detail::agree_local(h, "pheevd_target geometry", [&] {
+            p.selected_plan = selected::geometry<R>(h->comm, n, nev, h->myid, h->nprocs, ldy);
+            p.selected_plan.selection = job == 'V' ? selected::Selection::target_vectors
+                                                   : selected::Selection::target_values;
+            p.selected_plan.target = *target;
+        });
+    } else {
+        p.selected_plan = selected_rows_policy<R>(h, job, n, nev, ldy);
+    }
     if (!n)
         return p;
     if (job == 'V' && !stored_only) {
@@ -168,13 +195,12 @@ OneStagePlan one_stage_check(const DdlaHandle_t& h, DdlaBackend backend, char jo
         p.complete = pherm_complete_check(h, backend, uplo, n, a, da);
     if (job == 'V') {
         if (!p.selected_plan.n) p.vectors = pstedc_policy<R>(h, n, da[DDLA_MB_]);
-        const detail::RowShare rows(n,h->nprocs);
-        p.vectors.ldy = std::max(1,rows.count(h->myid));
+        p.vectors.ldy = ldy;
         // The driver owns a separate, tightly packed row slab, disjoint from d/e/w.
-        p.vectors.borrow_q2 = rows.count(h->myid)>0;
+        p.vectors.borrow_q2 = row_share.count(h->myid)>0;
         borrow_device_merge_work(p.vectors, p.output_scratch);
 
-    } else
+    } else if (!target)
         p.values = pstedc_values_policy<R>(h, n, da[DDLA_MB_]);
     return p;
 }
@@ -228,7 +254,10 @@ void one_stage_workspace_size(const DdlaHandle_t& h, const OneStagePlan& p, std:
             late = detail::padded_bytes<char>(late) + detail::padded_bytes<T>(p.saved_elements);
         stage(late, host);
     } else {
-        pstedc_workspace_size<R>(h, p.values, &bytes, &host);
+        if (p.selected_plan.n)
+            tridiagonal_rows_workspace_size<R>(h, p.selected_plan, p.vectors, &bytes, &host);
+        else
+            pstedc_workspace_size<R>(h, p.values, &bytes, &host);
         stage(bytes, host);
     }
     *backend_bytes = detail::padded_bytes<T>(std::max(1, p.n - 1)) + phase;
@@ -288,8 +317,12 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
         phetrd_run<B,T>(h,p,resources,a,tau,de,info,phase,phase_bytes,phase_host,phase_host_bytes);
         mark(times ? &times->reduction : nullptr);
         if (p.job == 'N') {
-            pstedc_run<B, R>(h, p.values, de, de + n, eval, nullptr, phase, phase_bytes,
-                             phase_host, phase_host_bytes);
+            if (p.selected_plan.n)
+                tridiagonal_rows_run<B,R>(h, p.selected_plan, p.vectors, nullptr, de, de+n,
+                    eval, nullptr, nullptr, phase, phase_bytes, phase_host, phase_host_bytes);
+            else
+                pstedc_run<B, R>(h, p.values, de, de + n, eval, nullptr, phase, phase_bytes,
+                                 phase_host, phase_host_bytes);
             mark(times ? &times->solve : nullptr);
             return;
         }
@@ -369,7 +402,7 @@ void one_stage_run(const DdlaHandle_t& h, const OneStagePlan& p, OneStageResourc
                                              const T*, const int*, int);                                     \
     template OneStagePlan one_stage_check<T>(const DdlaHandle_t&, DdlaBackend, char, char, int,              \
                                              const T*, const int*, const typename real_type<T>::type*,       \
-                                             const T*, const int*, int, bool);                               \
+                                             const T*, const int*, int, bool, std::optional<double>);        \
     template void one_stage_workspace_size<T>(const DdlaHandle_t&, const OneStagePlan&, std::size_t*,        \
                                               std::size_t*)
 DDLA_FOR_EACH_TYPE(INST_ONE_STAGE_CHECK)
@@ -390,7 +423,16 @@ void pheevd_one_stage_uplo(const DdlaHandle_t& h, char job, char uplo, int n, in
     detail::one_stage_driver<B,T>(h, job, uplo, n, a, da, eval, z, dz, info, nullptr, nev, true);
 }
 
+template <DdlaBackend B, class T>
+void pheevd_target(const DdlaHandle_t& h, char job, char uplo, int n, int nev,
+                   typename real_type<T>::type target, T* a, const int* da,
+                   typename real_type<T>::type* eval, T* z, const int* dz, int& info) {
+    detail::one_stage_driver<B,T>(h, job, uplo, n, a, da, eval, z, dz, info, nullptr, nev, false, target);
+}
+
 #define INST_NEV(B,T) \
+    template void pheevd_target<B,T>(const DdlaHandle_t&,char,char,int,int, \
+        typename real_type<T>::type,T*,const int*,typename real_type<T>::type*,T*,const int*,int&); \
     template void pheevd_one_stage<B,T>(const DdlaHandle_t&,char,char,int,int, \
         T*,const int*,typename real_type<T>::type*,T*,const int*,int&); \
     template void pheevd_one_stage_uplo<B,T>(const DdlaHandle_t&,char,char,int,int, \

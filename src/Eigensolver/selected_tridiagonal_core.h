@@ -1,6 +1,6 @@
 #ifndef DDLA_PRIVATE_SELECTED_TRIDIAGONAL_CORE_H
 #define DDLA_PRIVATE_SELECTED_TRIDIAGONAL_CORE_H
-// EXPERIMENTAL private selected solver; no public API/default adoption.
+// Private tridiagonal solver shared by the lowest-vector and target drivers.
 #include <mpi.h>
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +22,10 @@ struct Status {
     bool candidate_available=false, last_normwise_accepted=false;
     int last_candidate_index=-1;
 };
+enum class Selection { lowest, target_values, target_vectors };
 struct Plan {
+    Selection selection=Selection::lowest;
+    double target=0;
     MPI_Comm comm=MPI_COMM_NULL;
     int n=0, nev=0, rank=0, ranks=1, row0=0, rows=0, ldy=1;
     int max_iterations=24, max_restarts=4;
@@ -42,8 +45,10 @@ template<class R> Plan check(MPI_Comm,int n,int nev,const R* d,const R* e,R* w,
 // Pure rank-local arithmetic result, frozen by check. No LAPACK query.
 inline std::size_t workspace_bytes(const Plan& p) noexcept { return p.bytes; }
 // Unchecked preallocated execution; never allocates or creates resources.
-// Lowest nev vectors: rows [row0,row0+rows), column-major, stride ldy.
-// All n ascending eigenvalues are returned in host w. Published values are the
+// Target plans instead publish only nev ascending bisection values in w.
+// target_values ignores Y. target_vectors and lowest store nev vectors in
+// rows [row0,row0+rows), column-major, stride ldy.
+// Only lowest returns all n ascending eigenvalues in host w. Those are the
 // successful STERF values, uniformly rescaled; bisection never replaces a prefix.
 // Numerical failures are consistent on every rank; no D&C fallback.
 // scaling_loss returns before any w/Y write. Growth-based targeted inverse

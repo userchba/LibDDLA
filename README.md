@@ -1339,6 +1339,110 @@ route; an explicit one-stage request remains available. Single-rank automatic
 calls use the single-rank policy described above.
 
 
+### Eigenpairs nearest a target
+
+For a dense real symmetric or complex Hermitian matrix, use
+`pheevd_target` to find the `nev` states closest to a finite real `target`.
+For example, to request four states around zero from a complex double matrix,
+allocate `Z` with a distributed descriptor covering at least `n × 4` and call
+on every rank (for `n >= 4`)
+
+```cpp
+const int nev = 4;
+const double target = 0.0;
+double w[nev];
+int info = 0;
+ddla::pheevd_target<std::complex<double>>(handle, 'V', 'L', n, nev, target,
+                                          A, descA, w, Z, descZ, info);
+```
+
+- Each host receives exactly `nev` eigenvalues in ascending order. Column
+  `j` of `Z` corresponds to `w[j]`. An equal distance favors the lower
+  computed eigenvalue. A repeated eigenvalue may yield any orthonormal basis
+  for the selected part of its eigenspace.
+- Use `'N'` and null `Z` and `descZ` for values alone. All ranks must agree on
+  `target` and `0 <= nev <= n`. Zero requests leave the data untouched.
+- Supply the upper (`'U'`) or lower (`'L'`) triangle. Both halves of the active
+  matrix may be overwritten. As in `pheevd_one_stage`, use source-zero square
+  blocks for `A` and the same row distribution for `Z`. Keep `w` disjoint
+  from both matrices. Both precisions support real and complex matrices.
+
+The distributed one-stage Householder reduction still costs O(n³) operations.
+On the resulting real tridiagonal, rank zero uses a Sturm count and LAPACK
+bisection for at most `min(n, 2*nev)` candidates. Inverse iteration,
+distributed reorthogonalization and back-transformation process only the
+chosen vectors. The tridiagonal stage needs O(n*nev/P + n + P) storage per
+rank for P ranks. The dense matrix stays distributed. This entry ignores
+`DDLA_EIGEN_METHOD` and `DDLA_EIG_TRIDIAGONAL`. It throws on numerical
+failure, including failure to converge, without a full-spectrum fallback.
+
+### Restarted Krylov solver for a few states
+
+For one largest algebraic eigenpair of a real symmetric matrix, give `Z`
+a descriptor covering at least `n × 1`. This example assumes `n >= 24`.
+
+```cpp
+double w[1];
+int info = 0;
+ddla::pheevd_krylov<double>(handle, 'L', n, 1, "LA", 24,
+                            A, descA, w, Z, descZ, 1e-10, 50, info);
+```
+
+| `which` | Requested eigenvalues | Expansion operator |
+|---|---|---|
+| `"LA"` | Largest algebraic | A |
+| `"SA"` | Smallest algebraic | A |
+| `"LM"` | Largest absolute value, preserving sign | A |
+| `"TM"` | Closest to a finite real target | Solve (A − target I) Y = X |
+
+For example, the largest algebraic eigenvalue of a spectrum
+`{-9, -1, 4}` is 4. The largest by magnitude is −9.
+All four modes publish the chosen values in **ascending algebraic order**
+on each host and the corresponding columns of distributed `Z`.
+
+For four interior states of a complex Hermitian matrix around energy 0.25,
+with `n >= 32`, the optional arguments also expose convergence diagnostics.
+
+```cpp
+double w[4];
+int info = 0, cycles = 0, converged = 0;
+ddla::pheevd_krylov<std::complex<double>>(
+    handle, 'U', n, 4, "TM", 32, A, descA, w, Z, descZ,
+    1e-10, 50, info, 0.25, &cycles, &converged);
+```
+
+The Hermitian Krylov–Schur iteration expands a block Krylov basis, projects
+the operator into that space and keeps wanted Ritz vectors plus guard
+vectors across restarts. A second orthogonalization pass runs when the
+first substantially reduces a candidate's norm. Converged vectors stay
+in the retained space and are skipped as expansion seeds. Starting vectors
+are reproducible across process grids.
+
+- Choose `nev < ncv <= n` for a partial solve. A larger `ncv` leaves more room
+  for expansion and increases storage, orthogonalization and projection work.
+  The full-space case `nev = ncv = n` is also valid. Zero pairs skip all data
+  access. The iteration limit counts whole expansion and projection cycles.
+- Use square source-zero blocks for `A`. Only the selected triangle is input.
+  The solver scales and completes the matrix in place. Save a copy to reuse
+  the original matrix. Keep `A`, `w` and `Z` disjoint. Any valid 2D block-cyclic
+  descriptor covering the leading `n × nev` output is accepted for `Z`.
+- `LA`, `SA` and `LM` avoid dense factorization and tridiagonalization of A.
+  `TM` factors a distributed copy of the shifted matrix once using pivoted
+  LU. The block solves reuse those factors and never form a matrix inverse.
+  A zero pivot gives `info=4`. If the target can be an exact eigenvalue,
+  use [the direct target solver](#eigenpairs-nearest-a-target) on fresh input.
+- For P ranks, the basis and its images use O(n ncv/P) host storage and the
+  projected problem uses O(ncv²/P) storage, plus distribution rounding and
+  bounded panels of at most eight vectors. Dense matrix tiles, LU and the
+  projected eigensolver use the selected backend. GPU handles exchange vector
+  panels through host MPI and perform basis arithmetic on the host.
+- `info=0` requires every returned pair to pass
+  `||Ax − λx||₂ <= tolerance (||A||∞ + |λ|) ||x||₂` on the original problem.
+  This test assumes overlap with the wanted eigenspace and cannot rule out
+  a missed eigenvalue. `info=1` returns the latest approximations at the cycle
+  limit. Check `info` before consuming results. Other codes are documented in
+  [the C++ header](include/ddla/ddla.h).
+
 ### Partial iterative Hermitian eigenproblems
 
 ```cpp
