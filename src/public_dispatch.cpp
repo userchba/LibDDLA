@@ -1909,6 +1909,58 @@ template void sygvd<float>(const DdlaHandle_t& handle, char jobz, char uplo, int
 template void sygvd<double>(const DdlaHandle_t& handle, char jobz, char uplo, int n, double* A, int lda, double* B, int ldb, double* w, int* info);
 
 template <typename T>
+void syevdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, T* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return syevdBatched<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Warray, Zarray, ldz, infoArray, batchCount);
+#endif
+    return syevdBatched<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Warray, Zarray, ldz, infoArray, batchCount);
+}
+
+template void syevdBatched<float>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, float* const Aarray[], int lda, float* const Warray[], float* const Zarray[], int ldz, int* infoArray, int batchCount);
+template void syevdBatched<double>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, double* const Aarray[], int lda, double* const Warray[], double* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <typename T>
+void heevdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, typename real_type<T>::type* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return heevdBatched<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Warray, Zarray, ldz, infoArray, batchCount);
+#endif
+    return heevdBatched<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Warray, Zarray, ldz, infoArray, batchCount);
+}
+
+template void heevdBatched<std::complex<float>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<float>* const Aarray[], int lda, typename real_type<std::complex<float>>::type* const Warray[], std::complex<float>* const Zarray[], int ldz, int* infoArray, int batchCount);
+template void heevdBatched<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<double>* const Aarray[], int lda, typename real_type<std::complex<double>>::type* const Warray[], std::complex<double>* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <typename T>
+void sygvdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, T* const Barray[], int ldb, T* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return sygvdBatched<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Barray, ldb, Warray, Zarray, ldz, infoArray, batchCount);
+#endif
+    return sygvdBatched<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Barray, ldb, Warray, Zarray, ldz, infoArray, batchCount);
+}
+
+template void sygvdBatched<float>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, float* const Aarray[], int lda, float* const Barray[], int ldb, float* const Warray[], float* const Zarray[], int ldz, int* infoArray, int batchCount);
+template void sygvdBatched<double>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, double* const Aarray[], int lda, double* const Barray[], int ldb, double* const Warray[], double* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <typename T>
+void hegvdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, T* const Barray[], int ldb, typename real_type<T>::type* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return hegvdBatched<DdlaBackend::GPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Barray, ldb, Warray, Zarray, ldz, infoArray, batchCount);
+#endif
+    return hegvdBatched<DdlaBackend::CPU, T>(handle, jobz, uplo, n, nev, Aarray, lda, Barray, ldb, Warray, Zarray, ldz, infoArray, batchCount);
+}
+
+template void hegvdBatched<std::complex<float>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<float>* const Aarray[], int lda, std::complex<float>* const Barray[], int ldb, typename real_type<std::complex<float>>::type* const Warray[], std::complex<float>* const Zarray[], int ldz, int* infoArray, int batchCount);
+template void hegvdBatched<std::complex<double>>(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, std::complex<double>* const Aarray[], int lda, std::complex<double>* const Barray[], int ldb, typename real_type<std::complex<double>>::type* const Warray[], std::complex<double>* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <typename T>
 void phegst(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, const T* factorB, const int* descB)
 {
 #if DDLA_HAS_GPU

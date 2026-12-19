@@ -402,6 +402,18 @@ template <DdlaBackend Backend, typename T>
 void sygvd(const DdlaHandle_t& handle, char jobz, char uplo, int n, T* A, int lda, T* B, int ldb, T* w, int* info);
 
 template <DdlaBackend Backend, typename T>
+void syevdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, T* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <DdlaBackend Backend, typename T>
+void heevdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, typename real_type<T>::type* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <DdlaBackend Backend, typename T>
+void sygvdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, T* const Barray[], int ldb, T* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <DdlaBackend Backend, typename T>
+void hegvdBatched(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev, T* const Aarray[], int lda, T* const Barray[], int ldb, typename real_type<T>::type* const Warray[], T* const Zarray[], int ldz, int* infoArray, int batchCount);
+
+template <DdlaBackend Backend, typename T>
 void phegst(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA, const T* factorB, const int* descB);
 
 template <DdlaBackend Backend, typename T>

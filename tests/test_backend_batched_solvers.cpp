@@ -1,6 +1,7 @@
 #include <ddla/ddla.h>
 #include "backend_api.h"
 #include "ddla_stream.h"
+#include "generalized_eigen_test_common.h"
 #include "host_threads.h"
 
 #include <algorithm>
@@ -411,6 +412,328 @@ int check_potrf_batched(const ddla::DdlaHandle_t& h, char uplo, int n, int pad, 
     return failures;
 }
 
+// ---------------------------------------------------------------------------
+// 4. syevdBatched / heevdBatched
+// ---------------------------------------------------------------------------
+template <typename T>
+std::vector<T> make_known_std_matrix(int n, int ld, char uplo, int batch_idx, bool repeated, bool poison_unused = true)
+{
+    std::vector<T> mat(static_cast<std::size_t>(ld) * static_cast<std::size_t>(n), guard_sentinel<T>());
+    const double shift = 0.5 * batch_idx;
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const std::size_t idx = static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ld;
+            if ((uplo == 'U' && i <= j) || (uplo == 'L' && i >= j)) {
+                T val = generalized_test::standard<T>(i, j, n, repeated);
+                if (i == j) {
+                    if constexpr (Tr<T>::is_complex)
+                        val = T(val.real() + static_cast<typename ddla::real_type<T>::type>(shift),
+                                static_cast<typename ddla::real_type<T>::type>(0.7 + 0.1 * i));
+                    else
+                        val = static_cast<T>(val + shift);
+                }
+                mat[idx] = val;
+            } else {
+                mat[idx] = poison_unused ? nan_sentinel<T>() : Tr<T>::make(0.0, 0.0);
+            }
+        }
+    }
+    return mat;
+}
+
+template <typename T>
+void call_eig_batched(const ddla::DdlaHandle_t& h, char jobz, char uplo, int n, int nev,
+                      T* const A[], int lda, typename ddla::real_type<T>::type* const W[],
+                      T* const Z[], int ldz, int* info, int batch)
+{
+    if constexpr (Tr<T>::is_complex)
+        ddla::heevdBatched<T>(h, jobz, uplo, n, nev, A, lda, W, Z, ldz, info, batch);
+    else
+        ddla::syevdBatched<T>(h, jobz, uplo, n, nev, A, lda, W, Z, ldz, info, batch);
+}
+
+template <typename T>
+int check_eig_batched(const ddla::DdlaHandle_t& h, char jobz, char uplo, int n, int nev,
+                      int pad_a, int pad_z, int batch, bool alias_z, bool repeated)
+{
+    using R = typename ddla::real_type<T>::type;
+    int failures = 0;
+    const bool vectors = (jobz == 'V' && nev > 0);
+    const int lda = std::max(1, n + pad_a);
+    const int ldz = alias_z ? lda : std::max(1, n + pad_z);
+    const int zcols = alias_z ? n : std::max(1, nev + 2);
+
+    BatchBufs<T> A_buf(h, batch, static_cast<std::size_t>(lda) * std::max(1, n));
+    BatchBufs<T> Z_buf(h, alias_z ? 0 : batch, static_cast<std::size_t>(ldz) * static_cast<std::size_t>(zcols));
+    BatchBufs<R> W_buf(h, batch, static_cast<std::size_t>(n + 4));
+    Buf<int> info_buf(h, static_cast<std::size_t>(batch));
+
+    // Warray points inside [2 .. n+1] leaving 2-element guards before & after.
+    std::vector<R*> w_host_ptrs(static_cast<std::size_t>(batch));
+    for (int b = 0; b < batch; ++b)
+        w_host_ptrs[static_cast<std::size_t>(b)] = W_buf.host_ptrs[static_cast<std::size_t>(b)] + 2;
+    Buf<R*> w_dev_ptrs(h, static_cast<std::size_t>(batch));
+    if (batch > 0) w_dev_ptrs.up(w_host_ptrs);
+    R* const* Warray = (h->backend == ddla::DdlaBackend::CPU) ? w_host_ptrs.data() : w_dev_ptrs.p;
+
+    std::vector<std::vector<T>> A_full(static_cast<std::size_t>(batch));
+    const R w_guard = static_cast<R>(-9876.0);
+    for (int b = 0; b < batch; ++b) {
+        const auto A_src = make_known_std_matrix<T>(n, lda, uplo, b, repeated, true);
+        A_full[static_cast<std::size_t>(b)] = make_known_std_matrix<T>(n, n, uplo, b, repeated, false);
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                if ((uplo == 'U' && i > j) || (uplo == 'L' && i < j)) {
+                    const T v = A_full[static_cast<std::size_t>(b)][static_cast<std::size_t>(j) + static_cast<std::size_t>(i) * n];
+                    A_full[static_cast<std::size_t>(b)][static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * n] = Tr<T>::conj(v);
+                } else if (i == j) {
+                    const T v = A_full[static_cast<std::size_t>(b)][static_cast<std::size_t>(i) + static_cast<std::size_t>(i) * n];
+                    A_full[static_cast<std::size_t>(b)][static_cast<std::size_t>(i) + static_cast<std::size_t>(i) * n] =
+                        Tr<T>::make(static_cast<double>(std::real(v)), 0.0);
+                }
+            }
+        }
+        A_buf.mats[static_cast<std::size_t>(b)].up(A_src);
+        W_buf.mats[static_cast<std::size_t>(b)].up(std::vector<R>(static_cast<std::size_t>(n + 4), w_guard));
+        if (!alias_z && batch > 0)
+            Z_buf.mats[static_cast<std::size_t>(b)].up(std::vector<T>(static_cast<std::size_t>(ldz) * zcols, guard_sentinel<T>()));
+    }
+    info_buf.up(std::vector<int>(static_cast<std::size_t>(batch), -77));
+
+    T* const* Zarray = !vectors ? nullptr : (alias_z ? A_buf.array() : Z_buf.array());
+    call_eig_batched<T>(h, jobz, uplo, n, nev, A_buf.array(), lda, Warray, Zarray, ldz, info_buf.p, batch);
+    ddlaSynchronize(h);
+
+    const auto infos = info_buf.down();
+    const double eps = static_cast<double>(std::numeric_limits<R>::epsilon());
+    for (int b = 0; b < batch; ++b) {
+        if (infos[static_cast<std::size_t>(b)] != 0) {
+            report("heevdBatched", "info=" + std::to_string(infos[static_cast<std::size_t>(b)]));
+            ++failures;
+        }
+        const auto w_all = W_buf.mats[static_cast<std::size_t>(b)].down();
+        if (w_all[0] != w_guard || w_all[1] != w_guard ||
+            w_all[static_cast<std::size_t>(n + 2)] != w_guard ||
+            w_all[static_cast<std::size_t>(n + 3)] != w_guard) {
+            report("heevdBatched", "eigenvalue guards overwritten");
+            return failures + 1;
+        }
+        const double shift = 0.5 * b;
+        double ev_err = 0.0;
+        for (int i = 0; i < n; ++i) {
+            const double want = generalized_test::eigenvalue(i, repeated) + shift;
+            const double diff = std::abs(double(w_all[static_cast<std::size_t>(2 + i)]) - want);
+            ev_err = std::max(ev_err, diff / (eps * std::max(1, n) * std::max(1.0, std::abs(want))));
+        }
+        if (!(ev_err <= 200.0)) {
+            report("heevdBatched", "eigenvalue scaled err=" + std::to_string(ev_err));
+            ++failures;
+        }
+        const auto a_out = A_buf.mats[static_cast<std::size_t>(b)].down();
+        for (int j = 0; j < n; ++j) {
+            for (int i = n; i < lda; ++i) {
+                if (!same_bits(a_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * lda], guard_sentinel<T>())) {
+                    report("heevdBatched", "A padding overwritten");
+                    return failures + 1;
+                }
+            }
+        }
+        if (vectors) {
+            const auto z_out = alias_z ? a_out : Z_buf.mats[static_cast<std::size_t>(b)].down();
+            if (!alias_z) {
+                for (int j = 0; j < zcols; ++j) {
+                    for (int i = 0; i < ldz; ++i) {
+                        if (j >= nev || i >= n) {
+                            if (!same_bits(z_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldz],
+                                           guard_sentinel<T>())) {
+                                report("heevdBatched", "Z padding or extra cols overwritten");
+                                return failures + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            const auto& Af = A_full[static_cast<std::size_t>(b)];
+            double norma = 0.0;
+            for (int i = 0; i < n; ++i) {
+                double rowsum = 0.0;
+                for (int j = 0; j < n; ++j) rowsum += std::abs(Tr<T>::wide(Af[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * n]));
+                norma = std::max(norma, rowsum);
+            }
+            double res_err = 0.0, orth_err = 0.0;
+            for (int j = 0; j < nev; ++j) {
+                double rnorm = 0.0, znorm = 0.0;
+                for (int i = 0; i < n; ++i) {
+                    std::complex<double> az(0.0, 0.0);
+                    for (int k = 0; k < n; ++k) {
+                        az += Tr<T>::wide(Af[static_cast<std::size_t>(i) + static_cast<std::size_t>(k) * n])
+                            * Tr<T>::wide(z_out[static_cast<std::size_t>(k) + static_cast<std::size_t>(j) * ldz]);
+                    }
+                    const auto zij = Tr<T>::wide(z_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldz]);
+                    const double r = std::abs(az - double(w_all[static_cast<std::size_t>(2 + j)]) * zij);
+                    rnorm = std::max(rnorm, r);
+                    znorm = std::max(znorm, std::abs(zij));
+                }
+                res_err = std::max(res_err, rnorm / (eps * std::max(1, n) * std::max(norma, 1.0) * std::max(znorm, 1e-30)));
+                for (int i = 0; i < nev; ++i) {
+                    std::complex<double> dot(0.0, 0.0);
+                    for (int k = 0; k < n; ++k) {
+                        dot += std::conj(Tr<T>::wide(z_out[static_cast<std::size_t>(k) + static_cast<std::size_t>(i) * ldz]))
+                             * Tr<T>::wide(z_out[static_cast<std::size_t>(k) + static_cast<std::size_t>(j) * ldz]);
+                    }
+                    orth_err = std::max(orth_err, std::abs(dot - (i == j ? 1.0 : 0.0)) / (eps * std::max(1, n)));
+                }
+            }
+            if (!(res_err <= 200.0) || !(orth_err <= 200.0)) {
+                report("heevdBatched", "res=" + std::to_string(res_err) + " orth=" + std::to_string(orth_err));
+                ++failures;
+            }
+        }
+    }
+    return failures;
+}
+
+// ---------------------------------------------------------------------------
+// 5. sygvdBatched / hegvdBatched (including partial/full non-PD failures)
+// ---------------------------------------------------------------------------
+template <typename T>
+void call_geig_batched(const ddla::DdlaHandle_t& h, char jobz, char uplo, int n, int nev,
+                       T* const A[], int lda, T* const B[], int ldb,
+                       typename ddla::real_type<T>::type* const W[],
+                       T* const Z[], int ldz, int* info, int batch)
+{
+    if constexpr (Tr<T>::is_complex)
+        ddla::hegvdBatched<T>(h, jobz, uplo, n, nev, A, lda, B, ldb, W, Z, ldz, info, batch);
+    else
+        ddla::sygvdBatched<T>(h, jobz, uplo, n, nev, A, lda, B, ldb, W, Z, ldz, info, batch);
+}
+
+template <typename T>
+int check_geig_batched(const ddla::DdlaHandle_t& h, char jobz, char uplo, int n, int nev,
+                       int pad_a, int pad_b, int pad_z, int batch, bool alias_z, bool repeated,
+                       int fail_idx = -1, int fail_minor = 0)
+{
+    using R = typename ddla::real_type<T>::type;
+    int failures = 0;
+    const bool vectors = (jobz == 'V' && nev > 0);
+    const int lda = std::max(1, n + pad_a);
+    const int ldb = std::max(1, n + pad_b);
+    const int ldz = alias_z ? lda : std::max(1, n + pad_z);
+    const int zcols = alias_z ? n : std::max(1, nev + 2);
+
+    BatchBufs<T> A_buf(h, batch, static_cast<std::size_t>(lda) * std::max(1, n));
+    BatchBufs<T> B_buf(h, batch, static_cast<std::size_t>(ldb) * std::max(1, n));
+    BatchBufs<T> Z_buf(h, alias_z ? 0 : batch, static_cast<std::size_t>(ldz) * static_cast<std::size_t>(zcols));
+    BatchBufs<R> W_buf(h, batch, static_cast<std::size_t>(n + 4));
+    Buf<int> info_buf(h, static_cast<std::size_t>(batch));
+
+    std::vector<R*> w_host_ptrs(static_cast<std::size_t>(batch));
+    for (int b = 0; b < batch; ++b)
+        w_host_ptrs[static_cast<std::size_t>(b)] = W_buf.host_ptrs[static_cast<std::size_t>(b)] + 2;
+    Buf<R*> w_dev_ptrs(h, static_cast<std::size_t>(batch));
+    if (batch > 0) w_dev_ptrs.up(w_host_ptrs);
+    R* const* Warray = (h->backend == ddla::DdlaBackend::CPU) ? w_host_ptrs.data() : w_dev_ptrs.p;
+
+    const R w_guard = static_cast<R>(-9876.0);
+    std::vector<std::vector<T>> A_orig(static_cast<std::size_t>(batch));
+    std::vector<std::vector<T>> Z_orig(static_cast<std::size_t>(batch));
+    for (int b = 0; b < batch; ++b) {
+        std::vector<T> aa(static_cast<std::size_t>(lda) * std::max(1, n), guard_sentinel<T>());
+        std::vector<T> bb(static_cast<std::size_t>(ldb) * std::max(1, n), guard_sentinel<T>());
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                const bool stored = (uplo == 'U') ? (i <= j) : (i >= j);
+                aa[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * lda] =
+                    stored ? generalized_test::a<T>(i, j, n, repeated) : nan_sentinel<T>();
+                bb[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldb] =
+                    stored ? generalized_test::b<T>(i, j, n) : nan_sentinel<T>();
+            }
+        }
+        if (b == fail_idx && fail_minor > 0 && fail_minor <= n) {
+            const int km1 = fail_minor - 1;
+            bb[static_cast<std::size_t>(km1) + static_cast<std::size_t>(km1) * ldb] = Tr<T>::make(-1.0, 0.0);
+        }
+        A_orig[static_cast<std::size_t>(b)] = aa;
+        A_buf.mats[static_cast<std::size_t>(b)].up(aa);
+        B_buf.mats[static_cast<std::size_t>(b)].up(bb);
+        W_buf.mats[static_cast<std::size_t>(b)].up(std::vector<R>(static_cast<std::size_t>(n + 4), w_guard));
+        if (!alias_z && batch > 0) {
+            Z_orig[static_cast<std::size_t>(b)].assign(static_cast<std::size_t>(ldz) * zcols, guard_sentinel<T>());
+            Z_buf.mats[static_cast<std::size_t>(b)].up(Z_orig[static_cast<std::size_t>(b)]);
+        }
+    }
+    info_buf.up(std::vector<int>(static_cast<std::size_t>(batch), -77));
+
+    T* const* Zarray = !vectors ? nullptr : (alias_z ? A_buf.array() : Z_buf.array());
+    call_geig_batched<T>(h, jobz, uplo, n, nev,
+                         A_buf.array(), lda, B_buf.array(), ldb,
+                         Warray, Zarray, ldz, info_buf.p, batch);
+    ddlaSynchronize(h);
+
+    const auto infos = info_buf.down();
+    for (int b = 0; b < batch; ++b) {
+        const auto a_out = A_buf.mats[static_cast<std::size_t>(b)].down();
+        const auto b_out = B_buf.mats[static_cast<std::size_t>(b)].down();
+        const auto w_all = W_buf.mats[static_cast<std::size_t>(b)].down();
+        const bool is_fail = (b == fail_idx && fail_minor > 0 && fail_minor <= n);
+        const int want_info = is_fail ? (n + fail_minor) : 0;
+        if (infos[static_cast<std::size_t>(b)] != want_info) {
+            report("hegvdBatched", "info[" + std::to_string(b) + "]=" +
+                   std::to_string(infos[static_cast<std::size_t>(b)]) + " want=" + std::to_string(want_info));
+            ++failures;
+        }
+        if (w_all[0] != w_guard || w_all[1] != w_guard ||
+            w_all[static_cast<std::size_t>(n + 2)] != w_guard ||
+            w_all[static_cast<std::size_t>(n + 3)] != w_guard) {
+            report("hegvdBatched", "W guards overwritten");
+            return failures + 1;
+        }
+        for (int j = 0; j < n; ++j) {
+            for (int i = n; i < lda; ++i)
+                if (!same_bits(a_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * lda], guard_sentinel<T>()))
+                    return failures + 1;
+            for (int i = n; i < ldb; ++i)
+                if (!same_bits(b_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldb], guard_sentinel<T>()))
+                    return failures + 1;
+        }
+        if (is_fail) {
+            if (std::memcmp(a_out.data(), A_orig[static_cast<std::size_t>(b)].data(), a_out.size() * sizeof(T)) != 0 ||
+                w_all != std::vector<R>(static_cast<std::size_t>(n + 4), w_guard)) {
+                report("hegvdBatched", "failed slot modified A or W");
+                ++failures;
+            }
+            if (vectors && !alias_z) {
+                const auto z_out = Z_buf.mats[static_cast<std::size_t>(b)].down();
+                if (std::memcmp(z_out.data(), Z_orig[static_cast<std::size_t>(b)].data(), z_out.size() * sizeof(T)) != 0) {
+                    report("hegvdBatched", "failed slot modified separate Z");
+                    ++failures;
+                }
+            }
+            continue;
+        }
+        std::vector<T> z_compact(static_cast<std::size_t>(n) * (vectors ? nev : 0));
+        if (vectors) {
+            const auto z_out = alias_z ? a_out : Z_buf.mats[static_cast<std::size_t>(b)].down();
+            if (!alias_z) {
+                for (int j = 0; j < zcols; ++j)
+                    for (int i = 0; i < ldz; ++i)
+                        if ((j >= nev || i >= n) &&
+                            !same_bits(z_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldz],
+                                       guard_sentinel<T>())) {
+                            report("hegvdBatched", "Z padding or extra cols overwritten");
+                            return failures + 1;
+                        }
+            }
+            for (int j = 0; j < nev; ++j)
+                for (int i = 0; i < n; ++i)
+                    z_compact[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * n] =
+                        z_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldz];
+        }
+        generalized_test::verify<T>(h, n, vectors ? nev : 0, w_all.data() + 2, z_compact, repeated);
+    }
+    return failures;
+}
+
 template <ddla::DdlaBackend Backend, typename T>
 int run_type(const ddla::DdlaHandle_t& h)
 {
@@ -438,6 +761,28 @@ int run_type(const ddla::DdlaHandle_t& h)
         failures += check_potrf_batched<T>(h, uplo, 0, 0, 4, -1, 0);
         failures += check_potrf_batched<T>(h, uplo, 5, 0, 0, -1, 0);
     }
+
+    for (char uplo : {'U', 'L'}) {
+        failures += check_eig_batched<T>(h, 'V', uplo, 1, 1, 2, 3, 5, false, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 9, 4, 3, 2, 6, false, true);
+        failures += check_eig_batched<T>(h, 'V', uplo, 9, 5, 2, 0, 6, true, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 7, 0, 2, 1, 4, false, false);
+        failures += check_eig_batched<T>(h, 'N', uplo, 7, 3, 1, 1, 4, false, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 0, 0, 0, 0, 3, false, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 5, 2, 0, 0, 0, false, false);
+    }
+
+    for (char uplo : {'U', 'L'}) {
+        failures += check_geig_batched<T>(h, 'V', uplo, 1, 1, 2, 3, 2, 5, false, false);
+        failures += check_geig_batched<T>(h, 'V', uplo, 11, 5, 3, 2, 4, 6, false, true);
+        failures += check_geig_batched<T>(h, 'V', uplo, 9, 4, 2, 2, 0, 6, true, false);
+        failures += check_geig_batched<T>(h, 'V', uplo, 7, 0, 2, 1, 1, 4, false, false);
+        failures += check_geig_batched<T>(h, 'N', uplo, 7, 4, 1, 1, 1, 4, false, false);
+        failures += check_geig_batched<T>(h, 'V', uplo, 7, 4, 2, 2, 2, 5, false, false, 2, 3);
+        failures += check_geig_batched<T>(h, 'V', uplo, 7, 4, 2, 2, 2, 1, false, false, 0, 4);
+        failures += check_geig_batched<T>(h, 'V', uplo, 0, 0, 0, 0, 0, 3, false, false);
+        failures += check_geig_batched<T>(h, 'V', uplo, 5, 2, 0, 0, 0, 0, false, false);
+    }
     return failures;
 }
 
@@ -445,9 +790,11 @@ template <ddla::DdlaBackend Backend>
 int check_rejections(const ddla::DdlaHandle_t& h, const ddla::DdlaHandle_t& other)
 {
     int failures = 0;
-    double a[32] = {}, b[32] = {};
+    double a[32] = {}, b[32] = {}, w[16] = {}, z[32] = {};
     double* aa[2] = {a, a + 16};
     double* ba[2] = {b, b + 16};
+    double* wa[2] = {w, w + 8};
+    double* za[2] = {z, z + 16};
     int infos[2] = {};
 
     auto expect_throw = [&](const std::function<void()>& fn, const char* what) {
@@ -475,15 +822,27 @@ int check_rejections(const ddla::DdlaHandle_t& h, const ddla::DdlaHandle_t& othe
     expect_throw([&] { ddla::potrfBatched<double>(h, 'U', 2, aa, 2, nullptr, 1); }, "potrf null info");
     expect_throw([&] { ddla::potrfBatched<double>(h, 'U', 3, aa, 2, infos, 1); }, "potrf lda");
 
+    expect_throw([&] { ddla::syevdBatched<double>(h, 'X', 'U', 2, 2, aa, 2, wa, za, 2, infos, 1); }, "syevd bad jobz");
+    expect_throw([&] { ddla::syevdBatched<double>(h, 'V', 'U', 2, 3, aa, 2, wa, za, 2, infos, 1); }, "syevd nev > n");
+    expect_throw([&] { ddla::syevdBatched<double>(h, 'V', 'U', 2, 2, aa, 2, wa, aa, 3, infos, 1); }, "syevd Z==A bad ldz");
+    expect_throw([&] { ddla::syevdBatched<double>(h, 'V', 'U', 2, 2, aa, 2, wa, nullptr, 2, infos, 1); }, "syevd null Zarray");
+
+    expect_throw([&] { ddla::sygvdBatched<double>(h, 'V', 'U', 2, 2, aa, 2, aa, 2, wa, za, 2, infos, 1); }, "sygvd A==B");
+    expect_throw([&] { ddla::sygvdBatched<double>(h, 'V', 'U', 2, 2, aa, 2, ba, 2, wa, ba, 2, infos, 1); }, "sygvd Z==B");
+    expect_throw([&] { ddla::sygvdBatched<double>(h, 'V', 'U', 2, 2, aa, 2, ba, 1, wa, za, 2, infos, 1); }, "sygvd bad ldb");
+
     if constexpr (Backend == ddla::DdlaBackend::CPU) {
         double* overlap_ab[1] = {a};
         expect_throw([&] { ddla::trsmBatched<double>(h, 'L', 'U', 'N', 'N', 2, 2, 1.0, overlap_ab, 2, overlap_ab, 2, 1); }, "trsm CPU overlap");
+        expect_throw([&] { ddla::sygvdBatched<double>(h, 'V', 'U', 2, 2, aa, 2, overlap_ab, 2, wa, za, 2, infos, 1); }, "sygvd CPU overlap");
     }
 
     if (other) {
         expect_throw([&] { ddla::hermBatched<Backend, double>(other, 'U', 2, aa, 2, 1); }, "backend mismatch herm");
         expect_throw([&] { ddla::trsmBatched<Backend, double>(other, 'L', 'U', 'N', 'N', 2, 2, 1.0, aa, 2, ba, 2, 1); }, "backend mismatch trsm");
         expect_throw([&] { ddla::potrfBatched<Backend, double>(other, 'U', 2, aa, 2, infos, 1); }, "backend mismatch potrf");
+        expect_throw([&] { ddla::syevdBatched<Backend, double>(other, 'V', 'U', 2, 2, aa, 2, wa, za, 2, infos, 1); }, "backend mismatch syevd");
+        expect_throw([&] { ddla::sygvdBatched<Backend, double>(other, 'V', 'U', 2, 2, aa, 2, ba, 2, wa, za, 2, infos, 1); }, "backend mismatch sygvd");
     }
     return failures;
 }
@@ -511,6 +870,16 @@ int check_cpu_openmp_and_blas_restore()
     failures += check_herm_syrm<std::complex<double>>(h, true, 'U', 9, 3, 9);
     if (ddla::detail::ScopedBlasThreads::current() != blas_before) {
         report("omp blas restore", "thread count mutated after hermBatched");
+        ++failures;
+    }
+    failures += check_geig_batched<double>(h, 'V', 'L', 9, 4, 2, 2, 2, 9, false, true);
+    if (ddla::detail::ScopedBlasThreads::current() != blas_before) {
+        report("omp blas restore", "thread count mutated after hegvdBatched");
+        ++failures;
+    }
+    failures += check_eig_batched<std::complex<double>>(h, 'V', 'U', 9, 5, 2, 2, 9, false, false);
+    if (ddla::detail::ScopedBlasThreads::current() != blas_before) {
+        report("omp blas restore", "thread count mutated after heevdBatched");
         ++failures;
     }
     ddla::ddlaDestroy(h);

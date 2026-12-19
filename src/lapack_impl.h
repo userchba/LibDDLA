@@ -182,6 +182,25 @@ void heevd_run(const DdlaHandle_t&, char, char, int, T*, int,
     typename real_type<T>::type*, T*, int, typename real_type<T>::type*, int,
     int*, int, int*, T* padding);
 
+template <class T>
+void heevd_cpu_exec(char job, char uplo, int n, T* a, int lda,
+    typename real_type<T>::type* w, T* work, int lwork,
+    typename real_type<T>::type* rwork, int lrwork, int* iwork, int liwork, int* info);
+
+template <class T>
+void heevd_gpu_exec(void* stream, void* solver, char job, char uplo, int n,
+    T* a, int lda, typename real_type<T>::type* w, T* work, int lwork,
+    int* info, T* padding);
+
+template <class T>
+void hegvd_cpu_workspace_size(char job, char uplo, int n,
+    int& lwork, int& lrwork, int& liwork);
+
+template <class T>
+void hegvd_cpu_exec(char job, char uplo, int n, T* a, int lda, T* b, int ldb,
+    typename real_type<T>::type* w, T* work, int lwork,
+    typename real_type<T>::type* rwork, int lrwork, int* iwork, int liwork, int* info);
+
 // Shared convenience owner used by public real SYEVD and complex HEEVD.
 // Inner callers instead use the check/query/run components and reuse scratch.
 template <DdlaBackend B, class T>
@@ -214,6 +233,53 @@ template <DdlaBackend Backend, typename T>
 void hermBatched_run(
     const DdlaHandle_t& handle, char uplo, int n,
     T* const Aarray[], int lda, int batchCount, bool hermitian);
+
+template <DdlaBackend Backend, typename T>
+void heevdBatched_check(
+    const DdlaHandle_t& handle, char& jobz, char& uplo, int n, int nev,
+    T* const Aarray[], int lda,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[], int ldz,
+    const int* infoArray, int batchCount);
+
+template <typename T>
+void heevdBatched_workspace_size(
+    const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    int lda, int batchCount, std::size_t* backend_bytes, std::size_t* host_bytes);
+
+template <DdlaBackend Backend, typename T>
+void heevdBatched_run(
+    const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* const Aarray[], int lda,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[], int ldz,
+    int* infoArray, int batchCount,
+    void* backend_work, std::size_t backend_bytes,
+    void* host_work, std::size_t host_bytes);
+
+template <DdlaBackend Backend, typename T>
+void hegvdBatched_check(
+    const DdlaHandle_t& handle, char& jobz, char& uplo, int n, int nev,
+    T* const Aarray[], int lda, T* const Barray[], int ldb,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[], int ldz,
+    const int* infoArray, int batchCount);
+
+template <typename T>
+void hegvdBatched_workspace_size(
+    const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    int lda, T* const Barray[], int ldb, int batchCount,
+    std::size_t* backend_bytes, std::size_t* host_bytes);
+
+template <DdlaBackend Backend, typename T>
+void hegvdBatched_run(
+    const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    T* const Aarray[], int lda, T* const Barray[], int ldb,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[], int ldz,
+    int* infoArray, int batchCount,
+    void* backend_work, std::size_t backend_bytes,
+    void* host_work, std::size_t host_bytes);
 
 }} // namespace ddla::lapack_impl
 

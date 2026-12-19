@@ -48,6 +48,13 @@ void init_resources(DdlaStream& s)
         s.stream = s.stream_data = s.stream_level = nullptr;
         s.blasH = s.solverH = nullptr;
         s.nccl_comm = s.nccl_row_comm = s.nccl_col_comm = nullptr;
+        s.batched_lanes_ready = false;
+        s.batched_start = nullptr;
+        for (int i = 0; i < DdlaStream::kBatchedSolverLanes; ++i) {
+            s.batched_streams[i] = nullptr;
+            s.batched_solvers[i] = nullptr;
+            s.batched_done[i] = nullptr;
+        }
     } else {
 #if DDLA_HAS_GPU
         create_stream(s.stream);
@@ -84,6 +91,8 @@ void clean_resources(DdlaStream& s)
                 GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(s.stream)));
             if (s.stream_data) GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(s.stream_data)));
             if (s.stream_level) GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(s.stream_level)));
+            for (void* st : s.batched_streams)
+                if (st) GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(st)));
         };
         const bool collective_ccl = s.initialized && s.nprocs > 1 && s.communication() == DdlaCommunication::CCL;
         if (collective_ccl) {
@@ -108,10 +117,26 @@ void clean_resources(DdlaStream& s)
         s.solverH = nullptr;
         if (s.blasH) BLAS_CHECK(gpublasDestroy(static_cast<gpublasHandle_t>(s.blasH)));
         s.blasH = nullptr;
+        destroy_fence(s.batched_start);
+        for (int i = 0; i < DdlaStream::kBatchedSolverLanes; ++i) {
+            destroy_fence(s.batched_done[i]);
+            if (s.batched_solvers[i]) SOLVER_CHECK(gpusolverDestroy(static_cast<gpusolverHandle_t>(s.batched_solvers[i])));
+            s.batched_solvers[i] = nullptr;
+            if (s.batched_streams[i]) GPU_CHECK(gpuStreamDestroy(static_cast<gpuStream_t>(s.batched_streams[i])));
+            s.batched_streams[i] = nullptr;
+        }
+        s.batched_lanes_ready = false;
 #endif
     }
     s.stream = s.stream_data = s.stream_level = nullptr;
     s.blasH = s.solverH = nullptr;
+    s.batched_lanes_ready = false;
+    s.batched_start = nullptr;
+    for (int i = 0; i < DdlaStream::kBatchedSolverLanes; ++i) {
+        s.batched_streams[i] = nullptr;
+        s.batched_solvers[i] = nullptr;
+        s.batched_done[i] = nullptr;
+    }
     s.nccl_comm = s.nccl_row_comm = s.nccl_col_comm = nullptr;
     for (auto& event : s.summa_ready) event = nullptr;
     for (auto& event : s.summa_reuse) event = nullptr;
@@ -144,6 +169,41 @@ void* DdlaStream::level_queue()
 #endif
     }
     return stream_level;
+}
+
+void DdlaStream::ensure_batched_solver_lanes()
+{
+    if (backend == DdlaBackend::CPU || batched_lanes_ready) return;
+#if DDLA_HAS_GPU
+    if (local_device >= 0) GPU_CHECK(gpuSetDevice(local_device));
+    try {
+        create_fence(batched_start);
+        for (int i = 0; i < kBatchedSolverLanes; ++i) {
+            create_stream(batched_streams[i], true);
+            create_fence(batched_done[i]);
+            gpusolverHandle_t solver = nullptr;
+            const auto status = gpusolverCreate(&solver);
+            batched_solvers[i] = solver;
+            SOLVER_CHECK(status);
+            SOLVER_CHECK(gpusolverSetStream(solver, static_cast<gpuStream_t>(batched_streams[i])));
+        }
+        batched_lanes_ready = true;
+    } catch (...) {
+        if (batched_start) (void)gpuEventDestroy(static_cast<gpuEvent_t>(batched_start));
+        batched_start = nullptr;
+        for (int i = 0; i < kBatchedSolverLanes; ++i) {
+            if (batched_done[i]) (void)gpuEventDestroy(static_cast<gpuEvent_t>(batched_done[i]));
+            batched_done[i] = nullptr;
+            if (batched_solvers[i]) (void)gpusolverDestroy(static_cast<gpusolverHandle_t>(batched_solvers[i]));
+            batched_solvers[i] = nullptr;
+            if (batched_streams[i]) (void)gpuStreamDestroy(static_cast<gpuStream_t>(batched_streams[i]));
+            batched_streams[i] = nullptr;
+        }
+        throw;
+    }
+#else
+    throw std::runtime_error("ddla: GPU resources unavailable in this build");
+#endif
 }
 
 #if DDLA_HAS_GPU
