@@ -5,6 +5,7 @@
 #include "helpers.h"
 #include "host_threads.h"
 #include "instantiate.h"
+#include "lapack_impl.h"
 #include "require_backend.h"
 #include <algorithm>
 #include <cctype>
@@ -75,17 +76,13 @@ void local_hegvd(const DdlaHandle_t& h,char job,char uplo,int n,T* a,int lda,T* 
     }
     if constexpr(B==DdlaBackend::CPU) {
         detail::ScopedBlasThreads threads(h->host_threads);
-        T query{};R real_query{};int int_query=0,status=0;
-        cpu_hegvd(job,uplo,n,a,lda,b,ldb,w,&query,-1,&real_query,-1,&int_query,-1,&status);
-        if(status)throw std::runtime_error("hegvd/sygvd: LAPACK workspace query failed");
-        const int lwork=static_cast<int>(std::real(query));
-        int lrwork=0;
-        if constexpr(!std::is_same_v<T,R>) lrwork=static_cast<int>(real_query);
+        int lwork=0,lrwork=0,liwork=0;
+        lapack_impl::hegvd_cpu_workspace_size<T>(job,uplo,n,lwork,lrwork,liwork);
         std::vector<T> work(lwork);
         std::vector<R> rwork(lrwork);
-        std::vector<int> iwork(int_query);
-        cpu_hegvd(job,uplo,n,a,lda,b,ldb,w,work.data(),lwork,rwork.data(),lrwork,
-                  iwork.data(),int_query,info);
+        std::vector<int> iwork(liwork);
+        lapack_impl::hegvd_cpu_exec<T>(job,uplo,n,a,lda,b,ldb,w,work.data(),lwork,rwork.data(),lrwork,
+                                       iwork.data(),liwork,info);
     } else {
 #if DDLA_HAS_GPU
         const auto solver=static_cast<gpusolverHandle_t>(h->solverH);
@@ -146,4 +143,40 @@ template void sygvd<B,float>(const DdlaHandle_t&,char,char,int,float*,int,float*
 template void sygvd<B,double>(const DdlaHandle_t&,char,char,int,double*,int,double*,int,double*,int*)
 DDLA_FOR_EACH_BACKEND(LOCAL)
 #undef LOCAL
+
+namespace lapack_impl {
+
+template <class T>
+void hegvd_cpu_workspace_size(char job, char uplo, int n, int& lwork, int& lrwork, int& liwork)
+{
+    using R = typename real_type<T>::type;
+    lwork = lrwork = liwork = 0;
+    if (n <= 0) return;
+    T query{};
+    R real_query{};
+    int int_query = 0, status = 0;
+    cpu_hegvd<T>(job, uplo, n, nullptr, std::max(1, n), nullptr, std::max(1, n), nullptr,
+        &query, -1, &real_query, -1, &int_query, -1, &status);
+    if (status) throw std::runtime_error("hegvd/sygvd: LAPACK workspace query failed");
+    lwork = std::max(1, static_cast<int>(std::real(query)));
+    if constexpr (!std::is_same_v<T, R>) lrwork = std::max(1, static_cast<int>(real_query));
+    liwork = std::max(1, int_query);
+}
+
+template <class T>
+void hegvd_cpu_exec(char job, char uplo, int n, T* a, int lda, T* b, int ldb,
+    typename real_type<T>::type* w, T* work, int lwork,
+    typename real_type<T>::type* rwork, int lrwork, int* iwork, int liwork, int* info)
+{
+    cpu_hegvd<T>(job, uplo, n, a, lda, b, ldb, w, work, lwork, rwork, lrwork, iwork, liwork, info);
+}
+
+#define HEGVD_CPU_INST(T) \
+    template void hegvd_cpu_workspace_size<T>(char, char, int, int&, int&, int&); \
+    template void hegvd_cpu_exec<T>(char, char, int, T*, int, T*, int, \
+        typename real_type<T>::type*, T*, int, typename real_type<T>::type*, int, int*, int, int*);
+DDLA_FOR_EACH_TYPE(HEGVD_CPU_INST)
+#undef HEGVD_CPU_INST
+
+} // namespace lapack_impl
 } // namespace ddla

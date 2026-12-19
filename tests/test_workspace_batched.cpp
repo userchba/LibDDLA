@@ -141,6 +141,124 @@ void check_potrf_workspace(const DdlaHandle_t& h, char uplo, int n, int batch)
     }
 }
 
+template <DdlaBackend Backend, typename T>
+void check_heevd_workspace(const DdlaHandle_t& h, char jobz, char uplo, int n, int nev, int batch)
+{
+    using R = typename real_type<T>::type;
+    const int lda = n + 2, ldz = n + 3;
+    const bool vectors = (jobz == 'V' && nev > 0);
+    BatchDevice<T> A(h, batch, static_cast<std::size_t>(lda) * n);
+    BatchDevice<T> Z(h, batch, static_cast<std::size_t>(ldz) * std::max(1, nev));
+    BatchDevice<R> W(h, batch, static_cast<std::size_t>(n));
+    DeviceBuffer<int> info(h, static_cast<std::size_t>(batch));
+
+    std::vector<std::vector<T>> init(static_cast<std::size_t>(batch));
+    for (int b = 0; b < batch; ++b) {
+        init[static_cast<std::size_t>(b)].assign(static_cast<std::size_t>(lda) * n, Scalar<T>::make(0.0));
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i)
+                init[static_cast<std::size_t>(b)][static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * lda] =
+                    generalized_test::standard<T>(i, j, n, false);
+    }
+
+    char jj = jobz, uu = uplo;
+    ddla::lapack_impl::heevdBatched_check<Backend, T>(
+        h, jj, uu, n, nev, A.array(), lda, W.array(), vectors ? Z.array() : nullptr, ldz, info.ptr, batch);
+    std::size_t bb = 0, hb = 0;
+    {
+        workspace_test::Scope qs(true);
+        ddla::lapack_impl::heevdBatched_workspace_size<T>(h, jj, uu, n, nev, lda, batch, &bb, &hb);
+        const auto s = qs.finish();
+        require_close(h, "heevdBatched query is allocation-free",
+            no_growth<T>(s) && !s.copies && !s.launches && !s.syncs && !s.collectives ? 0 : 1, 0);
+    }
+    GuardedScratch work(h, bb, hb);
+    for (int rep = 0; rep < 2; ++rep) {
+        for (int b = 0; b < batch; ++b) upload(h, A.bufs[static_cast<std::size_t>(b)]->ptr, init[static_cast<std::size_t>(b)]);
+        upload(h, info.ptr, std::vector<int>(static_cast<std::size_t>(batch), -1));
+        {
+            workspace_test::Scope run;
+            ddla::lapack_impl::heevdBatched_run<Backend, T>(
+                h, jj, uu, n, nev, A.array(), lda, W.array(),
+                vectors ? Z.array() : nullptr, ldz, info.ptr, batch,
+                work.backend(), bb, work.host(), hb);
+            ddlaSynchronize(h);
+            const auto s = run.finish();
+            require_close(h, "heevdBatched run has no growth or query", no_growth<T>(s) && !s.vendor_query ? 0 : 1, 0);
+        }
+        const auto out_info = download(h, info.ptr, static_cast<std::size_t>(batch));
+        for (int v : out_info) require_close(h, "heevdBatched info", v, 0);
+        work.verify("heevdBatched guard bytes");
+    }
+}
+
+template <DdlaBackend Backend, typename T>
+void check_hegvd_workspace(const DdlaHandle_t& h, char jobz, char uplo, int n, int nev, int batch, bool with_failure)
+{
+    using R = typename real_type<T>::type;
+    const int lda = n + 2, ldb = n + 1, ldz = n + 3;
+    const bool vectors = (jobz == 'V' && nev > 0);
+    BatchDevice<T> A(h, batch, static_cast<std::size_t>(lda) * n);
+    BatchDevice<T> B(h, batch, static_cast<std::size_t>(ldb) * n);
+    BatchDevice<T> Z(h, batch, static_cast<std::size_t>(ldz) * std::max(1, nev));
+    BatchDevice<R> W(h, batch, static_cast<std::size_t>(n));
+    DeviceBuffer<int> info(h, static_cast<std::size_t>(batch));
+
+    std::vector<std::vector<T>> A0(static_cast<std::size_t>(batch)), B0(static_cast<std::size_t>(batch));
+    for (int b = 0; b < batch; ++b) {
+        A0[static_cast<std::size_t>(b)].assign(static_cast<std::size_t>(lda) * n, Scalar<T>::make(0.0));
+        B0[static_cast<std::size_t>(b)].assign(static_cast<std::size_t>(ldb) * n, Scalar<T>::make(0.0));
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                A0[static_cast<std::size_t>(b)][static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * lda] =
+                    generalized_test::a<T>(i, j, n, false);
+                B0[static_cast<std::size_t>(b)][static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldb] =
+                    generalized_test::b<T>(i, j, n);
+            }
+        }
+        if (with_failure && b == batch / 2)
+            B0[static_cast<std::size_t>(b)][2 + 2 * static_cast<std::size_t>(ldb)] = Scalar<T>::make(-1.0);
+    }
+
+    char jj = jobz, uu = uplo;
+    ddla::lapack_impl::hegvdBatched_check<Backend, T>(
+        h, jj, uu, n, nev, A.array(), lda, B.array(), ldb,
+        W.array(), vectors ? Z.array() : nullptr, ldz, info.ptr, batch);
+    std::size_t bb = 0, hb = 0;
+    {
+        workspace_test::Scope qs(true);
+        ddla::lapack_impl::hegvdBatched_workspace_size<T>(
+            h, jj, uu, n, nev, lda, B.array(), ldb, batch, &bb, &hb);
+        const auto s = qs.finish();
+        require_close(h, "hegvdBatched query is allocation-free",
+            no_growth<T>(s) && !s.copies && !s.launches && !s.syncs && !s.collectives ? 0 : 1, 0);
+    }
+    GuardedScratch work(h, bb, hb);
+    for (int rep = 0; rep < 2; ++rep) {
+        for (int b = 0; b < batch; ++b) {
+            upload(h, A.bufs[static_cast<std::size_t>(b)]->ptr, A0[static_cast<std::size_t>(b)]);
+            upload(h, B.bufs[static_cast<std::size_t>(b)]->ptr, B0[static_cast<std::size_t>(b)]);
+        }
+        upload(h, info.ptr, std::vector<int>(static_cast<std::size_t>(batch), -1));
+        {
+            workspace_test::Scope run;
+            ddla::lapack_impl::hegvdBatched_run<Backend, T>(
+                h, jj, uu, n, nev, A.array(), lda, B.array(), ldb,
+                W.array(), vectors ? Z.array() : nullptr, ldz, info.ptr, batch,
+                work.backend(), bb, work.host(), hb);
+            ddlaSynchronize(h);
+            const auto s = run.finish();
+            require_close(h, "hegvdBatched run has no growth or query", no_growth<T>(s) && !s.vendor_query ? 0 : 1, 0);
+        }
+        const auto out_info = download(h, info.ptr, static_cast<std::size_t>(batch));
+        for (int b = 0; b < batch; ++b) {
+            const int want = (with_failure && b == batch / 2) ? (n + 3) : 0;
+            require_close(h, "hegvdBatched info", out_info[static_cast<std::size_t>(b)], want);
+        }
+        work.verify("hegvdBatched guard bytes");
+    }
+}
+
 template <DdlaBackend Backend>
 void run_backend_workspace()
 {
@@ -152,6 +270,14 @@ void run_backend_workspace()
         check_potrf_workspace<Backend, double>(h, uplo, 7, 5);
         check_potrf_workspace<Backend, std::complex<float>>(h, uplo, 7, 5);
         check_potrf_workspace<Backend, std::complex<double>>(h, uplo, 7, 5);
+
+        check_heevd_workspace<Backend, float>(h, 'V', uplo, 8, 4, 5);
+        check_heevd_workspace<Backend, double>(h, 'V', uplo, 8, 4, 5);
+        check_heevd_workspace<Backend, std::complex<float>>(h, 'V', uplo, 8, 4, 5);
+        check_heevd_workspace<Backend, std::complex<double>>(h, 'N', uplo, 8, 0, 5);
+
+        check_hegvd_workspace<Backend, double>(h, 'V', uplo, 7, 3, 5, false);
+        check_hegvd_workspace<Backend, std::complex<double>>(h, 'V', uplo, 7, 3, 5, true);
     }
     DDLA_CHECK(ddlaDestroy(h));
 }
