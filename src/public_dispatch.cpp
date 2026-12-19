@@ -1052,6 +1052,21 @@ template void trsm<std::complex<float>>(const DdlaHandle_t& handle, char side, c
 template void trsm<std::complex<double>>(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const std::complex<double>& alpha, std::complex<double>* A, int lda, std::complex<double>* B, int ldb);
 
 template <typename T>
+void trsmBatched(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const T& alpha, const T* const Aarray[], int lda, T* const Barray[], int ldb, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return trsmBatched<DdlaBackend::GPU, T>(handle, side, uplo, trans, diag, m, n, alpha, Aarray, lda, Barray, ldb, batchCount);
+#endif
+    return trsmBatched<DdlaBackend::CPU, T>(handle, side, uplo, trans, diag, m, n, alpha, Aarray, lda, Barray, ldb, batchCount);
+}
+
+template void trsmBatched<float>(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const float& alpha, const float* const Aarray[], int lda, float* const Barray[], int ldb, int batchCount);
+template void trsmBatched<double>(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const double& alpha, const double* const Aarray[], int lda, double* const Barray[], int ldb, int batchCount);
+template void trsmBatched<std::complex<float>>(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const std::complex<float>& alpha, const std::complex<float>* const Aarray[], int lda, std::complex<float>* const Barray[], int ldb, int batchCount);
+template void trsmBatched<std::complex<double>>(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const std::complex<double>& alpha, const std::complex<double>* const Aarray[], int lda, std::complex<double>* const Barray[], int ldb, int batchCount);
+
+template <typename T>
 void syrk(const DdlaHandle_t& handle, char uplo, char trans, int n, int k, const T& alpha, const T* A, int lda, const T& beta, T* C, int ldc)
 {
 #if DDLA_HAS_GPU
@@ -1533,6 +1548,21 @@ template void potrf<std::complex<float>>(const DdlaHandle_t& handle, char uplo, 
 template void potrf<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* A, int lda, int* info);
 
 template <typename T>
+void potrfBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int* infoArray, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return potrfBatched<DdlaBackend::GPU, T>(handle, uplo, n, Aarray, lda, infoArray, batchCount);
+#endif
+    return potrfBatched<DdlaBackend::CPU, T>(handle, uplo, n, Aarray, lda, infoArray, batchCount);
+}
+
+template void potrfBatched<float>(const DdlaHandle_t& handle, char uplo, int n, float* const Aarray[], int lda, int* infoArray, int batchCount);
+template void potrfBatched<double>(const DdlaHandle_t& handle, char uplo, int n, double* const Aarray[], int lda, int* infoArray, int batchCount);
+template void potrfBatched<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<float>* const Aarray[], int lda, int* infoArray, int batchCount);
+template void potrfBatched<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* const Aarray[], int lda, int* infoArray, int batchCount);
+
+template <typename T>
 void laswp(const DdlaHandle_t& handle, int n, T* A, int lda, int k1, int k2, const int* ipiv, int incx)
 {
 #if DDLA_HAS_GPU
@@ -1692,6 +1722,36 @@ template void syrm_complete<float>(const DdlaHandle_t& handle, char uplo, int n,
 template void syrm_complete<double>(const DdlaHandle_t& handle, char uplo, int n, double* A, int lda);
 template void syrm_complete<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<float>* A, int lda);
 template void syrm_complete<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* A, int lda);
+
+template <typename T>
+void hermBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return hermBatched<DdlaBackend::GPU, T>(handle, uplo, n, Aarray, lda, batchCount);
+#endif
+    return hermBatched<DdlaBackend::CPU, T>(handle, uplo, n, Aarray, lda, batchCount);
+}
+
+template void hermBatched<float>(const DdlaHandle_t& handle, char uplo, int n, float* const Aarray[], int lda, int batchCount);
+template void hermBatched<double>(const DdlaHandle_t& handle, char uplo, int n, double* const Aarray[], int lda, int batchCount);
+template void hermBatched<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<float>* const Aarray[], int lda, int batchCount);
+template void hermBatched<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* const Aarray[], int lda, int batchCount);
+
+template <typename T>
+void syrmBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount)
+{
+#if DDLA_HAS_GPU
+    if (handle && handle->backend == DdlaBackend::GPU)
+        return syrmBatched<DdlaBackend::GPU, T>(handle, uplo, n, Aarray, lda, batchCount);
+#endif
+    return syrmBatched<DdlaBackend::CPU, T>(handle, uplo, n, Aarray, lda, batchCount);
+}
+
+template void syrmBatched<float>(const DdlaHandle_t& handle, char uplo, int n, float* const Aarray[], int lda, int batchCount);
+template void syrmBatched<double>(const DdlaHandle_t& handle, char uplo, int n, double* const Aarray[], int lda, int batchCount);
+template void syrmBatched<std::complex<float>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<float>* const Aarray[], int lda, int batchCount);
+template void syrmBatched<std::complex<double>>(const DdlaHandle_t& handle, char uplo, int n, std::complex<double>* const Aarray[], int lda, int batchCount);
 
 template <typename T>
 void psyrm_complete(const DdlaHandle_t& handle, char uplo, int n, T* A, const int* descA)

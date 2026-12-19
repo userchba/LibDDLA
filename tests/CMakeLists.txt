@@ -250,6 +250,7 @@ add_test_executable(test_workspace_write_matrix 1)
 add_test_executable(test_workspace_transfer)
 add_test_executable(test_workspace_pblas)
 add_test_executable(test_workspace_factorizations)
+add_test_executable(test_workspace_batched 1)
 add_test_executable(test_workspace_trace 1)
 if(TARGET test_workspace_trace)
     set_tests_properties(test_workspace_trace_mpi PROPERTIES SKIP_RETURN_CODE 77)
@@ -289,7 +290,7 @@ foreach(_workspace_test test_workspace_write_matrix test_workspace_core test_wor
                         test_workspace_pblas test_workspace_factorizations test_workspace_solvers test_workspace_pgesvd
                         test_workspace_pstedc test_workspace_one_stage test_workspace_history
                         test_workspace_alias_storage test_workspace_householder test_workspace_host_accum
-                        test_workspace_cpu_replay test_workspace_gpu_replay test_workspace_pheevd)
+                        test_workspace_cpu_replay test_workspace_gpu_replay test_workspace_pheevd test_workspace_batched)
     if(TARGET ${_workspace_test})
         target_link_libraries(${_workspace_test} PRIVATE ${CMAKE_DL_LIBS})
     endif()
@@ -311,7 +312,7 @@ if(TARGET workspace_trace)
                          test_pstedc test_workspace_pstedc test_workspace_one_stage
                          test_workspace_history test_workspace_alias_storage test_workspace_householder
                          test_workspace_host_accum test_workspace_cpu_replay test_workspace_gpu_replay
-                         test_workspace_pheevd test_selected_eigensolver)
+                         test_workspace_pheevd test_selected_eigensolver test_workspace_batched)
         if(TARGET ${_traced_test})
             add_dependencies(${_traced_test} workspace_trace)
             set_tests_properties(${_traced_test}_mpi PROPERTIES ENVIRONMENT
@@ -398,6 +399,8 @@ add_bench_executable(benchmark_products)
 add_test_executable(test_backend_geam)
 # LAPACK-level wrappers (getrf, potrf, laswp) and swap: CPU arm = host LAPACK, GPU arm = cuSOLVER / hipSOLVER.
 add_test_executable(test_backend_lapack)
+add_test_executable(test_backend_batched_solvers 1)
+target_include_directories(test_backend_batched_solvers PRIVATE "${PROJECT_SOURCE_DIR}/src")
 # Distributed operations dispatch from the supplied handle. The same scalar-only
 # calls exercise CPU and GPU handles in dual builds; explicitly private tests
 # retain implementation mismatch checks through backend_api.h.

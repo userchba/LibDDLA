@@ -6,6 +6,7 @@ target_sources(ddla_lib PRIVATE
     potri.cpp
     ppotri.cpp
     potrf.cpp
+    potrfBatched.cpp
     ppotrf.cpp
     ppstrf.cpp
     potrf_bottom_right.cpp
@@ -16,6 +17,8 @@ target_sources(ddla_lib PRIVATE
 )
 # Source properties are looked up in the directory of ddla_lib (src/), so set
 # them there explicitly (TARGET_DIRECTORY, CMake >= 3.18).
+set_source_files_properties(potrfBatched.cpp TARGET_DIRECTORY ddla_lib
+    PROPERTIES COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
 if(DDLA_USE_CUDA)
     set_source_files_properties(potrf_bottom_right_transform.cpp TARGET_DIRECTORY ddla_lib
         PROPERTIES LANGUAGE CUDA)

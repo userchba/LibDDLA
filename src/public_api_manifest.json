@@ -1,6 +1,6 @@
 {
-  "public_backend_overloads": 226,
-  "public_concrete_specializations": 786,
+  "public_backend_overloads": 230,
+  "public_concrete_specializations": 802,
   "pstedc": "already handle-only, unchanged",
   "type_policy_sources": {
     "dgmm": "src/BLAS/dgmm.cpp TYPES",
@@ -1211,6 +1211,23 @@
     },
     {
       "index": 71,
+      "name": "trsmBatched",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void trsmBatched(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const T& alpha, const T* const Aarray[], int lda, T* const Barray[], int ldb, int batchCount)",
+      "private_signature": "void trsmBatched(const DdlaHandle_t& handle, char side, char uplo, char trans, char diag, int m, int n, const T& alpha, const T* const Aarray[], int lda, T* const Barray[], int ldb, int batchCount)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 72,
       "name": "syrk",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1227,7 +1244,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 72,
+      "index": 73,
       "name": "trmm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1244,7 +1261,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 73,
+      "index": 74,
       "name": "trtrm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1261,7 +1278,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 74,
+      "index": 75,
       "name": "gemmBatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1278,7 +1295,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 75,
+      "index": 76,
       "name": "gemmBatched",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1293,7 +1310,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 76,
+      "index": 77,
       "name": "gemmBatched",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1308,7 +1325,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 77,
+      "index": 78,
       "name": "geam",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1325,7 +1342,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 78,
+      "index": 79,
       "name": "gemmVbatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1342,7 +1359,7 @@
       "policy": "cpu_only_rejection_without_backend_symbol"
     },
     {
-      "index": 79,
+      "index": 80,
       "name": "gemmVbatched2s",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1359,7 +1376,7 @@
       "policy": "cpu_only_rejection_without_backend_symbol"
     },
     {
-      "index": 80,
+      "index": 81,
       "name": "gemmVbatched",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1374,7 +1391,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 81,
+      "index": 82,
       "name": "gemmVbatched2s",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1389,7 +1406,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 82,
+      "index": 83,
       "name": "gemmVbatched",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1404,7 +1421,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 83,
+      "index": 84,
       "name": "gemmVbatched2s",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1419,7 +1436,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 84,
+      "index": 85,
       "name": "gemmVbatched2s",
       "header_overload": 3,
       "scalar_parameters": [
@@ -1434,7 +1451,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 85,
+      "index": 86,
       "name": "gemmVbatched2s",
       "header_overload": 4,
       "scalar_parameters": [
@@ -1449,7 +1466,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 86,
+      "index": 87,
       "name": "gemmVbatched2s",
       "header_overload": 5,
       "scalar_parameters": [
@@ -1464,7 +1481,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 87,
+      "index": 88,
       "name": "gemmVbatched2s",
       "header_overload": 6,
       "scalar_parameters": [
@@ -1479,7 +1496,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 88,
+      "index": 89,
       "name": "random_generate",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1496,7 +1513,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 89,
+      "index": 90,
       "name": "write_matrix",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1513,7 +1530,7 @@
       "policy": "handle_stream_writer"
     },
     {
-      "index": 90,
+      "index": 91,
       "name": "scal",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1530,7 +1547,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 91,
+      "index": 92,
       "name": "rscl",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1550,7 +1567,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 92,
+      "index": 93,
       "name": "scal",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1567,7 +1584,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 93,
+      "index": 94,
       "name": "pscal",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1584,7 +1601,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 94,
+      "index": 95,
       "name": "scalBatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1601,7 +1618,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 95,
+      "index": 96,
       "name": "scal",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1617,7 +1634,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 96,
+      "index": 97,
       "name": "pscal",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1633,7 +1650,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 97,
+      "index": 98,
       "name": "scalBatched",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1649,7 +1666,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 98,
+      "index": 99,
       "name": "axpy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1666,7 +1683,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 99,
+      "index": 100,
       "name": "iamax",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1683,7 +1700,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 100,
+      "index": 101,
       "name": "swap",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1700,7 +1717,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 101,
+      "index": 102,
       "name": "geru",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1717,7 +1734,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 102,
+      "index": 103,
       "name": "gerc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1734,7 +1751,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 103,
+      "index": 104,
       "name": "getrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1751,7 +1768,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 104,
+      "index": 105,
       "name": "potrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1768,7 +1785,24 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 105,
+      "index": 106,
+      "name": "potrfBatched",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void potrfBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int* infoArray, int batchCount)",
+      "private_signature": "void potrfBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int* infoArray, int batchCount)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 107,
       "name": "laswp",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1785,7 +1819,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 106,
+      "index": 108,
       "name": "geqrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1802,7 +1836,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 107,
+      "index": 109,
       "name": "gelqf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1819,7 +1853,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 108,
+      "index": 110,
       "name": "gerqf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1836,7 +1870,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 109,
+      "index": 111,
       "name": "larft",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1853,7 +1887,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 110,
+      "index": 112,
       "name": "pgemm",
       "header_overload": 1,
       "scalar_parameters": [
@@ -1868,7 +1902,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 111,
+      "index": 113,
       "name": "pgemm",
       "header_overload": 2,
       "scalar_parameters": [
@@ -1883,7 +1917,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 112,
+      "index": 114,
       "name": "phe2hb",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1900,7 +1934,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 113,
+      "index": 115,
       "name": "punmtr_he2hb",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1917,7 +1951,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 114,
+      "index": 116,
       "name": "herm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1934,7 +1968,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 115,
+      "index": 117,
       "name": "syrm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1951,7 +1985,41 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 116,
+      "index": 118,
+      "name": "hermBatched",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void hermBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount)",
+      "private_signature": "void hermBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 119,
+      "name": "syrmBatched",
+      "header_overload": 0,
+      "scalar_parameters": [
+        "T"
+      ],
+      "public_signature": "void syrmBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount)",
+      "private_signature": "void syrmBatched(const DdlaHandle_t& handle, char uplo, int n, T* const Aarray[], int lda, int batchCount)",
+      "supported_scalar_arguments": [
+        "float",
+        "double",
+        "std::complex<float>",
+        "std::complex<double>"
+      ],
+      "policy": "direct_backend_forward"
+    },
+    {
+      "index": 120,
       "name": "psyrm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1968,7 +2036,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 117,
+      "index": 121,
       "name": "pherm_complete",
       "header_overload": 0,
       "scalar_parameters": [
@@ -1985,7 +2053,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 118,
+      "index": 122,
       "name": "phetrd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2002,7 +2070,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 119,
+      "index": 123,
       "name": "punmtr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2019,7 +2087,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 120,
+      "index": 124,
       "name": "punmtr",
       "header_overload": 1,
       "scalar_parameters": [
@@ -2036,7 +2104,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 121,
+      "index": 125,
       "name": "gemm",
       "header_overload": 2,
       "scalar_parameters": [
@@ -2051,7 +2119,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 122,
+      "index": 126,
       "name": "stedc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2068,7 +2136,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 123,
+      "index": 127,
       "name": "syevd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2083,7 +2151,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 124,
+      "index": 128,
       "name": "heevd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2098,7 +2166,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 125,
+      "index": 129,
       "name": "hegvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2113,7 +2181,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 126,
+      "index": 130,
       "name": "sygvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2128,7 +2196,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 127,
+      "index": 131,
       "name": "phegst",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2145,7 +2213,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 128,
+      "index": 132,
       "name": "phegvd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2162,7 +2230,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 129,
+      "index": 133,
       "name": "pheevd_chebyshev",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2179,7 +2247,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 130,
+      "index": 134,
       "name": "pheevd",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2196,7 +2264,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 131,
+      "index": 135,
       "name": "pheevd_two_stage",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2213,7 +2281,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 132,
+      "index": 136,
       "name": "pheevd_one_stage",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2230,7 +2298,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 133,
+      "index": 137,
       "name": "pheevd_uplo",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2247,7 +2315,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 134,
+      "index": 138,
       "name": "pheevd_one_stage_uplo",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2264,7 +2332,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 135,
+      "index": 139,
       "name": "pheevd_two_stage_uplo",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2281,7 +2349,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 136,
+      "index": 140,
       "name": "gemmt",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2298,7 +2366,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 137,
+      "index": 141,
       "name": "gemmt",
       "header_overload": 1,
       "scalar_parameters": [
@@ -2313,7 +2381,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 138,
+      "index": 142,
       "name": "gemmt",
       "header_overload": 2,
       "scalar_parameters": [
@@ -2328,7 +2396,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 139,
+      "index": 143,
       "name": "ptrtrm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2345,7 +2413,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 140,
+      "index": 144,
       "name": "sytrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2362,7 +2430,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 141,
+      "index": 145,
       "name": "sytrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2379,7 +2447,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 142,
+      "index": 146,
       "name": "sytrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2396,7 +2464,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 143,
+      "index": 147,
       "name": "sytrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2413,7 +2481,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 144,
+      "index": 148,
       "name": "hetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2430,7 +2498,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 145,
+      "index": 149,
       "name": "hetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2447,7 +2515,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 146,
+      "index": 150,
       "name": "hetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2464,7 +2532,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 147,
+      "index": 151,
       "name": "hetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2481,7 +2549,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 148,
+      "index": 152,
       "name": "psytrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2498,7 +2566,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 149,
+      "index": 153,
       "name": "psytrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2515,7 +2583,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 150,
+      "index": 154,
       "name": "psytrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2532,7 +2600,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 151,
+      "index": 155,
       "name": "psytrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2549,7 +2617,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 152,
+      "index": 156,
       "name": "phetrf",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2566,7 +2634,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 153,
+      "index": 157,
       "name": "phetrs",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2583,7 +2651,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 154,
+      "index": 158,
       "name": "phetrf_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2600,7 +2668,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 155,
+      "index": 159,
       "name": "phetrs_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2617,7 +2685,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 156,
+      "index": 160,
       "name": "ormqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2634,7 +2702,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 157,
+      "index": 161,
       "name": "pormqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2651,7 +2719,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 158,
+      "index": 162,
       "name": "orgqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2668,7 +2736,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 159,
+      "index": 163,
       "name": "porgqr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2685,7 +2753,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 160,
+      "index": 164,
       "name": "diag_logdet",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2702,7 +2770,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 161,
+      "index": 165,
       "name": "pdiag_logdet",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2719,7 +2787,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 162,
+      "index": 166,
       "name": "gbmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2736,7 +2804,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 163,
+      "index": 167,
       "name": "ger",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2751,7 +2819,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 164,
+      "index": 168,
       "name": "sbmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2766,7 +2834,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 165,
+      "index": 169,
       "name": "spmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2781,7 +2849,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 166,
+      "index": 170,
       "name": "spr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2796,7 +2864,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 167,
+      "index": 171,
       "name": "spr2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2811,7 +2879,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 168,
+      "index": 172,
       "name": "symv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2828,7 +2896,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 169,
+      "index": 173,
       "name": "syr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2845,7 +2913,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 170,
+      "index": 174,
       "name": "syr2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2862,7 +2930,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 171,
+      "index": 175,
       "name": "tbmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2879,7 +2947,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 172,
+      "index": 176,
       "name": "tbsv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2896,7 +2964,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 173,
+      "index": 177,
       "name": "tpmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2913,7 +2981,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 174,
+      "index": 178,
       "name": "tpsv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2930,7 +2998,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 175,
+      "index": 179,
       "name": "trsv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2947,7 +3015,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 176,
+      "index": 180,
       "name": "hbmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2962,7 +3030,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 177,
+      "index": 181,
       "name": "hpmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2977,7 +3045,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 178,
+      "index": 182,
       "name": "her",
       "header_overload": 0,
       "scalar_parameters": [
@@ -2992,7 +3060,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 179,
+      "index": 183,
       "name": "hpr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3007,7 +3075,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 180,
+      "index": 184,
       "name": "hpr2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3022,7 +3090,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 181,
+      "index": 185,
       "name": "gemvBatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3039,7 +3107,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 182,
+      "index": 186,
       "name": "gemvStridedBatched",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3056,7 +3124,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 183,
+      "index": 187,
       "name": "pgemv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3073,7 +3141,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 184,
+      "index": 188,
       "name": "psymv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3088,7 +3156,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 185,
+      "index": 189,
       "name": "phemv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3103,7 +3171,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 186,
+      "index": 190,
       "name": "ptrmv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3120,7 +3188,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 187,
+      "index": 191,
       "name": "ptrsv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3137,7 +3205,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 188,
+      "index": 192,
       "name": "pger",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3152,7 +3220,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 189,
+      "index": 193,
       "name": "pgeru",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3167,7 +3235,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 190,
+      "index": 194,
       "name": "pgerc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3182,7 +3250,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 191,
+      "index": 195,
       "name": "psyr",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3197,7 +3265,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 192,
+      "index": 196,
       "name": "pher",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3212,7 +3280,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 193,
+      "index": 197,
       "name": "psyr2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3227,7 +3295,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 194,
+      "index": 198,
       "name": "pher2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3242,7 +3310,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 195,
+      "index": 199,
       "name": "copy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3260,7 +3328,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 196,
+      "index": 200,
       "name": "asum",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3277,7 +3345,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 197,
+      "index": 201,
       "name": "iamin",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3294,7 +3362,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 198,
+      "index": 202,
       "name": "dotu",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3311,7 +3379,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 199,
+      "index": 203,
       "name": "rot",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3328,7 +3396,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 200,
+      "index": 204,
       "name": "rotm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3343,7 +3411,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 201,
+      "index": 205,
       "name": "rotg",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3360,7 +3428,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 202,
+      "index": 206,
       "name": "rotmg",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3375,7 +3443,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 203,
+      "index": 207,
       "name": "scal",
       "header_overload": 3,
       "scalar_parameters": [
@@ -3391,7 +3459,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 204,
+      "index": 208,
       "name": "pamax",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3408,7 +3476,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 205,
+      "index": 209,
       "name": "pamin",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3425,7 +3493,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 206,
+      "index": 210,
       "name": "pasum",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3442,7 +3510,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 207,
+      "index": 211,
       "name": "pnrm2",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3459,7 +3527,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 208,
+      "index": 212,
       "name": "pdot",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3474,7 +3542,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 209,
+      "index": 213,
       "name": "pdotu",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3489,7 +3557,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 210,
+      "index": 214,
       "name": "pdotc",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3504,7 +3572,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 211,
+      "index": 215,
       "name": "pcopy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3522,7 +3590,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 212,
+      "index": 216,
       "name": "paxpy",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3539,7 +3607,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 213,
+      "index": 217,
       "name": "pscal",
       "header_overload": 2,
       "scalar_parameters": [
@@ -3556,7 +3624,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 214,
+      "index": 218,
       "name": "pscal",
       "header_overload": 3,
       "scalar_parameters": [
@@ -3572,7 +3640,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 215,
+      "index": 219,
       "name": "prot",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3589,7 +3657,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 216,
+      "index": 220,
       "name": "protm",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3604,7 +3672,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 217,
+      "index": 221,
       "name": "protg",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3621,7 +3689,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 218,
+      "index": 222,
       "name": "protmg",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3636,7 +3704,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 219,
+      "index": 223,
       "name": "trtri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3653,7 +3721,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 220,
+      "index": 224,
       "name": "potri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3670,7 +3738,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 221,
+      "index": 225,
       "name": "ptrtri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3687,7 +3755,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 222,
+      "index": 226,
       "name": "ppotri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3704,7 +3772,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 223,
+      "index": 227,
       "name": "pgetri",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3721,7 +3789,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 224,
+      "index": 228,
       "name": "pgetri_nopiv",
       "header_overload": 0,
       "scalar_parameters": [
@@ -3738,7 +3806,7 @@
       "policy": "direct_backend_forward"
     },
     {
-      "index": 225,
+      "index": 229,
       "name": "pgetri_bpiv",
       "header_overload": 0,
       "scalar_parameters": [

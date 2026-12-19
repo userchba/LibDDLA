@@ -1732,6 +1732,27 @@ void trsm(
     T* B, int ldb);
 
 /**
+ * @brief Batched triangular matrix solve over arrays of pointers:
+ *        op(A[i]) * X[i] = alpha * B[i] (side='L'), or
+ *        X[i] * op(A[i]) = alpha * B[i] (side='R'), overwriting B[i].
+ *
+ * Pointer arrays Aarray/Barray and matrix storage live in handle memory
+ * (host on CPU handles; device on GPU handles). CPU handles parallelize
+ * whole solves across OpenMP threads via the handle's host-thread budget
+ * with BLAS held to one thread; GPU handles dispatch to cuBLAS/hipBLAS
+ * xtrsmBatched. B[i] must not overlap A[i].
+ */
+template <typename T>
+void trsmBatched(
+    const DdlaHandle_t& handle,
+    char side, char uplo, char trans, char diag,
+    int m, int n,
+    const T& alpha,
+    const T* const Aarray[], int lda,
+    T* const Barray[], int ldb,
+    int batchCount);
+
+/**
  * @brief Local symmetric rank-k update: C := alpha*A*A^T + beta*C (N),
  *        or alpha*A^T*A + beta*C (T). Only uplo of C is updated.
  * @tparam T float, double, complex<float> or complex<double>.
@@ -2278,6 +2299,25 @@ template <typename T>
 void potrf(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda, int* info);
 
 /**
+ * @brief Batched Cholesky factorization over arrays of pointers:
+ *        A[i] = U[i]^H * U[i] for uplo='U', A[i] = L[i] * L[i]^H for uplo='L'.
+ *
+ * Aarray, each matrix Aarray[i] (n x n, lda >= max(1, n)), and infoArray
+ * live in handle memory (host on CPU handles; device on GPU handles).
+ * Only the uplo triangle is read; the opposite triangle is unspecified.
+ * Leading-dimension padding is preserved. batchCount == 0 or n == 0 sets
+ * infoArray[0..batchCount-1] = 0 without failing.
+ */
+template <typename T>
+void potrfBatched(
+    const DdlaHandle_t& handle,
+    char uplo,
+    int n,
+    T* const Aarray[], int lda,
+    int* infoArray,
+    int batchCount);
+
+/**
  * @brief Handle-driven row interchanges (LAPACK ?laswp): for i = k1..k2 (1-based), swap row i of the n-column
  * matrix A with row ipiv[k1 - 1 + (i - k1) * |incx|].
  *
@@ -2445,6 +2485,37 @@ void herm_complete(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda);
  */
 template <typename T>
 void syrm_complete(const DdlaHandle_t& handle, char uplo, int n, T* A, int lda);
+
+/**
+ * @brief Batched Hermitian completion from uplo='U' or 'L' over pointer arrays.
+ *
+ * For each i in [0, batchCount), completes Aarray[i] in place using conjugate
+ * reflection across the diagonal and zeros complex imaginary diagonal parts
+ * (identical to syrmBatched for real scalar types). Only the leading n x n
+ * region is modified; padding outside [0, n) is preserved. Pointer arrays
+ * and matrices reside in handle memory.
+ */
+template <typename T>
+void hermBatched(
+    const DdlaHandle_t& handle,
+    char uplo,
+    int n,
+    T* const Aarray[], int lda,
+    int batchCount);
+
+/**
+ * @brief Batched symmetric completion from uplo='U' or 'L' over pointer arrays.
+ *
+ * Copies the stored triangle of each Aarray[i] across the diagonal without
+ * conjugation and leaves diagonal entries intact (including complex values).
+ */
+template <typename T>
+void syrmBatched(
+    const DdlaHandle_t& handle,
+    char uplo,
+    int n,
+    T* const Aarray[], int lda,
+    int batchCount);
 
 /**
  * @brief Complete a distributed symmetric matrix from uplo='U' or 'L'.
