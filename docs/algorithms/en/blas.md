@@ -33,7 +33,7 @@ $$
 - **AC** keeps $B$ stationary. Take an output-row panel of $A$ and use the same decomposition to compute local partial sums. With ordinary non-transposed layouts, reduce along the process column.
 - Write the reduction result to the target layout of $C$ and apply $\beta$ once per output panel. Transposition can change which process-grid axis corresponds to the shared dimension.
 
-The loop broadcasts an input panel, runs local GEMM, reduces the partial sums, and writes the output panel. The selector uses matrix dimensions, layouts, transpositions, and communication cost. See the [execution phases](../../../src/PBLAS/pgemm_run.cpp) and [algorithm selection](../../../src/PBLAS/pgemm_select.cpp).
+The loop broadcasts an input panel, runs local GEMM, reduces the partial sums, and writes the output panel. The selector uses matrix dimensions, layouts, transpositions, and communication cost. For nontransposed long contractions, $k\ge 8\max(m,n)$, it takes the branch with the smallest logical payload, since both inputs then dwarf $C$. See the [execution phases](../../../src/PBLAS/pgemm_run.cpp) and [algorithm selection](../../../src/PBLAS/pgemm_select.cpp).
 
 ## Vector and matrix-vector operations
 

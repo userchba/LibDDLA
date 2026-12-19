@@ -14,6 +14,26 @@ void check_selection() {
                pgemm_impl::select(ta,tb,s[0],s[1],s[2],d,d,d,1,1)!=Algorithm::AB)
                 throw std::runtime_error("pgemm automatic selection regression");
         }
+        // NN long contractions (k >= 8 max(m, n)) take the smallest logical
+        // payload; one shorter k keeps the score model (AB on a square grid).
+        // The transposed scores already avoid AB for these shapes.
+        struct Long { int m, n, k, pr, pc; Algorithm expected; };
+        const Long long_cases[]={
+            {1024,1024,32768,2,2,Algorithm::BC},{1024,1024,32768,1,4,Algorithm::BC},
+            {1024,1024,32768,4,1,Algorithm::AC},{768,1536,16384,2,2,Algorithm::AC},
+            {1536,768,16384,2,2,Algorithm::BC},{1024,1024,8192,2,2,Algorithm::BC},
+            {1024,1024,8191,2,2,Algorithm::AB}};
+        for(const auto& t : long_cases) {
+            const Algorithm got=pgemm_impl::select(ta,tb,t.m,t.n,t.k,d,d,d,t.pr,t.pc);
+            if(ta!='N' || tb!='N') {
+                if(t.k!=8191 && got==Algorithm::AB)
+                    throw std::runtime_error("pgemm transposed long contraction kept C stationary");
+                continue;
+            }
+            if(got!=t.expected ||
+               pgemm_impl::select(ta,tb,t.m,t.n,t.k,d,d,d,1,1)!=Algorithm::AB)
+                throw std::runtime_error("pgemm long-contraction selection regression");
+        }
     }
 }
 
