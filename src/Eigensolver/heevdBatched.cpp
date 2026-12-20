@@ -13,6 +13,8 @@
 #include <cctype>
 #include <complex>
 #include <cstddef>
+#include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -63,6 +65,48 @@ std::size_t cpu_slot_bytes(int lwork, int lrwork, int liwork)
          + detail::padded_bytes<int>(static_cast<std::size_t>(std::max(0, liwork)));
 }
 
+#if DDLA_HAS_GPU
+
+enum class EvdBatchedAlgo { OneStage, TwoStage, SingleLoop };
+
+inline bool env_equals_ci(const char* val, const char* target)
+{
+    if (!val) return false;
+    for (; *val && *target; ++val, ++target) {
+        if (std::tolower(static_cast<unsigned char>(*val)) != *target) return false;
+    }
+    return *val == '\0' && *target == '\0';
+}
+
+inline EvdBatchedAlgo select_evd_batched_algo(bool vectors, int n, int batchCount)
+{
+    if (const char* env = std::getenv("DDLA_EVD_ALGO")) {
+        if (env_equals_ci(env, "1stage")) return EvdBatchedAlgo::OneStage;
+        if (env_equals_ci(env, "2stage")) return EvdBatchedAlgo::TwoStage;
+        if (env_equals_ci(env, "loop")) return EvdBatchedAlgo::SingleLoop;
+    }
+    (void)vectors;
+    // Keep tiny problems on the register/LDS single-block kernels.
+    if (n <= 32) return EvdBatchedAlgo::TwoStage;
+#if defined(DDLA_USE_CUDA)
+    // Tuned on V100 (CUDA 11.8): cuSOLVER single-matrix loop beats batched 2-stage
+    // for large n with small batch (1.06x-3.27x).
+    if ((n >= 768 && batchCount <= 4) || (n >= 1024 && batchCount <= 8))
+        return EvdBatchedAlgo::SingleLoop;
+#else
+    // Tuned on Hygon DCU (DTK 25.04): rocSOLVER single-matrix loop beats batched 2-stage
+    // only at very small batch for n >= 1024 (1.02x-1.35x).
+    if ((n >= 768 && batchCount == 1) || (n >= 1024 && batchCount <= 2))
+        return EvdBatchedAlgo::SingleLoop;
+#endif
+    // Blocked 1-stage avoids S2 bulge-chase overhead for small/medium n or large batch at n <= 512.
+    if (n <= 384 || (n <= 512 && batchCount >= 32))
+        return EvdBatchedAlgo::OneStage;
+    return EvdBatchedAlgo::TwoStage;
+}
+
+#endif // DDLA_HAS_GPU
+
 } // namespace
 
 namespace lapack_impl {
@@ -88,6 +132,74 @@ void heevd_batched_gpu_launch(
     int batchCount,
     void* backend_work,
     std::size_t backend_bytes);
+
+template <typename T>
+std::size_t heevd_batched_1stage_gpu_workspace_bytes(bool vectors, int n, int nev, int batchCount);
+
+template <typename T>
+void heevd_batched_1stage_gpu_launch(
+    const DdlaHandle_t& handle,
+    bool vectors,
+    bool upper,
+    int n,
+    int nev,
+    T* const Aarray[],
+    int lda,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[],
+    int ldz,
+    int* infoArray,
+    int batchCount,
+    void* backend_work,
+    std::size_t backend_bytes);
+
+template <typename T>
+void heevd_batched_gpu_loop_workspace_size(
+    const DdlaHandle_t& handle,
+    char jobz,
+    char uplo,
+    int n,
+    int nev,
+    int lda,
+    int batchCount,
+    std::size_t* backend_bytes,
+    std::size_t* host_bytes)
+{
+    using R = typename real_type<T>::type;
+    const bool vectors = (jobz == 'V' && nev > 0);
+    const char eig_job = vectors ? 'V' : 'N';
+    int lwork = 0, lrwork = 0, liwork = 0;
+    std::size_t padding_elements = 0;
+    heevd_workspace_size<T>(handle, eig_job, uplo, n, nullptr, lda, nullptr, lwork, lrwork, liwork, padding_elements);
+    const std::size_t nbatch = static_cast<std::size_t>(batchCount);
+    *backend_bytes = detail::padded_bytes<T>(padding_elements)
+                   + detail::padded_bytes<T>(static_cast<std::size_t>(std::max(0, lwork)));
+    *host_bytes = detail::padded_bytes<T*>(nbatch)
+                + detail::padded_bytes<R*>(nbatch)
+                + (vectors ? detail::padded_bytes<T*>(nbatch) : 0);
+}
+
+template <typename T>
+void heevd_batched_gpu_mixed_workspace_max(
+    const DdlaHandle_t& handle,
+    char jobz,
+    char uplo,
+    int n,
+    int nev,
+    int lda,
+    int batchCount,
+    std::size_t* backend_bytes,
+    std::size_t* host_bytes)
+{
+    const bool vectors = (jobz == 'V' && nev > 0);
+    std::size_t loop_backend = 0, loop_host = 0;
+    heevd_batched_gpu_loop_workspace_size<T>(
+        handle, jobz, uplo, n, nev, lda, batchCount, &loop_backend, &loop_host);
+    const std::size_t two_stage_backend =
+        heevd_batched_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
+    *backend_bytes = std::max({*backend_bytes, loop_backend, two_stage_backend});
+    *host_bytes = std::max(*host_bytes, loop_host);
+}
 
 #endif // DDLA_HAS_GPU
 
@@ -188,8 +300,17 @@ void heevdBatched_workspace_size(
         *host_bytes = static_cast<std::size_t>(workers) * cpu_slot_bytes<T>(lwork, lrwork, liwork);
     } else {
 #if DDLA_HAS_GPU
-        *backend_bytes = heevd_batched_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
-        *host_bytes = 0;
+        const EvdBatchedAlgo algo = select_evd_batched_algo(vectors, n, batchCount);
+        if (algo == EvdBatchedAlgo::SingleLoop) {
+            heevd_batched_gpu_loop_workspace_size<T>(
+                handle, eig_job, u, n, nev, lda, batchCount, backend_bytes, host_bytes);
+        } else if (algo == EvdBatchedAlgo::OneStage) {
+            *backend_bytes = heevd_batched_1stage_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
+            *host_bytes = 0;
+        } else {
+            *backend_bytes = heevd_batched_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
+            *host_bytes = 0;
+        }
 #endif
     }
 }
@@ -258,10 +379,59 @@ void heevdBatched_run(
         });
     } else {
 #if DDLA_HAS_GPU
-        (void)host_work; (void)host_bytes;
-        heevd_batched_gpu_launch<T>(
-            handle, vectors, u == 'U', n, nev, Aarray, lda, Warray, Zarray, ldz,
-            infoArray, batchCount, backend_work, backend_bytes);
+        const EvdBatchedAlgo algo = select_evd_batched_algo(vectors, n, batchCount);
+        if (algo == EvdBatchedAlgo::SingleLoop) {
+            const std::size_t nbatch = static_cast<std::size_t>(batchCount);
+            const std::size_t padding_elements = static_cast<std::size_t>(lda - n) * static_cast<std::size_t>(n);
+            const std::size_t pad_bytes = detail::padded_bytes<T>(padding_elements);
+            assert(backend_bytes >= pad_bytes);
+            const std::size_t work_bytes = backend_bytes - pad_bytes;
+            const std::size_t work_elems = std::min<std::size_t>(
+                work_bytes / sizeof(T), static_cast<std::size_t>(std::numeric_limits<int>::max()));
+            const int lwork = static_cast<int>(work_elems);
+            char* b_cur = static_cast<char*>(backend_work);
+            T* const padding = padding_elements > 0 ? detail::take<T>(b_cur, padding_elements) : nullptr;
+            T* const work = lwork > 0 ? reinterpret_cast<T*>(b_cur) : nullptr;
+
+            char* h_cur = static_cast<char*>(host_work);
+            T** const h_A = detail::take<T*>(h_cur, nbatch);
+            R** const h_W = detail::take<R*>(h_cur, nbatch);
+            T** const h_Z = vectors ? detail::take<T*>(h_cur, nbatch) : nullptr;
+            assert(static_cast<std::size_t>(h_cur - static_cast<char*>(host_work)) <= host_bytes);
+            (void)host_bytes;
+
+            auto* const stream = static_cast<gpuStream_t>(handle->stream);
+            const std::size_t ptr_bytes = nbatch * sizeof(T*);
+            const std::size_t rptr_bytes = nbatch * sizeof(R*);
+            GPU_CHECK(gpuMemcpyAsync(h_A, Aarray, ptr_bytes, gpuMemcpyDeviceToHost, stream));
+            GPU_CHECK(gpuMemcpyAsync(h_W, Warray, rptr_bytes, gpuMemcpyDeviceToHost, stream));
+            if (vectors)
+                GPU_CHECK(gpuMemcpyAsync(h_Z, Zarray, ptr_bytes, gpuMemcpyDeviceToHost, stream));
+            GPU_CHECK(gpuStreamSynchronize(stream));
+
+            for (int b = 0; b < batchCount; ++b) {
+                heevd_gpu_exec<T>(handle->stream, handle->solverH, eig_job, u, n,
+                    h_A[b], lda, h_W[b], work, lwork, infoArray + b, padding);
+                if (vectors && h_Z[b] != h_A[b]) {
+                    GPU_CHECK(gpuMemcpy2DAsync(
+                        h_Z[b], static_cast<std::size_t>(ldz) * sizeof(T),
+                        h_A[b], static_cast<std::size_t>(lda) * sizeof(T),
+                        static_cast<std::size_t>(n) * sizeof(T),
+                        static_cast<std::size_t>(nev),
+                        gpuMemcpyDeviceToDevice, stream));
+                }
+            }
+        } else if (algo == EvdBatchedAlgo::OneStage) {
+            (void)host_work; (void)host_bytes;
+            heevd_batched_1stage_gpu_launch<T>(
+                handle, vectors, u == 'U', n, nev, Aarray, lda, Warray, Zarray, ldz,
+                infoArray, batchCount, backend_work, backend_bytes);
+        } else {
+            (void)host_work; (void)host_bytes;
+            heevd_batched_gpu_launch<T>(
+                handle, vectors, u == 'U', n, nev, Aarray, lda, Warray, Zarray, ldz,
+                infoArray, batchCount, backend_work, backend_bytes);
+        }
 #else
         (void)handle; (void)Aarray; (void)Warray; (void)Zarray; (void)ldz;
         (void)infoArray; (void)backend_work; (void)backend_bytes; (void)host_work; (void)host_bytes;
@@ -340,7 +510,16 @@ void heevdBatched(
 
 #define INSTANTIATE_HEEVD_BATCHED_SIZE(TYPE)                                   \
     template void lapack_impl::heevdBatched_workspace_size<TYPE>(              \
+        const DdlaHandle_t&, char, char, int, int, int, int, std::size_t*, std::size_t*); \
+    DDLA_HEEVD_LOOP_SIZE_INST(TYPE)
+
+#if DDLA_HAS_GPU
+#define DDLA_HEEVD_LOOP_SIZE_INST(TYPE)                                        \
+    template void lapack_impl::heevd_batched_gpu_mixed_workspace_max<TYPE>(    \
         const DdlaHandle_t&, char, char, int, int, int, int, std::size_t*, std::size_t*)
+#else
+#define DDLA_HEEVD_LOOP_SIZE_INST(TYPE)
+#endif
 
 DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE_HEEVD_BATCHED_CHECK_RUN)
 DDLA_FOR_EACH_TYPE(INSTANTIATE_HEEVD_BATCHED_SIZE)
@@ -363,6 +542,7 @@ DDLA_FOR_EACH_BACKEND(INSTANTIATE_SYEVD_BATCHED)
 
 #undef INSTANTIATE_SYEVD_BATCHED
 #undef INSTANTIATE_HEEVD_BATCHED_SIZE
+#undef DDLA_HEEVD_LOOP_SIZE_INST
 #undef INSTANTIATE_HEEVD_BATCHED_CHECK_RUN
 
 } // namespace ddla

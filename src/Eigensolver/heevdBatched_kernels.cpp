@@ -834,6 +834,10 @@ __device__ __forceinline__ int acq_load_agent(const int* p)
 {
 #if defined(DDLA_USE_HIP)
     return __hip_atomic_load(p, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_AGENT);
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+    int v;
+    asm volatile("ld.acquire.gpu.global.s32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
 #else
     int v = atomicAdd(const_cast<int*>(p), 0);
     __threadfence();
@@ -845,6 +849,8 @@ __device__ __forceinline__ void rel_store_agent(int* p, int v)
 {
 #if defined(DDLA_USE_HIP)
     __hip_atomic_store(p, v, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_AGENT);
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+    asm volatile("st.release.gpu.global.s32 [%0], %1;" :: "l"(p), "r"(v) : "memory");
 #else
     __threadfence();
     atomicExch(p, v);
@@ -879,12 +885,18 @@ __global__ void sb2st_persistent_wavefront_kernel(
             const int start = stage + 1 + sweep * B;
             if (start >= n - 1) break;
             if (stage > 0) {
-                // Always wait for (stage-1, sweep); also wait for (stage-1, sweep+1) when it exists.
-                const int prev_need = (stage + (sweep + 1) * B < n - 1) ? (sweep + 2) : (sweep + 1);
+                // Match multi-launch level = 3*stage + sweep: stage-1 must finish
+                // sweeps 0..min(sweep+2, last_sweep(stage-1)) because (stage-1, sweep+2)
+                // shares corner (stage+(sweep+2)*B, stage+(sweep+1)*B) with (stage, sweep).
+                int prev_need = sweep + 1;
+                if (stage + (sweep + 1) * B < n - 1) prev_need = sweep + 2;
+                if (stage + (sweep + 2) * B < n - 1) prev_need = sweep + 3;
                 if (lid == 0) {
                     while (acq_load_agent(&prog[stage - 1]) < prev_need) {
 #if defined(DDLA_USE_HIP)
                         __builtin_amdgcn_s_sleep(1);
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+                        __nanosleep(64);
 #endif
                     }
                 }
@@ -1916,10 +1928,576 @@ void heevd_batched_gpu_launch(
     }
 }
 
+// ---------------------------------------------------------------------------
+// One-stage blocked SYTRD/HETRD + STEDC + reverse compact-WY ORMTR/UNMTR
+// ---------------------------------------------------------------------------
+template <typename DevT, typename R, int B>
+__global__ void hetrd_panel_kernel(
+    int k, int n, int jb,
+    DevT* const* Aarray, int lda,
+    DevT* W_base,
+    R* d_base, R* e_base, R* tau_base, DevT* phase_base,
+    int batchCount)
+{
+    const int lane = static_cast<int>(threadIdx.x); // 0..31
+    const int warp = static_cast<int>(threadIdx.y); // 0..7
+    const int lid = warp * 32 + lane;
+    const int nt = 256;
+    const long long ld = static_cast<long long>(lda);
+    constexpr int TILE = 256;
+
+    __shared__ R sRedR[8];
+    __shared__ DevT sRedD[8];
+    __shared__ R sScale, sNorm2, sTauCur;
+    __shared__ DevT sAlpha, sU0;
+    __shared__ DevT sVc[B];
+    __shared__ DevT sWc[B];
+    __shared__ DevT sG1[B];
+    __shared__ DevT sG2[B];
+    __shared__ DevT sVtile[TILE];
+
+    for (int b = static_cast<int>(blockIdx.x); b < batchCount; b += static_cast<int>(gridDim.x)) {
+        DevT* const A = Aarray[b];
+        DevT* const W = W_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * B);
+        R* const d = d_base + static_cast<std::size_t>(b) * n;
+        R* const e = e_base + static_cast<std::size_t>(b) * n;
+        R* const tau_arr = tau_base + static_cast<std::size_t>(b) * n;
+        DevT* const phase = phase_base ? (phase_base + static_cast<std::size_t>(b) * n) : nullptr;
+
+        if (k == 0 && phase && lid == 0) {
+            phase[0] = ev_make_real<DevT, R>(R(1));
+        }
+
+        for (int j = 0; j < jb; ++j) {
+            const int col = k + j;
+            const int row0 = col + 1;
+            const int len = n - row0;
+            DevT* const colj = A + static_cast<long long>(row0) + static_cast<long long>(col) * ld;
+
+            // 1. Apply previous j rank-2 updates from this panel to column A[col:n, col].
+            if (j > 0) {
+                if (lid < j) {
+                    sVc[lid] = detail::device_conj(A[static_cast<long long>(col) + static_cast<long long>(k + lid) * ld]);
+                    sWc[lid] = detail::device_conj(W[static_cast<std::size_t>(col) + static_cast<std::size_t>(lid) * n]);
+                }
+                __syncthreads();
+                for (int r = col + lid; r < n; r += nt) {
+                    DevT acc = A[static_cast<long long>(r) + static_cast<long long>(col) * ld];
+                    for (int p = 0; p < j; ++p) {
+                        acc -= A[static_cast<long long>(r) + static_cast<long long>(k + p) * ld] * sWc[p]
+                             + W[static_cast<std::size_t>(r) + static_cast<std::size_t>(p) * n] * sVc[p];
+                    }
+                    if (r == col) acc = ev_make_real<DevT, R>(ev_real<DevT, R>(acc));
+                    A[static_cast<long long>(r) + static_cast<long long>(col) * ld] = acc;
+                }
+                __syncthreads();
+            }
+
+            if (lid == 0) {
+                d[col] = ev_real<DevT, R>(A[static_cast<long long>(col) + static_cast<long long>(col) * ld]);
+            }
+
+            // 2. Generate Householder reflector on A[row0:n, col] (length len >= 1).
+            if (len == 1) {
+                if (lid == 0) {
+                    const DevT eraw = colj[0];
+                    if constexpr (std::is_same_v<DevT, R>) {
+                        e[col] = eraw;
+                    } else {
+                        e[col] = ev_abs<DevT, R>(eraw);
+                        if (phase) phase[col + 1] = ev_unit_phase<DevT, R>(eraw) * phase[col];
+                    }
+                    tau_arr[col] = R(0);
+                    colj[0] = ev_make_real<DevT, R>(R(1));
+                    W[static_cast<std::size_t>(row0) + static_cast<std::size_t>(j) * n] = ev_make_real<DevT, R>(R(0));
+                }
+                __syncthreads();
+                continue;
+            }
+
+            R my_max = R(0);
+            for (int r = lid; r < len; r += nt) my_max = fmax(my_max, ev_scale<DevT, R>(colj[r]));
+            my_max = warp_allmax_real<R>(my_max);
+            if (lane == 0) sRedR[warp] = my_max;
+            __syncthreads();
+            if (lid == 0) {
+                R mx = R(0);
+                for (int w = 0; w < 8; ++w) mx = fmax(mx, sRedR[w]);
+                sScale = mx;
+            }
+            __syncthreads();
+
+            if (sScale == R(0)) {
+                if (lid == 0) {
+                    sTauCur = R(0);
+                    tau_arr[col] = R(0);
+                    e[col] = R(0);
+                    if (phase) phase[col + 1] = phase[col];
+                    colj[0] = ev_make_real<DevT, R>(R(1));
+                }
+                for (int r = lid; r < len; r += nt) {
+                    if (r > 0) colj[r] = ev_make_real<DevT, R>(R(0));
+                    W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(j) * n] = ev_make_real<DevT, R>(R(0));
+                }
+                __syncthreads();
+                continue;
+            }
+
+            const R inv_sc = R(1) / sScale;
+            R my_n2 = R(0);
+            for (int r = lid; r < len; r += nt) {
+                my_n2 += ev_abs_sq<DevT, R>(colj[r] * inv_sc);
+            }
+            my_n2 = warp_allsum_real<R>(my_n2);
+            if (lane == 0) sRedR[warp] = my_n2;
+            __syncthreads();
+            if (lid == 0) {
+                R n2 = R(0);
+                for (int w = 0; w < 8; ++w) n2 += sRedR[w];
+                sNorm2 = n2;
+                const DevT x0 = colj[0] * inv_sc;
+                const DevT alpha = -ev_unit_phase<DevT, R>(x0) * sqrt(n2);
+                sAlpha = alpha;
+                sU0 = x0 - alpha;
+                const DevT eraw = alpha * sScale;
+                if constexpr (std::is_same_v<DevT, R>) {
+                    e[col] = eraw;
+                } else {
+                    e[col] = ev_abs<DevT, R>(eraw);
+                    if (phase) phase[col + 1] = ev_unit_phase<DevT, R>(eraw) * phase[col];
+                }
+            }
+            __syncthreads();
+
+            const DevT u0_inv = ev_make_real<DevT, R>(R(1)) / sU0;
+            R my_vn2 = R(0);
+            for (int r = lid; r < len; r += nt) {
+                const DevT vn = (r == 0) ? ev_make_real<DevT, R>(R(1)) : ((colj[r] * inv_sc) * u0_inv);
+                colj[r] = vn;
+                my_vn2 += ev_abs_sq<DevT, R>(vn);
+            }
+            my_vn2 = warp_allsum_real<R>(my_vn2);
+            if (lane == 0) sRedR[warp] = my_vn2;
+            __syncthreads();
+            if (lid == 0) {
+                R vn2 = R(0);
+                for (int w = 0; w < 8; ++w) vn2 += sRedR[w];
+                sTauCur = R(2) / vn2;
+                tau_arr[col] = sTauCur;
+            }
+            __syncthreads();
+
+            // 3. w_j = A[row0:n, row0:n] * v_j (coalesced column-major GEMV, TILE=256 in LDS).
+            const R tau = sTauCur;
+            for (int r_base = 0; r_base < len; r_base += nt) {
+                const int r = r_base + lid;
+                DevT y = ev_make_real<DevT, R>(R(0));
+                for (int c0 = 0; c0 < len; c0 += TILE) {
+                    if (c0 + lid < len) sVtile[lid] = colj[c0 + lid];
+                    __syncthreads();
+                    if (r < len) {
+                        const int cend = min(TILE, len - c0);
+                        const DevT* a_ptr = A + static_cast<long long>(row0 + r) + static_cast<long long>(row0 + c0) * ld;
+                        for (int cc = 0; cc < cend; ++cc) {
+                            y += a_ptr[static_cast<long long>(cc) * ld] * sVtile[cc];
+                        }
+                    }
+                    __syncthreads();
+                }
+                if (r < len) {
+                    W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(j) * n] = y;
+                }
+            }
+            __syncthreads();
+
+            // Subtract prior panel updates: w_j -= V*(W^H*v_j) + W*(V^H*v_j).
+            if (j > 0) {
+                for (int p = warp; p < j; p += 8) {
+                    DevT g1 = ev_make_real<DevT, R>(R(0));
+                    DevT g2 = ev_make_real<DevT, R>(R(0));
+                    for (int r = lane; r < len; r += 32) {
+                        const DevT vr = colj[r];
+                        g1 += detail::device_conj(W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(p) * n]) * vr;
+                        g2 += detail::device_conj(A[static_cast<long long>(row0 + r) + static_cast<long long>(k + p) * ld]) * vr;
+                    }
+                    g1 = warp_allsum_dev<DevT, R>(g1);
+                    g2 = warp_allsum_dev<DevT, R>(g2);
+                    if (lane == 0) { sG1[p] = g1; sG2[p] = g2; }
+                }
+                __syncthreads();
+            }
+
+            DevT my_vw = ev_make_real<DevT, R>(R(0));
+            for (int r = lid; r < len; r += nt) {
+                DevT wv = W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(j) * n];
+                for (int p = 0; p < j; ++p) {
+                    wv -= A[static_cast<long long>(row0 + r) + static_cast<long long>(k + p) * ld] * sG1[p]
+                        + W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(p) * n] * sG2[p];
+                }
+                wv = wv * tau;
+                W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(j) * n] = wv;
+                my_vw += detail::device_conj(colj[r]) * wv;
+            }
+            my_vw = warp_allsum_dev<DevT, R>(my_vw);
+            if (lane == 0) sRedD[warp] = my_vw;
+            __syncthreads();
+            if (lid == 0) {
+                DevT dvw = ev_make_real<DevT, R>(R(0));
+                for (int w = 0; w < 8; ++w) dvw += sRedD[w];
+                sScale = -R(0.5) * tau * ev_real<DevT, R>(dvw); // reuse sScale as corr
+            }
+            __syncthreads();
+            const R corr = sScale;
+            for (int r = lid; r < len; r += nt) {
+                W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(j) * n] += colj[r] * corr;
+            }
+            __syncthreads();
+        }
+    }
+}
+
+template <typename DevT, typename R>
+__global__ void set_last_diag_kernel(
+    int n, DevT* const* Aarray, int lda, R* d_base, R* e_base, int batchCount)
+{
+    const int b = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (b >= batchCount) return;
+    const DevT* const A = Aarray[b];
+    d_base[static_cast<std::size_t>(b) * n + (n - 1)] =
+        ev_real<DevT, R>(A[static_cast<long long>(n - 1) + static_cast<long long>(n - 1) * lda]);
+    e_base[static_cast<std::size_t>(b) * n + (n - 1)] = R(0);
+}
+
+template <typename DevT>
+__global__ void fill_1stage_s1_ptrs_kernel(
+    int k, int jb, int n,
+    DevT* const* Aarray, int lda,
+    DevT* W_base, int batchCount,
+    DevT** pA22, DevT** pVk, DevT** pWk)
+{
+    const int b = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (b >= batchCount) return;
+    DevT* const A = Aarray[b];
+    pA22[b] = A + static_cast<long long>(k + jb) + static_cast<long long>(k + jb) * lda;
+    pVk[b] = A + static_cast<long long>(k + jb) + static_cast<long long>(k) * lda;
+    pWk[b] = W_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * 32)
+           + static_cast<std::size_t>(k + jb);
+}
+
+// Build forward compact-WY Q = H_0 * H_1 * ... * H_{jb-1} = I - V * T * V^H
+// (T upper triangular, ld = B) and zero-padded/conjugated panel Vc (and Vraw for complex).
+template <typename DevT, typename R, int B>
+__global__ void build_1stage_wy_kernel(
+    bool store_vraw, int k, int jb, int mp, int n,
+    DevT* const* Aarray, int lda,
+    const R* tau_base,
+    DevT* Vc_base, DevT* Vraw_base, DevT* T_base, DevT* Y_base, DevT* Y2_base, DevT* Zrow_base, int nev,
+    DevT** pVc, DevT** pVraw, DevT** pT, DevT** pY, DevT** pY2, DevT** pZ,
+    int batchCount)
+{
+    __shared__ DevT sT[B * B];
+    __shared__ DevT sTmp[B];
+    __shared__ R sTau;
+    const int tid = static_cast<int>(threadIdx.x); // 0..31
+
+    for (int b = static_cast<int>(blockIdx.x); b < batchCount; b += static_cast<int>(gridDim.x)) {
+        const DevT* const A = Aarray[b];
+        const R* const tau_arr = tau_base + static_cast<std::size_t>(b) * n;
+        DevT* const Vc = Vc_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * B);
+        DevT* const Vraw = store_vraw ? (Vraw_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * B)) : Vc;
+        DevT* const Tout = T_base + static_cast<std::size_t>(b) * (B * B);
+
+        if (tid == 0) {
+            pVc[b] = Vc;
+            pVraw[b] = Vraw;
+            pT[b] = Tout;
+            pY[b] = Y_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * nev);
+            pY2[b] = Y2_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(nev) * B);
+            pZ[b] = Zrow_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * nev)
+                  + static_cast<std::size_t>(k + 1) * nev;
+        }
+        for (int idx = tid; idx < B * B; idx += B) sT[idx] = ev_make_real<DevT, R>(R(0));
+        __syncthreads();
+
+        // Copy lower-trapezoidal reflectors v_0..v_{jb-1} (strictly upper zeroed, diagonal = 1).
+        for (int c = 0; c < jb; ++c) {
+            const R tau = tau_arr[k + c];
+            for (int r = tid; r < mp; r += B) {
+                DevT vv = ev_make_real<DevT, R>(R(0));
+                if (tau != R(0)) {
+                    if (r == c) vv = ev_make_real<DevT, R>(R(1));
+                    else if (r > c) vv = A[static_cast<long long>(k + 1 + r) + static_cast<long long>(k + c) * lda];
+                }
+                Vc[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * n] = detail::device_conj(vv);
+                if (store_vraw) Vraw[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * n] = vv;
+            }
+        }
+        __syncthreads();
+
+        // Build upper triangular T: T[0:j, j] = -tau_j * T[0:j, 0:j] * (V[:, 0:j]^H * v_j), T[j, j] = tau_j.
+        for (int j = 0; j < jb; ++j) {
+            if (tid == 0) sTau = tau_arr[k + j];
+            __syncthreads();
+            const R tau = sTau;
+            if (tau == R(0)) {
+                __syncthreads();
+                continue;
+            }
+            if (tid < j) {
+                DevT dot = ev_make_real<DevT, R>(R(0));
+                const DevT* const vc_col = Vc + static_cast<std::size_t>(tid) * n;
+                const DevT* const vj_col = Vraw + static_cast<std::size_t>(j) * n;
+                for (int r = j; r < mp; ++r) {
+                    dot += vc_col[r] * vj_col[r]; // vc_col stores conj(v_c), vj_col stores v_j
+                }
+                sTmp[tid] = dot;
+            }
+            __syncthreads();
+            if (tid < j) {
+                DevT acc = ev_make_real<DevT, R>(R(0));
+                for (int p = tid; p < j; ++p) {
+                    acc += sT[tid + p * B] * sTmp[p];
+                }
+                sT[tid + j * B] = ev_make_real<DevT, R>(-tau) * acc;
+            } else if (tid == j) {
+                sT[j + j * B] = ev_make_real<DevT, R>(tau);
+            }
+            __syncthreads();
+        }
+
+        for (int idx = tid; idx < B * B; idx += B) Tout[idx] = sT[idx];
+        __syncthreads();
+    }
+}
+
+template <typename T>
+std::size_t heevd_batched_1stage_gpu_workspace_bytes(bool vectors, int n, int nev, int batchCount)
+{
+    using R = typename real_type<T>::type;
+    if (n <= kSmallMaxN || batchCount <= 0) return 0;
+    const std::size_t b = static_cast<std::size_t>(batchCount);
+    const std::size_t nn = static_cast<std::size_t>(n);
+    const std::size_t bb = static_cast<std::size_t>(kBandB);
+    constexpr bool is_complex = !std::is_same_v<T, R>;
+
+    std::size_t total = 0;
+    total += eig_align256(b * nn * bb * sizeof(T));                              // d_U (V_conj in S4)
+    total += eig_align256(b * nn * bb * sizeof(T));                              // d_W (W in S1, V_raw in S4)
+    total += eig_align256(b * bb * bb * sizeof(T));                              // d_T
+    total += eig_align256(b * nn * sizeof(R));                                   // d_d
+    total += eig_align256(b * nn * sizeof(R));                                   // d_e
+    total += eig_align256(b * nn * sizeof(R));                                   // d_tau
+    total += eig_align256(b * nn * sizeof(int));                                 // d_perm
+    total += eig_align256(6 * b * sizeof(void*));                                // ptr arrays
+    if (vectors && nev > 0) {
+        if constexpr (is_complex) total += eig_align256(b * nn * sizeof(T));     // d_phase
+        total += eig_align256(b * nn * nn * sizeof(R));                          // d_Ztri
+        total += eig_align256(b * nn * static_cast<std::size_t>(nev) * sizeof(T)); // d_Zrow
+        total += eig_align256(b * nn * static_cast<std::size_t>(nev) * sizeof(T)); // d_Zcol (Y in S4)
+        const std::size_t st_bytes = stedc_batched_gpu_workspace_bytes<R>(n, batchCount);
+        const std::size_t y2_bytes = b * static_cast<std::size_t>(nev) * bb * sizeof(T);
+        total += eig_align256(std::max(st_bytes, y2_bytes));                     // d_stedc (reused as Y2 in S4)
+    }
+    return total;
+}
+
+template <typename T>
+void heevd_batched_1stage_gpu_launch(
+    const DdlaHandle_t& handle,
+    bool vectors,
+    bool upper,
+    int n,
+    int nev,
+    T* const Aarray[],
+    int lda,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[],
+    int ldz,
+    int* infoArray,
+    int batchCount,
+    void* backend_work,
+    std::size_t backend_bytes)
+{
+    if (n <= 0 || batchCount <= 0) return;
+    using DevT = detail::DeviceScalarT<T>;
+    using R = typename real_type<T>::type;
+    const bool want_vecs = vectors && (nev > 0);
+    constexpr bool is_complex = !std::is_same_v<T, R>;
+    auto* const stream = static_cast<gpuStream_t>(handle->stream);
+
+    if (n == 1) {
+        const unsigned gx = static_cast<unsigned>((batchCount + 255) / 256);
+        eig_n1_kernel<DevT, R><<<gx, 256, 0, stream>>>(
+            want_vecs, reinterpret_cast<DevT* const*>(Aarray), Warray,
+            want_vecs ? reinterpret_cast<DevT* const*>(Zarray) : nullptr, infoArray, batchCount);
+        GPU_CHECK(gpuGetLastError());
+        return;
+    }
+    if (n <= kSmallMaxN) {
+        const unsigned gx = static_cast<unsigned>(std::min(batchCount, 65535));
+        small_heevd_kernel<DevT, R, kSmallMaxN><<<gx, dim3(32, 4, 1), 0, stream>>>(
+            upper, want_vecs, n, nev, reinterpret_cast<DevT* const*>(Aarray), lda,
+            Warray, want_vecs ? reinterpret_cast<DevT* const*>(Zarray) : nullptr, ldz, infoArray, batchCount);
+        GPU_CHECK(gpuGetLastError());
+        return;
+    }
+
+    const std::size_t b = static_cast<std::size_t>(batchCount);
+    const std::size_t nn = static_cast<std::size_t>(n);
+    const std::size_t bb = static_cast<std::size_t>(kBandB);
+    char* cur = static_cast<char*>(backend_work);
+    auto carve = [&](std::size_t bytes) -> char* {
+        char* p = cur;
+        cur += eig_align256(bytes);
+        return p;
+    };
+
+    T* const d_U = reinterpret_cast<T*>(carve(b * nn * bb * sizeof(T)));
+    T* const d_W = reinterpret_cast<T*>(carve(b * nn * bb * sizeof(T)));
+    T* const d_T = reinterpret_cast<T*>(carve(b * bb * bb * sizeof(T)));
+    R* const d_d = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    R* const d_e = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    R* const d_tau = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    int* const d_perm = reinterpret_cast<int*>(carve(b * nn * sizeof(int)));
+    T** const p0 = reinterpret_cast<T**>(carve(6 * b * sizeof(void*)));
+    T** const p1 = p0 + b;
+    T** const p2 = p1 + b;
+    T** const p3 = p2 + b;
+    T** const p4 = p3 + b;
+    T** const p5 = p4 + b;
+
+    T* d_phase = nullptr;
+    R* d_Ztri = nullptr;
+    T* d_Zrow = nullptr;
+    T* d_Zcol = nullptr;
+    void* d_stedc = nullptr;
+    std::size_t stedc_bytes = 0;
+    if (want_vecs) {
+        if constexpr (is_complex) d_phase = reinterpret_cast<T*>(carve(b * nn * sizeof(T)));
+        d_Ztri = reinterpret_cast<R*>(carve(b * nn * nn * sizeof(R)));
+        d_Zrow = reinterpret_cast<T*>(carve(b * nn * static_cast<std::size_t>(nev) * sizeof(T)));
+        d_Zcol = reinterpret_cast<T*>(carve(b * nn * static_cast<std::size_t>(nev) * sizeof(T)));
+        stedc_bytes = stedc_batched_gpu_workspace_bytes<R>(n, batchCount);
+        const std::size_t y2_bytes = b * static_cast<std::size_t>(nev) * bb * sizeof(T);
+        d_stedc = carve(std::max(stedc_bytes, y2_bytes));
+    }
+    assert(backend_work != nullptr && static_cast<std::size_t>(cur - static_cast<char*>(backend_work)) <= backend_bytes);
+    (void)backend_bytes;
+
+    const unsigned bgrid = static_cast<unsigned>(std::min(batchCount, 65535));
+    const unsigned pgrid = static_cast<unsigned>((batchCount + 255) / 256);
+    const unsigned gz = static_cast<unsigned>(std::min(batchCount, 32768));
+    const T one(1), zero(0), neg_one(-1);
+    const bool prof = (std::getenv("DDLA_EVD_PROFILE") != nullptr);
+    auto stamp = [&](double& out, std::chrono::steady_clock::time_point& t_prev) {
+        if (!prof) return;
+        GPU_CHECK(gpuStreamSynchronize(stream));
+        auto now = std::chrono::steady_clock::now();
+        out = std::chrono::duration<double, std::milli>(now - t_prev).count();
+        t_prev = now;
+    };
+    double t_s1 = 0, t_s3 = 0, t_s4 = 0;
+    std::chrono::steady_clock::time_point t_prev;
+    if (prof) { GPU_CHECK(gpuStreamSynchronize(stream)); t_prev = std::chrono::steady_clock::now(); }
+
+    // 1. Complete full Hermitian A from uplo triangle.
+    hermBatched_run<DdlaBackend::GPU, T>(handle, upper ? 'U' : 'L', n, Aarray, lda, batchCount, true);
+
+    // 2. Stage 1: Blocked SYTRD/HETRD (panel nb = 32 + 2x gemmBatched rank-2k update).
+    for (int k = 0; k < n - 1; k += kBandB) {
+        const int jb = std::min(kBandB, n - 1 - k);
+        hetrd_panel_kernel<DevT, R, kBandB><<<bgrid, dim3(32, 8, 1), 0, stream>>>(
+            k, n, jb, reinterpret_cast<DevT* const*>(Aarray), lda,
+            reinterpret_cast<DevT*>(d_W), d_d, d_e, d_tau,
+            reinterpret_cast<DevT*>(d_phase), batchCount);
+        GPU_CHECK(gpuGetLastError());
+
+        const int m_rem = n - k - jb;
+        if (m_rem > 0) {
+            fill_1stage_s1_ptrs_kernel<DevT><<<pgrid, 256, 0, stream>>>(
+                k, jb, n, reinterpret_cast<DevT* const*>(Aarray), lda,
+                reinterpret_cast<DevT*>(d_W), batchCount,
+                reinterpret_cast<DevT**>(p0), reinterpret_cast<DevT**>(p1), reinterpret_cast<DevT**>(p2));
+            GPU_CHECK(gpuGetLastError());
+            blas_impl::gemmBatched_run<DdlaBackend::GPU, T>(
+                handle, 'N', 'C', m_rem, m_rem, jb, neg_one, p1, lda, p2, n, one, p0, lda, batchCount);
+            blas_impl::gemmBatched_run<DdlaBackend::GPU, T>(
+                handle, 'N', 'C', m_rem, m_rem, jb, neg_one, p2, n, p1, lda, one, p0, lda, batchCount);
+        }
+    }
+    set_last_diag_kernel<DevT, R><<<pgrid, 256, 0, stream>>>(
+        n, reinterpret_cast<DevT* const*>(Aarray), lda, d_d, d_e, batchCount);
+    GPU_CHECK(gpuGetLastError());
+    stamp(t_s1, t_prev);
+
+    // 3. Stage 2 (tridiagonal eigensolve): STEDC for vectors, steqr for values-only.
+    if (want_vecs) {
+        stedc_batched_gpu_launch<R>(
+            handle, n, d_d, d_e, d_Ztri, Warray, d_perm, infoArray, batchCount, d_stedc, stedc_bytes);
+    } else {
+        steqr_batched_kernel<R><<<bgrid, kSteqrBlock, 0, stream>>>(
+            false, n, d_d, d_e, nullptr, Warray, d_perm, infoArray, batchCount);
+        GPU_CHECK(gpuGetLastError());
+    }
+    stamp(t_s3, t_prev);
+
+    if (!want_vecs) {
+        if (prof) std::printf("  [prof-1s] n=%d nev=%d b=%d S1=%.2f S3=%.2f\n", n, nev, batchCount, t_s1, t_s3);
+        return;
+    }
+
+    // 4. Stage 3 (back-transform): blocked reverse compact-WY on d_Zrow ('N','N' + 'N','T').
+    pack_zrow_kernel<DevT, R><<<dim3((nev + 15) / 16, (n + 15) / 16, gz), dim3(16, 16, 1), 0, stream>>>(
+        n, nev, d_Ztri, reinterpret_cast<const DevT*>(d_phase), d_perm,
+        reinterpret_cast<DevT*>(d_Zrow), batchCount);
+    GPU_CHECK(gpuGetLastError());
+
+    const int last_k = ((n - 2) / kBandB) * kBandB;
+    for (int k = last_k; k >= 0; k -= kBandB) {
+        const int jb = std::min(kBandB, n - 1 - k);
+        const int mp = n - k - 1;
+        if (mp <= 1) continue;
+        build_1stage_wy_kernel<DevT, R, kBandB><<<bgrid, kBandB, 0, stream>>>(
+            is_complex, k, jb, mp, n,
+            reinterpret_cast<DevT* const*>(Aarray), lda, d_tau,
+            reinterpret_cast<DevT*>(d_U), reinterpret_cast<DevT*>(d_W),
+            reinterpret_cast<DevT*>(d_T), reinterpret_cast<DevT*>(d_Zcol),
+            reinterpret_cast<DevT*>(d_stedc), reinterpret_cast<DevT*>(d_Zrow), nev,
+            reinterpret_cast<DevT**>(p0), reinterpret_cast<DevT**>(p1),
+            reinterpret_cast<DevT**>(p2), reinterpret_cast<DevT**>(p3),
+            reinterpret_cast<DevT**>(p4), reinterpret_cast<DevT**>(p5), batchCount);
+        GPU_CHECK(gpuGetLastError());
+
+        // Z_sub^T (nev x mp, ld=nev) -= ((Z_sub^T * conj(V)) * T^T) * V^T
+        blas_impl::gemmBatched_run<DdlaBackend::GPU, T>(
+            handle, 'N', 'N', nev, jb, mp, one, p5, nev, p0, n, zero, p3, nev, batchCount);
+        blas_impl::gemmBatched_run<DdlaBackend::GPU, T>(
+            handle, 'N', 'T', nev, jb, jb, one, p3, nev, p2, kBandB, zero, p4, nev, batchCount);
+        blas_impl::gemmBatched_run<DdlaBackend::GPU, T>(
+            handle, 'N', 'T', nev, mp, jb, neg_one, p4, nev, p1, n, one, p5, nev, batchCount);
+    }
+
+    transpose_copy_zrow_to_Z_kernel<DevT><<<dim3((nev + 15) / 16, (n + 15) / 16, gz), dim3(16, 16, 1), 0, stream>>>(
+        n, nev, reinterpret_cast<const DevT*>(d_Zrow), reinterpret_cast<DevT* const*>(Zarray), ldz, batchCount);
+    GPU_CHECK(gpuGetLastError());
+    stamp(t_s4, t_prev);
+    if (prof) {
+        std::printf("  [prof-1s] n=%d nev=%d b=%d S1=%.2f S3=%.2f S4=%.2f\n",
+                    n, nev, batchCount, t_s1, t_s3, t_s4);
+        std::fflush(stdout);
+    }
+}
+
 #define INSTANTIATE_HEEVD_GPU(TYPE)                                            \
     template std::size_t heevd_batched_gpu_workspace_bytes<TYPE>(              \
         bool, int, int, int);                                                  \
     template void heevd_batched_gpu_launch<TYPE>(                              \
+        const DdlaHandle_t&, bool, bool, int, int, TYPE* const[], int,         \
+        typename real_type<TYPE>::type* const[], TYPE* const[], int, int*,     \
+        int, void*, std::size_t);                                              \
+    template std::size_t heevd_batched_1stage_gpu_workspace_bytes<TYPE>(       \
+        bool, int, int, int);                                                  \
+    template void heevd_batched_1stage_gpu_launch<TYPE>(                       \
         const DdlaHandle_t&, bool, bool, int, int, TYPE* const[], int,         \
         typename real_type<TYPE>::type* const[], TYPE* const[], int, int*,     \
         int, void*, std::size_t)

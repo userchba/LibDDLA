@@ -68,6 +68,20 @@ std::size_t cpu_slot_bytes(int lwork, int lrwork, int liwork)
 
 namespace lapack_impl {
 
+#if DDLA_HAS_GPU
+template <typename T>
+void heevd_batched_gpu_mixed_workspace_max(
+    const DdlaHandle_t& handle,
+    char jobz,
+    char uplo,
+    int n,
+    int nev,
+    int lda,
+    int batchCount,
+    std::size_t* backend_bytes,
+    std::size_t* host_bytes);
+#endif
+
 template <DdlaBackend Backend, typename T>
 void hegvdBatched_check(
     const DdlaHandle_t& handle,
@@ -181,6 +195,11 @@ void hegvdBatched_workspace_size(
         std::size_t potrf_bytes = 0, heevd_backend = 0, heevd_host = 0;
         potrfBatched_workspace_size<T>(handle, u, n, Barray, ldb, batchCount, &potrf_bytes);
         heevdBatched_workspace_size<T>(handle, eig_job, u, n, nev, lda, batchCount, &heevd_backend, &heevd_host);
+        // Reserve 2-stage and single-loop scratch when valid < batchCount in mixed batches could flip routing.
+        if (batchCount > 1 && n > 32) {
+            heevd_batched_gpu_mixed_workspace_max<T>(
+                handle, eig_job, u, n, nev, lda, batchCount, &heevd_backend, &heevd_host);
+        }
 
         const std::size_t nbatch = static_cast<std::size_t>(batchCount);
         const std::size_t d_ptr = detail::padded_bytes<T*>(nbatch);
@@ -268,18 +287,23 @@ void hegvdBatched_run(
         });
     } else {
 #if DDLA_HAS_GPU
-        std::size_t potrf_bytes = 0, heevd_backend = 0, heevd_host = 0;
-        potrfBatched_workspace_size<T>(handle, u, n, Barray, ldb, batchCount, &potrf_bytes);
-        heevdBatched_workspace_size<T>(handle, eig_job, u, n, nev, lda, batchCount, &heevd_backend, &heevd_host);
-
         const std::size_t nbatch = static_cast<std::size_t>(batchCount);
+        const std::size_t d_ptr = detail::padded_bytes<T*>(nbatch);
+        const std::size_t d_rptr = detail::padded_bytes<R*>(nbatch);
+        const std::size_t d_int = detail::padded_bytes<int>(nbatch);
+        const std::size_t b_header = d_ptr + d_ptr + d_rptr + (vectors ? d_ptr : 0) + d_int;
+        const std::size_t h_header =
+            3 * d_int + 4 * d_ptr + 2 * d_rptr + (vectors ? 2 * d_ptr : 0);
+        assert(backend_bytes >= b_header && host_bytes >= h_header);
+        const std::size_t sub_bytes = backend_bytes - b_header;
+        const std::size_t heevd_host = host_bytes - h_header;
+
         char* b_cur = static_cast<char*>(backend_work);
         T** const d_A_act = detail::take<T*>(b_cur, nbatch);
         T** const d_B_act = detail::take<T*>(b_cur, nbatch);
         R** const d_W_act = detail::take<R*>(b_cur, nbatch);
         T** const d_Z_act = vectors ? detail::take<T*>(b_cur, nbatch) : nullptr;
         int* const d_info_act = detail::take<int>(b_cur, nbatch);
-        const std::size_t sub_bytes = std::max(potrf_bytes, heevd_backend);
         char* const sub_work = detail::take<char>(b_cur, sub_bytes);
         assert(static_cast<std::size_t>(b_cur - static_cast<char*>(backend_work)) <= backend_bytes);
         (void)backend_bytes;
@@ -304,7 +328,7 @@ void hegvdBatched_run(
 
         // 1. Cholesky factorize B[i] in-place.
         potrfBatched_run<DdlaBackend::GPU, T>(
-            handle, u, n, Barray, ldb, infoArray, batchCount, sub_work, potrf_bytes);
+            handle, u, n, Barray, ldb, infoArray, batchCount, sub_work, sub_bytes);
 
         GPU_CHECK(gpuMemcpyAsync(h_info, infoArray, nbatch * sizeof(int), gpuMemcpyDeviceToHost, main_stream));
         GPU_CHECK(gpuStreamSynchronize(main_stream));
@@ -342,7 +366,7 @@ void hegvdBatched_run(
             // 3. Standard Hermitian eigensolve on reduced C, writing nev vectors to Z_act.
             heevdBatched_run<DdlaBackend::GPU, T>(
                 handle, eig_job, u, n, nev, A_act, lda, W_act, Z_act, ldz, info_act, act_count,
-                sub_work, heevd_backend, heevd_host_ptr, heevd_host);
+                sub_work, sub_bytes, heevd_host_ptr, heevd_host);
 
             // 4. Back-transform X = U^-1 Z or L^-H Z for the nev selected eigenvectors.
             if (vectors) {
