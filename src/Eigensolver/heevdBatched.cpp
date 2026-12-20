@@ -89,20 +89,34 @@ inline EvdBatchedAlgo select_evd_batched_algo(bool vectors, int n, int batchCoun
     // Keep tiny problems on the register/LDS single-block kernels.
     if (n <= 32) return EvdBatchedAlgo::TwoStage;
 #if defined(DDLA_USE_CUDA)
-    // Tuned on V100 (CUDA 11.8): cuSOLVER single-matrix loop beats batched 2-stage
-    // for large n with small batch (1.06x-3.27x).
+    // Tuned on V100 (CUDA 11.8): 4-lane cuSOLVER loop beats batched solvers
+    // for large n with small batch.
     if ((n >= 768 && batchCount <= 4) || (n >= 1024 && batchCount <= 8))
         return EvdBatchedAlgo::SingleLoop;
 #else
-    // Tuned on Hygon DCU (DTK 25.04): rocSOLVER single-matrix loop beats batched 2-stage
-    // only at very small batch for n >= 1024 (1.02x-1.35x).
-    if ((n >= 768 && batchCount == 1) || (n >= 1024 && batchCount <= 2))
+    // Tuned on Hygon DCU (DTK 25.04): rocSOLVER loop beats batched 1-stage/2-stage
+    // only at very small batch for n >= 1536 (1-stage coop now beats rocSOLVER at 1024x2).
+    if ((n >= 768 && batchCount == 1) || (n >= 1536 && batchCount <= 2))
         return EvdBatchedAlgo::SingleLoop;
 #endif
-    // Blocked 1-stage avoids S2 bulge-chase overhead for small/medium n or large batch at n <= 512.
-    if (n <= 384 || (n <= 512 && batchCount >= 32))
+    // Cooperative 1-stage avoids S2 bulge-chase overhead across small/medium n,
+    // n <= 768 with b <= 8, and n <= 1024 with b <= 4.
+    if (n <= 512 || (n <= 768 && batchCount <= 8) || (n <= 1024 && batchCount <= 4))
         return EvdBatchedAlgo::OneStage;
     return EvdBatchedAlgo::TwoStage;
+}
+
+inline int evd_loop_lanes(int n, int batchCount)
+{
+    if (batchCount < 2) return 1;
+#if defined(DDLA_USE_HIP)
+    // DTK 25.04 hipSOLVER retains large internal buffers per handle for n >= 1024
+    // (even 2 lanes reached 15.88 GiB and OOM'd at Z 2048x4 on 16 GiB Vega 20).
+    if (n >= 1024) return 1;
+#else
+    (void)n;
+#endif
+    return std::min(batchCount, DdlaStream::kBatchedSolverLanes);
 }
 
 #endif // DDLA_HAS_GPU
@@ -172,8 +186,10 @@ void heevd_batched_gpu_loop_workspace_size(
     std::size_t padding_elements = 0;
     heevd_workspace_size<T>(handle, eig_job, uplo, n, nullptr, lda, nullptr, lwork, lrwork, liwork, padding_elements);
     const std::size_t nbatch = static_cast<std::size_t>(batchCount);
-    *backend_bytes = detail::padded_bytes<T>(padding_elements)
-                   + detail::padded_bytes<T>(static_cast<std::size_t>(std::max(0, lwork)));
+    const int lanes = evd_loop_lanes(n, batchCount);
+    const std::size_t slot_bytes = detail::padded_bytes<T>(padding_elements)
+                                 + detail::padded_bytes<T>(static_cast<std::size_t>(std::max(0, lwork)));
+    *backend_bytes = static_cast<std::size_t>(lanes) * slot_bytes;
     *host_bytes = detail::padded_bytes<T*>(nbatch)
                 + detail::padded_bytes<R*>(nbatch)
                 + (vectors ? detail::padded_bytes<T*>(nbatch) : 0);
@@ -195,9 +211,11 @@ void heevd_batched_gpu_mixed_workspace_max(
     std::size_t loop_backend = 0, loop_host = 0;
     heevd_batched_gpu_loop_workspace_size<T>(
         handle, jobz, uplo, n, nev, lda, batchCount, &loop_backend, &loop_host);
+    const std::size_t one_stage_backend =
+        heevd_batched_1stage_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
     const std::size_t two_stage_backend =
         heevd_batched_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
-    *backend_bytes = std::max({*backend_bytes, loop_backend, two_stage_backend});
+    *backend_bytes = std::max({*backend_bytes, loop_backend, one_stage_backend, two_stage_backend});
     *host_bytes = std::max(*host_bytes, loop_host);
 }
 
@@ -382,16 +400,15 @@ void heevdBatched_run(
         const EvdBatchedAlgo algo = select_evd_batched_algo(vectors, n, batchCount);
         if (algo == EvdBatchedAlgo::SingleLoop) {
             const std::size_t nbatch = static_cast<std::size_t>(batchCount);
+            const int lanes = evd_loop_lanes(n, batchCount);
             const std::size_t padding_elements = static_cast<std::size_t>(lda - n) * static_cast<std::size_t>(n);
             const std::size_t pad_bytes = detail::padded_bytes<T>(padding_elements);
-            assert(backend_bytes >= pad_bytes);
-            const std::size_t work_bytes = backend_bytes - pad_bytes;
+            const std::size_t slot_bytes = (backend_bytes / static_cast<std::size_t>(lanes)) & ~std::size_t(255);
+            assert(slot_bytes >= pad_bytes);
+            const std::size_t work_bytes = slot_bytes - pad_bytes;
             const std::size_t work_elems = std::min<std::size_t>(
                 work_bytes / sizeof(T), static_cast<std::size_t>(std::numeric_limits<int>::max()));
             const int lwork = static_cast<int>(work_elems);
-            char* b_cur = static_cast<char*>(backend_work);
-            T* const padding = padding_elements > 0 ? detail::take<T>(b_cur, padding_elements) : nullptr;
-            T* const work = lwork > 0 ? reinterpret_cast<T*>(b_cur) : nullptr;
 
             char* h_cur = static_cast<char*>(host_work);
             T** const h_A = detail::take<T*>(h_cur, nbatch);
@@ -400,25 +417,58 @@ void heevdBatched_run(
             assert(static_cast<std::size_t>(h_cur - static_cast<char*>(host_work)) <= host_bytes);
             (void)host_bytes;
 
-            auto* const stream = static_cast<gpuStream_t>(handle->stream);
+            auto* const main_stream = static_cast<gpuStream_t>(handle->stream);
             const std::size_t ptr_bytes = nbatch * sizeof(T*);
             const std::size_t rptr_bytes = nbatch * sizeof(R*);
-            GPU_CHECK(gpuMemcpyAsync(h_A, Aarray, ptr_bytes, gpuMemcpyDeviceToHost, stream));
-            GPU_CHECK(gpuMemcpyAsync(h_W, Warray, rptr_bytes, gpuMemcpyDeviceToHost, stream));
+            GPU_CHECK(gpuMemcpyAsync(h_A, Aarray, ptr_bytes, gpuMemcpyDeviceToHost, main_stream));
+            GPU_CHECK(gpuMemcpyAsync(h_W, Warray, rptr_bytes, gpuMemcpyDeviceToHost, main_stream));
             if (vectors)
-                GPU_CHECK(gpuMemcpyAsync(h_Z, Zarray, ptr_bytes, gpuMemcpyDeviceToHost, stream));
-            GPU_CHECK(gpuStreamSynchronize(stream));
+                GPU_CHECK(gpuMemcpyAsync(h_Z, Zarray, ptr_bytes, gpuMemcpyDeviceToHost, main_stream));
+            GPU_CHECK(gpuStreamSynchronize(main_stream));
 
-            for (int b = 0; b < batchCount; ++b) {
-                heevd_gpu_exec<T>(handle->stream, handle->solverH, eig_job, u, n,
-                    h_A[b], lda, h_W[b], work, lwork, infoArray + b, padding);
-                if (vectors && h_Z[b] != h_A[b]) {
-                    GPU_CHECK(gpuMemcpy2DAsync(
-                        h_Z[b], static_cast<std::size_t>(ldz) * sizeof(T),
-                        h_A[b], static_cast<std::size_t>(lda) * sizeof(T),
-                        static_cast<std::size_t>(n) * sizeof(T),
-                        static_cast<std::size_t>(nev),
-                        gpuMemcpyDeviceToDevice, stream));
+            if (lanes == 1) {
+                char* b_cur = static_cast<char*>(backend_work);
+                T* const padding = padding_elements > 0 ? detail::take<T>(b_cur, padding_elements) : nullptr;
+                T* const work = lwork > 0 ? reinterpret_cast<T*>(b_cur) : nullptr;
+                for (int b = 0; b < batchCount; ++b) {
+                    heevd_gpu_exec<T>(handle->stream, handle->solverH, eig_job, u, n,
+                        h_A[b], lda, h_W[b], work, lwork, infoArray + b, padding);
+                    if (vectors && h_Z[b] != h_A[b]) {
+                        GPU_CHECK(gpuMemcpy2DAsync(
+                            h_Z[b], static_cast<std::size_t>(ldz) * sizeof(T),
+                            h_A[b], static_cast<std::size_t>(lda) * sizeof(T),
+                            static_cast<std::size_t>(n) * sizeof(T),
+                            static_cast<std::size_t>(nev),
+                            gpuMemcpyDeviceToDevice, main_stream));
+                    }
+                }
+            } else {
+                auto* const start_ev = static_cast<gpuEvent_t>(handle->batched_start);
+                GPU_CHECK(gpuEventRecord(start_ev, main_stream));
+                for (int l = 0; l < lanes; ++l) {
+                    GPU_CHECK(gpuStreamWaitEvent(static_cast<gpuStream_t>(handle->batched_streams[l]), start_ev, 0));
+                }
+                for (int b = 0; b < batchCount; ++b) {
+                    const int l = b % lanes;
+                    char* b_cur = static_cast<char*>(backend_work) + static_cast<std::size_t>(l) * slot_bytes;
+                    T* const padding = padding_elements > 0 ? detail::take<T>(b_cur, padding_elements) : nullptr;
+                    T* const work = lwork > 0 ? reinterpret_cast<T*>(b_cur) : nullptr;
+                    auto* const ls = static_cast<gpuStream_t>(handle->batched_streams[l]);
+                    heevd_gpu_exec<T>(handle->batched_streams[l], handle->batched_solvers[l], eig_job, u, n,
+                        h_A[b], lda, h_W[b], work, lwork, infoArray + b, padding);
+                    if (vectors && h_Z[b] != h_A[b]) {
+                        GPU_CHECK(gpuMemcpy2DAsync(
+                            h_Z[b], static_cast<std::size_t>(ldz) * sizeof(T),
+                            h_A[b], static_cast<std::size_t>(lda) * sizeof(T),
+                            static_cast<std::size_t>(n) * sizeof(T),
+                            static_cast<std::size_t>(nev),
+                            gpuMemcpyDeviceToDevice, ls));
+                    }
+                }
+                for (int l = 0; l < lanes; ++l) {
+                    auto* const done_ev = static_cast<gpuEvent_t>(handle->batched_done[l]);
+                    GPU_CHECK(gpuEventRecord(done_ev, static_cast<gpuStream_t>(handle->batched_streams[l])));
+                    GPU_CHECK(gpuStreamWaitEvent(main_stream, done_ev, 0));
                 }
             }
         } else if (algo == EvdBatchedAlgo::OneStage) {
