@@ -53,6 +53,7 @@ void init_resources(DdlaStream& s)
         for (int i = 0; i < DdlaStream::kBatchedSolverLanes; ++i) {
             s.batched_streams[i] = nullptr;
             s.batched_solvers[i] = nullptr;
+            s.batched_blas[i] = nullptr;
             s.batched_done[i] = nullptr;
         }
     } else {
@@ -122,6 +123,8 @@ void clean_resources(DdlaStream& s)
             destroy_fence(s.batched_done[i]);
             if (s.batched_solvers[i]) SOLVER_CHECK(gpusolverDestroy(static_cast<gpusolverHandle_t>(s.batched_solvers[i])));
             s.batched_solvers[i] = nullptr;
+            if (s.batched_blas[i]) BLAS_CHECK(gpublasDestroy(static_cast<gpublasHandle_t>(s.batched_blas[i])));
+            s.batched_blas[i] = nullptr;
             if (s.batched_streams[i]) GPU_CHECK(gpuStreamDestroy(static_cast<gpuStream_t>(s.batched_streams[i])));
             s.batched_streams[i] = nullptr;
         }
@@ -135,6 +138,7 @@ void clean_resources(DdlaStream& s)
     for (int i = 0; i < DdlaStream::kBatchedSolverLanes; ++i) {
         s.batched_streams[i] = nullptr;
         s.batched_solvers[i] = nullptr;
+        s.batched_blas[i] = nullptr;
         s.batched_done[i] = nullptr;
     }
     s.nccl_comm = s.nccl_row_comm = s.nccl_col_comm = nullptr;
@@ -186,6 +190,11 @@ void DdlaStream::ensure_batched_solver_lanes()
             batched_solvers[i] = solver;
             SOLVER_CHECK(status);
             SOLVER_CHECK(gpusolverSetStream(solver, static_cast<gpuStream_t>(batched_streams[i])));
+            gpublasHandle_t blas = nullptr;
+            const auto bstatus = gpublasCreate(&blas);
+            batched_blas[i] = blas;
+            BLAS_CHECK(bstatus);
+            BLAS_CHECK(gpublasSetStream(blas, static_cast<gpuStream_t>(batched_streams[i])));
         }
         batched_lanes_ready = true;
     } catch (...) {
@@ -194,6 +203,8 @@ void DdlaStream::ensure_batched_solver_lanes()
         for (int i = 0; i < kBatchedSolverLanes; ++i) {
             if (batched_done[i]) (void)gpuEventDestroy(static_cast<gpuEvent_t>(batched_done[i]));
             batched_done[i] = nullptr;
+            if (batched_blas[i]) (void)gpublasDestroy(static_cast<gpublasHandle_t>(batched_blas[i]));
+            batched_blas[i] = nullptr;
             if (batched_solvers[i]) (void)gpusolverDestroy(static_cast<gpusolverHandle_t>(batched_solvers[i]));
             batched_solvers[i] = nullptr;
             if (batched_streams[i]) (void)gpuStreamDestroy(static_cast<gpuStream_t>(batched_streams[i]));

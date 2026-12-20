@@ -758,6 +758,10 @@ int run_type(const ddla::DdlaHandle_t& h)
     for (char uplo : {'U', 'L'}) {
         failures += check_potrf_batched<T>(h, uplo, 1, 2, 4, -1, 0);
         failures += check_potrf_batched<T>(h, uplo, 11, 3, 6, 3, 7);
+        failures += check_potrf_batched<T>(h, uplo, 67, 5, 4, 1, 41);
+        failures += check_potrf_batched<T>(h, uplo, 163, 3, 3, 2, 135);
+        failures += check_potrf_batched<T>(h, uplo, 263, 5, 3, 1, 130);
+        failures += check_potrf_batched<T>(h, uplo, 523, 3, 2, 1, 300);
         failures += check_potrf_batched<T>(h, uplo, 0, 0, 4, -1, 0);
         failures += check_potrf_batched<T>(h, uplo, 5, 0, 0, -1, 0);
     }
@@ -766,6 +770,11 @@ int run_type(const ddla::DdlaHandle_t& h)
         failures += check_eig_batched<T>(h, 'V', uplo, 1, 1, 2, 3, 5, false, false);
         failures += check_eig_batched<T>(h, 'V', uplo, 9, 4, 3, 2, 6, false, true);
         failures += check_eig_batched<T>(h, 'V', uplo, 9, 5, 2, 0, 6, true, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 33, 17, 3, 2, 3, false, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 67, 29, 5, 3, 3, false, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 67, 67, 2, 0, 2, true, false);
+        failures += check_eig_batched<T>(h, 'V', uplo, 130, 47, 5, 3, 2, false, false);
+        failures += check_eig_batched<T>(h, 'N', uplo, 67, 15, 3, 1, 2, false, false);
         failures += check_eig_batched<T>(h, 'V', uplo, 7, 0, 2, 1, 4, false, false);
         failures += check_eig_batched<T>(h, 'N', uplo, 7, 3, 1, 1, 4, false, false);
         failures += check_eig_batched<T>(h, 'V', uplo, 0, 0, 0, 0, 3, false, false);
@@ -775,6 +784,8 @@ int run_type(const ddla::DdlaHandle_t& h)
     for (char uplo : {'U', 'L'}) {
         failures += check_geig_batched<T>(h, 'V', uplo, 1, 1, 2, 3, 2, 5, false, false);
         failures += check_geig_batched<T>(h, 'V', uplo, 11, 5, 3, 2, 4, 6, false, true);
+        failures += check_geig_batched<T>(h, 'V', uplo, 67, 29, 3, 2, 4, 2, false, false);
+        failures += check_geig_batched<T>(h, 'V', uplo, 130, 47, 5, 3, 2, 2, false, false);
         failures += check_geig_batched<T>(h, 'V', uplo, 9, 4, 2, 2, 0, 6, true, false);
         failures += check_geig_batched<T>(h, 'V', uplo, 7, 0, 2, 1, 1, 4, false, false);
         failures += check_geig_batched<T>(h, 'N', uplo, 7, 4, 1, 1, 1, 4, false, false);

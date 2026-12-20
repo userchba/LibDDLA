@@ -44,6 +44,7 @@ public:
     static constexpr int kBatchedSolverLanes = 4;
     void* batched_streams[kBatchedSolverLanes] = {};
     void* batched_solvers[kBatchedSolverLanes] = {};
+    void* batched_blas[kBatchedSolverLanes] = {};
     ddlaEvent_t batched_start = nullptr;
     ddlaEvent_t batched_done[kBatchedSolverLanes] = {};
     // Prepared once with the GPU handle, never created inside borrowed GEMM.

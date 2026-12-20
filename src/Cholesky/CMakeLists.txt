@@ -20,10 +20,12 @@ target_sources(ddla_lib PRIVATE
 set_source_files_properties(potrfBatched.cpp TARGET_DIRECTORY ddla_lib
     PROPERTIES COMPILE_OPTIONS "${_ddla_cpu_kernel_opts}")
 if(DDLA_USE_CUDA)
-    set_source_files_properties(potrf_bottom_right_transform.cpp TARGET_DIRECTORY ddla_lib
+    target_sources(ddla_lib PRIVATE potrfBatched_kernels.cpp)
+    set_source_files_properties(potrf_bottom_right_transform.cpp potrfBatched_kernels.cpp TARGET_DIRECTORY ddla_lib
         PROPERTIES LANGUAGE CUDA)
 endif()
 if(DDLA_USE_HIP)
-    set_source_files_properties(potrf_bottom_right_transform.cpp TARGET_DIRECTORY ddla_lib
+    target_sources(ddla_lib PRIVATE potrfBatched_kernels.cpp)
+    set_source_files_properties(potrf_bottom_right_transform.cpp potrfBatched_kernels.cpp TARGET_DIRECTORY ddla_lib
         PROPERTIES LANGUAGE HIP)
 endif()

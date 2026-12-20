@@ -15,132 +15,25 @@
 #include <stdexcept>
 
 namespace ddla {
-namespace {
+namespace lapack_impl {
 
 #if DDLA_HAS_GPU
 
-inline gpusolverFillMode_t potrf_fill(char uplo)
-{
-    return gpusolverFillMode(uplo == 'U' ? GPUBLAS_FILL_MODE_UPPER : GPUBLAS_FILL_MODE_LOWER);
-}
+std::size_t potrf_batched_gpu_workspace_bytes(int n, int batchCount, std::size_t elem_bytes);
 
-#if DDLA_USE_HIP
-
-inline gpusolverStatus_t gpu_potrf_batched_buffer_size(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    float* const Aarray[], int lda, int* lwork, int batchCount)
-{
-    return gpusolverSpotrfBatched_bufferSize(
-        h, uplo, n, const_cast<float**>(Aarray), lda, lwork, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_buffer_size(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    double* const Aarray[], int lda, int* lwork, int batchCount)
-{
-    return gpusolverDpotrfBatched_bufferSize(
-        h, uplo, n, const_cast<double**>(Aarray), lda, lwork, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_buffer_size(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    std::complex<float>* const Aarray[], int lda, int* lwork, int batchCount)
-{
-    return gpusolverCpotrfBatched_bufferSize(
-        h, uplo, n, reinterpret_cast<gpusolverComplex**>(const_cast<std::complex<float>**>(Aarray)),
-        lda, lwork, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_buffer_size(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    std::complex<double>* const Aarray[], int lda, int* lwork, int batchCount)
-{
-    return gpusolverZpotrfBatched_bufferSize(
-        h, uplo, n, reinterpret_cast<gpusolverDoubleComplex**>(const_cast<std::complex<double>**>(Aarray)),
-        lda, lwork, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    float* const Aarray[], int lda, float* work, int lwork, int* infoArray, int batchCount)
-{
-    return gpusolverSpotrfBatched(
-        h, uplo, n, const_cast<float**>(Aarray), lda, work, lwork, infoArray, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    double* const Aarray[], int lda, double* work, int lwork, int* infoArray, int batchCount)
-{
-    return gpusolverDpotrfBatched(
-        h, uplo, n, const_cast<double**>(Aarray), lda, work, lwork, infoArray, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    std::complex<float>* const Aarray[], int lda, std::complex<float>* work, int lwork,
-    int* infoArray, int batchCount)
-{
-    return gpusolverCpotrfBatched(
-        h, uplo, n, reinterpret_cast<gpusolverComplex**>(const_cast<std::complex<float>**>(Aarray)),
-        lda, reinterpret_cast<gpusolverComplex*>(work), lwork, infoArray, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    std::complex<double>* const Aarray[], int lda, std::complex<double>* work, int lwork,
-    int* infoArray, int batchCount)
-{
-    return gpusolverZpotrfBatched(
-        h, uplo, n, reinterpret_cast<gpusolverDoubleComplex**>(const_cast<std::complex<double>**>(Aarray)),
-        lda, reinterpret_cast<gpusolverDoubleComplex*>(work), lwork, infoArray, batchCount);
-}
-
-#else // DDLA_USE_CUDA
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    float* const Aarray[], int lda, float*, int, int* infoArray, int batchCount)
-{
-    return gpusolverSpotrfBatched(
-        h, uplo, n, const_cast<float**>(Aarray), lda, infoArray, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    double* const Aarray[], int lda, double*, int, int* infoArray, int batchCount)
-{
-    return gpusolverDpotrfBatched(
-        h, uplo, n, const_cast<double**>(Aarray), lda, infoArray, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    std::complex<float>* const Aarray[], int lda, std::complex<float>*, int,
-    int* infoArray, int batchCount)
-{
-    return gpusolverCpotrfBatched(
-        h, uplo, n, reinterpret_cast<gpusolverComplex**>(const_cast<std::complex<float>**>(Aarray)),
-        lda, infoArray, batchCount);
-}
-
-inline gpusolverStatus_t gpu_potrf_batched_call(
-    gpusolverHandle_t h, gpusolverFillMode_t uplo, int n,
-    std::complex<double>* const Aarray[], int lda, std::complex<double>*, int,
-    int* infoArray, int batchCount)
-{
-    return gpusolverZpotrfBatched(
-        h, uplo, n, reinterpret_cast<gpusolverDoubleComplex**>(const_cast<std::complex<double>**>(Aarray)),
-        lda, infoArray, batchCount);
-}
-
-#endif // DDLA_USE_HIP
+template <typename T>
+void potrf_batched_gpu_launch(
+    const DdlaHandle_t& handle,
+    bool upper,
+    int n,
+    T* const Aarray[],
+    int lda,
+    int* infoArray,
+    int batchCount,
+    void* backend_work,
+    std::size_t backend_bytes);
 
 #endif // DDLA_HAS_GPU
-
-} // namespace
-
-namespace lapack_impl {
 
 template <DdlaBackend Backend>
 char potrfBatched_check(
@@ -179,6 +72,8 @@ char potrfBatched_check(
         }
     } else {
         (void)elem_bytes;
+        if (n >= 1024 && batchCount >= 4)
+            const_cast<DdlaHandle_t&>(handle)->ensure_batched_solver_lanes();
     }
     return u;
 }
@@ -196,19 +91,12 @@ void potrfBatched_workspace_size(
     if (!backend_bytes)
         throw std::invalid_argument("potrfBatched_workspace_size: null backend_bytes");
     *backend_bytes = 0;
-#if DDLA_USE_HIP
+#if DDLA_HAS_GPU
     if (handle && handle->backend == DdlaBackend::GPU && n > 0 && batchCount > 0) {
-        const char u = static_cast<char>(std::toupper(static_cast<unsigned char>(uplo)));
-        int lwork = 0;
-        SOLVER_CHECK(gpu_potrf_batched_buffer_size(
-            static_cast<gpusolverHandle_t>(handle->solverH),
-            potrf_fill(u), n, Aarray, lda, &lwork, batchCount));
-        if (lwork > 0)
-            *backend_bytes = static_cast<std::size_t>(lwork) * sizeof(T);
+        *backend_bytes = potrf_batched_gpu_workspace_bytes(n, batchCount, sizeof(T));
     }
-#else
-    (void)handle; (void)uplo; (void)n; (void)Aarray; (void)lda; (void)batchCount;
 #endif
+    (void)uplo; (void)Aarray; (void)lda;
 }
 
 template <DdlaBackend Backend, typename T>
@@ -242,11 +130,9 @@ void potrfBatched_run(
         });
     } else {
 #if DDLA_HAS_GPU
-        const int lwork = backend_bytes > 0 ? static_cast<int>(backend_bytes / sizeof(T)) : 0;
-        SOLVER_CHECK(gpu_potrf_batched_call(
-            static_cast<gpusolverHandle_t>(handle->solverH),
-            potrf_fill(u), n, Aarray, lda, static_cast<T*>(backend_work), lwork,
-            infoArray, batchCount));
+        potrf_batched_gpu_launch<T>(
+            handle, u == 'U', n, Aarray, lda, infoArray, batchCount,
+            backend_work, backend_bytes);
 #else
         (void)handle; (void)Aarray; (void)lda; (void)infoArray;
         (void)backend_work; (void)backend_bytes;

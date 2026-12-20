@@ -1,0 +1,935 @@
+#include "BLAS/blas_impl.h"
+#include "ddla_connector.h"
+#include "ddla_stream.h"
+#include "helpers.h"
+#include "instantiate.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace ddla {
+namespace lapack_impl {
+
+#if DDLA_HAS_GPU
+
+namespace {
+
+constexpr int kLeafMax = 32;
+constexpr int kMaxTreeDepth = 12; // handles up to n = 32 * 2^12 = 131072
+
+inline std::size_t st_align256(std::size_t bytes)
+{
+    return ((bytes + 255) / 256) * 256;
+}
+
+struct TreeNode {
+    int lo, mid, hi;
+};
+
+struct MergeTree {
+    int num_leaves = 0;
+    int leaf_lo[4096];
+    int leaf_hi[4096];
+    int depth = 0;
+    std::vector<std::vector<TreeNode>> levels; // levels[0] = root, levels[depth-1] = smallest merges
+};
+
+inline void build_tree_rec(int lo, int hi, int d, MergeTree& tree)
+{
+    if (hi - lo <= kLeafMax) return;
+    const int mid = lo + (hi - lo) / 2;
+    if (static_cast<int>(tree.levels.size()) <= d) tree.levels.resize(d + 1);
+    tree.levels[d].push_back({lo, mid, hi});
+    tree.depth = std::max(tree.depth, d + 1);
+    build_tree_rec(lo, mid, d + 1, tree);
+    build_tree_rec(mid, hi, d + 1, tree);
+}
+
+inline void collect_leaves_rec(int lo, int hi, int& count, int* l_lo, int* l_hi)
+{
+    if (hi - lo <= kLeafMax) {
+        l_lo[count] = lo;
+        l_hi[count] = hi;
+        ++count;
+        return;
+    }
+    const int mid = lo + (hi - lo) / 2;
+    collect_leaves_rec(lo, mid, count, l_lo, l_hi);
+    collect_leaves_rec(mid, hi, count, l_lo, l_hi);
+}
+
+inline MergeTree build_merge_tree(int n)
+{
+    MergeTree t;
+    build_tree_rec(0, n, 0, t);
+    // Support up to 4096 leaves (n <= 131072) without heap churn for typical n <= 4096.
+    if (n <= 4096 * kLeafMax) {
+        collect_leaves_rec(0, n, t.num_leaves, t.leaf_lo, t.leaf_hi);
+    }
+    return t;
+}
+
+// ---------------------------------------------------------------------------
+// Scaling & rank-1 diagonal deflation before leaf solve
+// ---------------------------------------------------------------------------
+template <typename R>
+__global__ void stedc_scale_and_split_kernel(
+    int n, int num_cuts, const int* cut_pos,
+    R* d_base, R* e_base, R* anorm_out, R* rho_cut_out, int* sign_cut_out, int batchCount)
+{
+    const int b = static_cast<int>(blockIdx.x);
+    if (b >= batchCount) return;
+    R* const d = d_base + static_cast<std::size_t>(b) * n;
+    R* const e = e_base + static_cast<std::size_t>(b) * n;
+
+    if (threadIdx.x == 0) {
+        R mx = R(0);
+        for (int i = 0; i < n; ++i) mx = fmax(mx, fabs(d[i]));
+        for (int i = 0; i < n - 1; ++i) mx = fmax(mx, fabs(e[i]));
+        anorm_out[b] = mx;
+        if (mx > R(0)) {
+            const R inv = R(1) / mx;
+            for (int i = 0; i < n; ++i) d[i] *= inv;
+            for (int i = 0; i < n - 1; ++i) e[i] *= inv;
+        }
+        for (int c = 0; c < num_cuts; ++c) {
+            const int mid = cut_pos[c];
+            const R beta = e[mid - 1];
+            const R rho = fabs(beta);
+            rho_cut_out[static_cast<std::size_t>(b) * num_cuts + c] = rho;
+            sign_cut_out[static_cast<std::size_t>(b) * num_cuts + c] = (beta >= R(0)) ? 1 : -1;
+            d[mid - 1] -= rho;
+            d[mid] -= rho;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Parallel leaf solver: 1 CTA per (leaf, batch), size <= 32, in LDS
+// ---------------------------------------------------------------------------
+template <typename R, int MAXL>
+__global__ void stedc_leaves_kernel(
+    int n, int num_leaves, const int* leaf_lo, const int* leaf_hi,
+    R* d_base, R* e_base, R* Z_base, int* infoArray, int batchCount)
+{
+    __shared__ R sD[MAXL];
+    __shared__ R sE[MAXL];
+    __shared__ R sQ[MAXL * (MAXL + 1)];
+    __shared__ R sC, sS;
+    __shared__ int sL, sM, sPerm[MAXL], sInfo;
+
+    const int leaf = static_cast<int>(blockIdx.x);
+    const int b = static_cast<int>(blockIdx.y);
+    if (leaf >= num_leaves || b >= batchCount) return;
+
+    const int lo = leaf_lo[leaf];
+    const int sz = leaf_hi[leaf] - lo;
+    const int qld = MAXL + 1;
+    const int lid = static_cast<int>(threadIdx.x);
+    const int nt = static_cast<int>(blockDim.x);
+
+    R* const d = d_base + static_cast<std::size_t>(b) * n + lo;
+    R* const e = e_base + static_cast<std::size_t>(b) * n + lo;
+    R* const Z = Z_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * n);
+
+    for (int i = lid; i < sz; i += nt) {
+        sD[i] = d[i];
+        sE[i] = (i < sz - 1) ? e[i] : R(0);
+    }
+    for (int idx = lid; idx < sz * sz; idx += nt) {
+        const int r = idx % sz;
+        const int c = idx / sz;
+        sQ[r + c * qld] = (r == c) ? R(1) : R(0);
+    }
+    if (lid == 0) { sM = sz - 1; sInfo = 0; }
+    __syncthreads();
+
+    const R eps = (sizeof(R) == 4) ? R(1.1920928955078125e-7) : R(2.2204460492503131e-16);
+    const R safmin = (sizeof(R) == 4) ? R(1.1754943508222875e-38) : R(2.2250738585072014e-308);
+    const int max_iter = 30 * sz;
+    int iter = 0;
+
+    while (sz > 1) {
+        if (lid == 0) {
+            while (sM > 0) {
+                const R thresh = eps * (fabs(sD[sM - 1]) + fabs(sD[sM])) + safmin;
+                if (fabs(sE[sM - 1]) <= thresh) { sE[sM - 1] = R(0); --sM; }
+                else break;
+            }
+            if (sM > 0) {
+                int l = sM - 1;
+                while (l > 0) {
+                    const R thresh = eps * (fabs(sD[l - 1]) + fabs(sD[l])) + safmin;
+                    if (fabs(sE[l - 1]) <= thresh) { sE[l - 1] = R(0); break; }
+                    --l;
+                }
+                sL = l;
+            }
+        }
+        __syncthreads();
+        if (sM == 0) break;
+        if (iter >= max_iter) { if (lid == 0) sInfo = 1; __syncthreads(); break; }
+        ++iter;
+
+        const int l = sL, m = sM;
+        R x = R(0), z = R(0);
+        if (lid == 0) {
+            const R dd = R(0.5) * (sD[m - 1] - sD[m]);
+            const R em = sE[m - 1];
+            const R sd = (dd >= R(0)) ? R(1) : R(-1);
+            const R mu = sD[m] - (em * em) / (dd + sd * hypot(dd, em));
+            x = sD[l] - mu;
+            z = sE[l];
+        }
+        for (int k = l; k < m; ++k) {
+            if (lid == 0) {
+                const R r = hypot(x, z);
+                const R c = (r == R(0)) ? R(1) : (x / r);
+                const R s = (r == R(0)) ? R(0) : (-z / r);
+                if (k > l) sE[k - 1] = r;
+                const R a = sD[k], bv = sE[k], d1 = sD[k + 1];
+                sD[k] = c * c * a - R(2) * c * s * bv + s * s * d1;
+                sD[k + 1] = s * s * a + R(2) * c * s * bv + c * c * d1;
+                sE[k] = c * s * (a - d1) + (c * c - s * s) * bv;
+                if (k < m - 1) {
+                    const R ek1 = sE[k + 1];
+                    z = -s * ek1;
+                    sE[k + 1] = c * ek1;
+                    x = sE[k];
+                }
+                sC = c; sS = s;
+            }
+            __syncthreads();
+            const R c = sC, s = sS;
+            for (int r = lid; r < sz; r += nt) {
+                const R q0 = sQ[r + k * qld];
+                const R q1 = sQ[r + (k + 1) * qld];
+                sQ[r + k * qld] = q0 * c - q1 * s;
+                sQ[r + (k + 1) * qld] = q0 * s + q1 * c;
+            }
+            __syncthreads();
+        }
+    }
+
+    if (lid == 0) {
+        if (sInfo != 0) atomicExch(&infoArray[b], sInfo);
+        for (int i = 0; i < sz; ++i) sPerm[i] = i;
+        for (int i = 0; i < sz; ++i) {
+            int best = i;
+            for (int j = i + 1; j < sz; ++j) if (sD[sPerm[j]] < sD[sPerm[best]]) best = j;
+            const int tmp = sPerm[i]; sPerm[i] = sPerm[best]; sPerm[best] = tmp;
+        }
+        for (int i = 0; i < sz; ++i) d[i] = sD[sPerm[i]];
+    }
+    __syncthreads();
+
+    for (int idx = lid; idx < sz * sz; idx += nt) {
+        const int r = idx % sz;
+        const int c = idx / sz;
+        Z[static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + c) * n] = sQ[r + sPerm[c] * qld];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Merge Step A: sort, deflate, permute active columns to front [0..k-1]
+// ---------------------------------------------------------------------------
+template <typename R>
+__global__ void stedc_deflate_kernel(
+    int n, int num_nodes, const int* node_lo, const int* node_mid, const int* node_hi,
+    const int* node_cut_idx, int num_cuts,
+    const R* rho_cut_base, const int* sign_cut_base,
+    R* d_base, R* Z_base, R* Ztmp_base,
+    R* delta_base, R* zvec_base, R* rho_eff_base,
+    int* k_base, int* perm_base, R* U_base, int batchCount)
+{
+    const int nd = static_cast<int>(blockIdx.x);
+    const int b = static_cast<int>(blockIdx.y);
+    if (nd >= num_nodes || b >= batchCount) return;
+
+    const int lo = node_lo[nd];
+    const int mid = node_mid[nd];
+    const int hi = node_hi[nd];
+    const int sz = hi - lo;
+    const int n1 = mid - lo;
+    const int cut_i = node_cut_idx[nd];
+    const R rho_raw = rho_cut_base[static_cast<std::size_t>(b) * num_cuts + cut_i];
+    const R sgn = R(sign_cut_base[static_cast<std::size_t>(b) * num_cuts + cut_i]);
+    const R eps = (sizeof(R) == 4) ? R(1.1920928955078125e-7) : R(2.2204460492503131e-16);
+
+    R* const d = d_base + static_cast<std::size_t>(b) * n;
+    R* const Z = Z_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * n);
+    R* const Ztmp = Ztmp_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * n);
+    R* const delta = delta_base + static_cast<std::size_t>(b) * n + lo;
+    R* const zvec = zvec_base + static_cast<std::size_t>(b) * n + lo;
+    int* const perm = perm_base + static_cast<std::size_t>(b) * n + lo;
+    R* const U = U_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * n);
+
+    const int lid = static_cast<int>(threadIdx.x);
+    const int nt = static_cast<int>(blockDim.x);
+
+    __shared__ int sK;
+    __shared__ R sRhoEff;
+
+    // 1. Copy Z[lo:hi, lo:hi] into Ztmp[lo:hi, lo:hi] temporarily to gather perm cleanly.
+    // Form zvec[i] = (i < n1 ? sgn * Z[mid-1, lo+i] : Z[mid, lo+i]).
+    for (int i = lid; i < sz; i += nt) {
+        const R zv = (i < n1)
+            ? (sgn * Z[static_cast<std::size_t>(mid - 1) + static_cast<std::size_t>(lo + i) * n])
+            : Z[static_cast<std::size_t>(mid) + static_cast<std::size_t>(lo + i) * n];
+        zvec[i] = zv;
+        perm[i] = i;
+    }
+    for (int idx = lid; idx < sz * sz; idx += nt) {
+        const int r = idx % sz;
+        const int c = idx / sz;
+        Ztmp[static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + c) * n] =
+            Z[static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + c) * n];
+    }
+    __syncthreads();
+
+    // 2. Sort perm[0..sz-1] by d[lo + perm[i]] ascending and apply deflation on lid == 0.
+    // Note: keep track of active indices in front [0..k-1] and deflated in [k..sz-1].
+    if (lid == 0) {
+        for (int gap = sz / 2; gap > 0; gap /= 2) {
+            for (int i = gap; i < sz; ++i) {
+                const int key = perm[i];
+                const R kd = d[lo + key];
+                int j = i;
+                while (j >= gap && d[lo + perm[j - gap]] > kd) {
+                    perm[j] = perm[j - gap];
+                    j -= gap;
+                }
+                perm[j] = key;
+            }
+        }
+        R d_max = R(0), z_max = R(0);
+        for (int i = 0; i < sz; ++i) {
+            d_max = fmax(d_max, fabs(d[lo + perm[i]]));
+            z_max = fmax(z_max, fabs(zvec[perm[i]]));
+        }
+        const R rho2 = rho_raw; // zvec already has ||zvec||^2 == 2 (1 from Q1 + 1 from Q2).
+        const R tol = R(8) * eps * fmax(d_max, z_max);
+        // Copy sorted (d, z) into local temporary slots via delta/U col 0? Use Z[lo..hi-1, lo] safely later?
+        // Better: copy sorted (d, z) into delta[0..sz-1] and reuse d[lo..hi-1] after copying back!
+        for (int i = 0; i < sz; ++i) {
+            delta[i] = d[lo + perm[i]];
+        }
+        // Deflate directly on sorted order; store active indices at start of perm, deflated at end via U col!
+        // Use U[lo..lo+sz-1, lo] as scratch for deflated flag and U[lo..lo+sz-1, lo+1] for new_z.
+        R* const sz_arr = &U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n];
+        for (int i = 0; i < sz; ++i) sz_arr[i] = zvec[perm[i]];
+
+        int k = 0;
+        if (rho2 * z_max <= tol) {
+            // Complete deflation (beta negligible).
+            k = 0;
+            for (int i = 0; i < sz; ++i) d[lo + i] = delta[i];
+        } else {
+            // Walk sorted eigenvalues; merge near-equal pairs via Givens rotation on Ztmp.
+            int active_idx[2]; // placeholder unused
+            (void)active_idx;
+            // Track active list in-place in [0..k-1] using perm_active = delta? No, keep separate deflate mark in d[lo+i].
+            // Mark deflated with d[lo+i] = 1 (active = 0) isn't safe if we need delta; write to U col 1 (sz >= 2)!
+            int* const is_def = reinterpret_cast<int*>(&U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo + 1) * n]);
+            // Note: sizeof(R) >= sizeof(int), safe for aligned double/float!
+            for (int i = 0; i < sz; ++i) is_def[i] = 0;
+
+            int last_act = -1;
+            for (int i = 0; i < sz; ++i) {
+                if (rho2 * fabs(sz_arr[i]) <= tol) {
+                    is_def[i] = 1;
+                    continue;
+                }
+                if (last_act >= 0 && (delta[i] - delta[last_act]) <= tol) {
+                    // Givens rotation zeros sz_arr[last_act] and puts hypot in sz_arr[i].
+                    const R a = sz_arr[last_act];
+                    const R bv = sz_arr[i];
+                    const R r = hypot(a, bv);
+                    const R c = bv / r;
+                    const R s = a / r; // G = [[c, s], [-s, c]] -> G^T * [a, bv]^T = [0, r]^T
+                    sz_arr[last_act] = R(0);
+                    sz_arr[i] = r;
+                    // Apply G = [[c, s], [-s, c]] to columns perm[last_act], perm[i] of Ztmp.
+                    const int col0 = lo + perm[last_act];
+                    const int col1 = lo + perm[i];
+                    for (int rr = 0; rr < sz; ++rr) {
+                        const R q0 = Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col0) * n];
+                        const R q1 = Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col1) * n];
+                        Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col0) * n] = c * q0 - s * q1;
+                        Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col1) * n] = s * q0 + c * q1;
+                    }
+                    is_def[last_act] = 1;
+                    last_act = i;
+                } else {
+                    last_act = i;
+                }
+            }
+
+            // Guarantee strictly increasing delta among active entries after merging.
+            // Compact active entries into [0..k-1] and deflated into [k..sz-1].
+            // Temporarily store compacted perm in perm[]? Read is_def[] + sz_arr[] + delta[]!
+            // Use Z[lo..lo+sz-1, lo] as scratch for compacted orig_perm (safe since Ztmp holds Z!).
+            int* const new_perm = reinterpret_cast<int*>(&Z[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n]);
+            R z2_sum = R(0);
+            int ak = 0;
+            int dk = sz - 1;
+            for (int i = 0; i < sz; ++i) {
+                if (!is_def[i]) {
+                    d[lo + ak] = delta[i];
+                    zvec[ak] = sz_arr[i];
+                    z2_sum += sz_arr[i] * sz_arr[i];
+                    new_perm[ak] = perm[i];
+                    ++ak;
+                } else {
+                    d[lo + dk] = delta[i];
+                    zvec[dk] = R(0);
+                    new_perm[dk] = perm[i];
+                    --dk;
+                }
+            }
+            k = ak;
+            if (k == 1) {
+                // Single active eigenvalue: exact shift d[0] + rho2 * z[0]^2, no secular solve needed.
+                d[lo + 0] += rho2 * z2_sum;
+                k = 0;
+                z2_sum = R(1);
+            } else if (k > 1) {
+                const R inv_z = R(1) / sqrt(z2_sum);
+                for (int i = 0; i < k; ++i) {
+                    delta[i] = d[lo + i];
+                    zvec[i] *= inv_z;
+                }
+                sRhoEff = rho2 * z2_sum;
+            }
+            for (int i = 0; i < sz; ++i) perm[i] = new_perm[i];
+        }
+        if (k == 0) sRhoEff = R(0);
+        sK = k;
+        k_base[static_cast<std::size_t>(b) * num_nodes + nd] = k;
+        rho_eff_base[static_cast<std::size_t>(b) * num_nodes + nd] = sRhoEff;
+    }
+    __syncthreads();
+
+    // 3. Copy permuted Ztmp -> Z (active columns at [lo..lo+k-1], deflated at [lo+k..hi-1]).
+    for (int idx = lid; idx < sz * sz; idx += nt) {
+        const int r = idx % sz;
+        const int c = idx / sz;
+        const int src_c = perm[c];
+        Z[static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + c) * n] =
+            Ztmp[static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + src_c) * n];
+    }
+    // Initialize U[lo:hi, lo:hi] = I_sz so deflated columns pass straight through gemmBatched.
+    for (int idx = lid; idx < sz * sz; idx += nt) {
+        const int r = idx % sz;
+        const int c = idx / sz;
+        U[static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + c) * n] = (r == c) ? R(1) : R(0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Merge Step B: Parallel secular root finder (1 thread per eigenvalue!)
+// ---------------------------------------------------------------------------
+template <typename R>
+__global__ void stedc_secular_kernel(
+    int n, int num_nodes, const int* node_lo, const int* node_hi,
+    const R* delta_base, const R* zvec_base, const R* rho_eff_base, const int* k_base,
+    R* d_base, R* tau_base, int* org_right_base, int batchCount)
+{
+    const int nd = static_cast<int>(blockIdx.y);
+    const int b = static_cast<int>(blockIdx.z);
+    if (nd >= num_nodes || b >= batchCount) return;
+
+    const int k = k_base[static_cast<std::size_t>(b) * num_nodes + nd];
+    const int m = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (m >= k) return;
+
+    const int lo = node_lo[nd];
+    const R* const delta = delta_base + static_cast<std::size_t>(b) * n + lo;
+    const R* const zvec = zvec_base + static_cast<std::size_t>(b) * n + lo;
+    const R rho = rho_eff_base[static_cast<std::size_t>(b) * num_nodes + nd];
+    const R eps = (sizeof(R) == 4) ? R(1.1920928955078125e-7) : R(2.2204460492503131e-16);
+
+    int org_right = 0;
+    R org = delta[m];
+    R lo_b = R(0), hi_b = R(0), tau = R(0);
+
+    if (m < k - 1) {
+        const R gap = delta[m + 1] - delta[m];
+        const R mid = R(0.5) * gap;
+        R fm = R(1);
+        for (int j = 0; j < k; ++j) {
+            const R dj = delta[j] - delta[m];
+            fm += (rho * zvec[j] * zvec[j]) / (dj - mid);
+        }
+        if (fm >= R(0)) {
+            org_right = 0;
+            org = delta[m];
+            lo_b = R(0);
+            hi_b = mid;
+            tau = R(0.5) * mid;
+        } else {
+            org_right = 1;
+            org = delta[m + 1];
+            lo_b = -mid;
+            hi_b = R(0);
+            tau = -R(0.5) * mid;
+        }
+
+        for (int it = 0; it < 64; ++it) {
+            R psi = R(0), dpsi = R(0), phi = R(0), dphi = R(0);
+            for (int j = 0; j <= m; ++j) {
+                const R denom = (delta[j] - org) - tau;
+                const R t = (rho * zvec[j] * zvec[j]) / denom;
+                psi += t;
+                dpsi += t / denom;
+            }
+            for (int j = m + 1; j < k; ++j) {
+                const R denom = (delta[j] - org) - tau;
+                const R t = (rho * zvec[j] * zvec[j]) / denom;
+                phi += t;
+                dphi += t / denom;
+            }
+            const R w = R(1) + psi + phi;
+            if (w <= R(0)) lo_b = fmax(lo_b, tau);
+            else hi_b = fmin(hi_b, tau);
+
+            if (fabs(w) <= R(8) * eps * (R(1) + fabs(psi) + fabs(phi)) ||
+                (hi_b - lo_b) <= R(4) * eps * fmax(fabs(tau), R(1e-300))) {
+                break;
+            }
+
+            // 2-pole rational Newton step (Li 1994 / dlaed4).
+            const R del0 = (delta[m] - org) - tau;     // < 0
+            const R del1 = (delta[m + 1] - org) - tau; // > 0
+            const R c = R(1) + (psi - del0 * dpsi) + (phi - del1 * dphi);
+            const R A = c;
+            const R B = c * (del0 + del1) + del0 * del0 * dpsi + del1 * del1 * dphi;
+            const R C = w * del0 * del1;
+            R eta = R(0);
+            const R disc = B * B - R(4) * A * C;
+            if (disc >= R(0)) {
+                const R sd = sqrt(disc);
+                if (B <= R(0)) {
+                    eta = (fabs(A) > R(0)) ? ((B - sd) / (R(2) * A)) : (C / fmin(B, -eps));
+                } else {
+                    eta = (R(2) * C) / (B + sd);
+                }
+            } else {
+                eta = R(0.5) * (lo_b + hi_b) - tau;
+            }
+            R next = tau + eta;
+            if (!(next > lo_b && next < hi_b) || !isfinite(next)) {
+                next = R(0.5) * (lo_b + hi_b);
+            }
+            if (next == tau) break;
+            tau = next;
+        }
+    } else {
+        // Outermost root: m == k - 1, lies in (delta[k-1], delta[k-1] + rho).
+        org_right = 0;
+        org = delta[k - 1];
+        lo_b = R(0);
+        hi_b = rho;
+        tau = R(0.5) * rho;
+        // Tighten initial guess using the two-term tail estimate.
+        const R t_init = (rho * zvec[k - 1] * zvec[k - 1]);
+        if (t_init < hi_b) tau = fmax(R(0.5) * t_init, fmin(hi_b * R(0.5), t_init));
+        for (int it = 0; it < 64; ++it) {
+            R psi = R(0), dpsi = R(0);
+            for (int j = 0; j < k; ++j) {
+                const R denom = (delta[j] - org) - tau;
+                const R t = (rho * zvec[j] * zvec[j]) / denom;
+                psi += t;
+                dpsi += t / denom;
+            }
+            const R w = R(1) + psi;
+            if (w <= R(0)) lo_b = fmax(lo_b, tau);
+            else hi_b = fmin(hi_b, tau);
+            if (fabs(w) <= R(8) * eps * (R(1) + fabs(psi)) ||
+                (hi_b - lo_b) <= R(4) * eps * fmax(fabs(tau), R(1e-300))) {
+                break;
+            }
+            const R del0 = -tau; // < 0
+            const R c = R(1) + psi - del0 * dpsi;
+            // c * (del0 - eta) + del0^2 * dpsi = 0 -> eta = del0 + del0^2 * dpsi / c
+            R eta = (fabs(c) > R(0)) ? ((w * del0) / c) : (R(0.5) * (lo_b + hi_b) - tau);
+            R next = tau + eta;
+            if (!(next > lo_b && next < hi_b) || !isfinite(next)) {
+                next = R(0.5) * (lo_b + hi_b);
+            }
+            if (next == tau) break;
+            tau = next;
+        }
+    }
+
+    (void)node_hi;
+    tau_base[static_cast<std::size_t>(b) * n + lo + m] = tau;
+    org_right_base[static_cast<std::size_t>(b) * n + lo + m] = org_right;
+    d_base[static_cast<std::size_t>(b) * n + lo + m] = org + tau;
+}
+
+// ---------------------------------------------------------------------------
+// Merge Step C: Löwner z_tilde & orthogonal eigenvector matrix U (k x k)
+// ---------------------------------------------------------------------------
+template <typename R>
+__global__ void stedc_lowner_ztilde_kernel(
+    int n, int num_nodes, const int* node_lo,
+    const R* delta_base, const R* zvec_base, const R* tau_base, const int* org_right_base,
+    const int* k_base, R* ztilde_base, int batchCount)
+{
+    const int nd = static_cast<int>(blockIdx.y);
+    const int b = static_cast<int>(blockIdx.z);
+    if (nd >= num_nodes || b >= batchCount) return;
+
+    const int k = k_base[static_cast<std::size_t>(b) * num_nodes + nd];
+    const int j = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (j >= k) return;
+
+    const int lo = node_lo[nd];
+    const R* const delta = delta_base + static_cast<std::size_t>(b) * n + lo;
+    const R* const zvec = zvec_base + static_cast<std::size_t>(b) * n + lo;
+    const R* const tau = tau_base + static_cast<std::size_t>(b) * n + lo;
+    const int* const org_r = org_right_base + static_cast<std::size_t>(b) * n + lo;
+
+    // Accumulate product, invoking frexp/ldexp only when approaching exponent limits.
+    const R lo_th = (sizeof(R) == 4) ? R(1e-18) : R(1e-150);
+    const R hi_th = (sizeof(R) == 4) ? R(1e18) : R(1e150);
+    R prod = R(1);
+    int exp_acc = 0;
+    const R dj = delta[j];
+    for (int m = 0; m < k; ++m) {
+        const R org = delta[m + org_r[m]];
+        const R diff_lm = (org - dj) + tau[m]; // lambda_m - delta_j
+        if (m == j) {
+            prod *= fabs(diff_lm);
+        } else {
+            const R diff_dm = delta[m] - dj; // delta_m - delta_j
+            prod *= fabs(diff_lm) / fabs(diff_dm);
+        }
+        if (prod < lo_th || prod > hi_th) {
+            int en = 0;
+            prod = frexp(prod, &en);
+            exp_acc += en;
+        }
+    }
+    if (exp_acc != 0) {
+        int en = 0;
+        prod = frexp(prod, &en);
+        exp_acc += en;
+        if (exp_acc & 1) { prod *= R(2); --exp_acc; }
+    }
+    const R mag = (exp_acc != 0) ? ldexp(sqrt(prod), exp_acc / 2) : sqrt(prod);
+    const R sgn = (zvec[j] >= R(0)) ? R(1) : R(-1);
+    ztilde_base[static_cast<std::size_t>(b) * n + lo + j] = sgn * mag;
+}
+
+template <typename R>
+__global__ void stedc_build_u_kernel(
+    int n, int num_nodes, const int* node_lo,
+    const R* delta_base, const R* ztilde_base, const R* tau_base, const int* org_right_base,
+    const int* k_base, R* U_base, int batchCount)
+{
+    const int nd = static_cast<int>(blockIdx.y);
+    const int b = static_cast<int>(blockIdx.z);
+    if (nd >= num_nodes || b >= batchCount) return;
+
+    const int k = k_base[static_cast<std::size_t>(b) * num_nodes + nd];
+    const int m = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (m >= k) return;
+
+    const int lo = node_lo[nd];
+    const R* const delta = delta_base + static_cast<std::size_t>(b) * n + lo;
+    const R* const ztilde = ztilde_base + static_cast<std::size_t>(b) * n + lo;
+    const R tau_m = tau_base[static_cast<std::size_t>(b) * n + lo + m];
+    const R org_m = delta[m + org_right_base[static_cast<std::size_t>(b) * n + lo + m]];
+    R* const U = U_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * n);
+
+    R nrm2 = R(0);
+    for (int j = 0; j < k; ++j) {
+        const R denom = (delta[j] - org_m) - tau_m;
+        const R v = ztilde[j] / denom;
+        U[static_cast<std::size_t>(lo + j) + static_cast<std::size_t>(lo + m) * n] = v;
+        nrm2 += v * v;
+    }
+    const R inv = (nrm2 > R(0)) ? (R(1) / sqrt(nrm2)) : R(1);
+    for (int j = 0; j < k; ++j) {
+        U[static_cast<std::size_t>(lo + j) + static_cast<std::size_t>(lo + m) * n] *= inv;
+    }
+}
+
+template <typename R>
+__global__ void stedc_copy_nodes_kernel(
+    int n, int num_nodes, const int* node_lo, const int* node_hi,
+    const R* src_base, R* dst_base, int batchCount)
+{
+    const int nd = static_cast<int>(blockIdx.x);
+    const int b = static_cast<int>(blockIdx.y);
+    if (nd >= num_nodes || b >= batchCount) return;
+    const int lo = node_lo[nd];
+    const int sz = node_hi[nd] - lo;
+    const std::size_t nn = static_cast<std::size_t>(n) * n;
+    const R* const src = src_base + static_cast<std::size_t>(b) * nn;
+    R* const dst = dst_base + static_cast<std::size_t>(b) * nn;
+    for (int idx = static_cast<int>(threadIdx.x); idx < sz * sz; idx += static_cast<int>(blockDim.x)) {
+        const int r = idx % sz;
+        const int c = idx / sz;
+        const std::size_t off = static_cast<std::size_t>(lo + r) + static_cast<std::size_t>(lo + c) * n;
+        dst[off] = src[off];
+    }
+}
+
+template <typename R>
+__global__ void stedc_final_sort_and_scale_kernel(
+    int n, const R* anorm_base, R* d_base, R* const* Warray,
+    int* perm_base, int batchCount)
+{
+    const int b = static_cast<int>(blockIdx.x);
+    if (b >= batchCount) return;
+    if (threadIdx.x == 0) {
+        R* const d = d_base + static_cast<std::size_t>(b) * n;
+        int* const perm = perm_base + static_cast<std::size_t>(b) * n;
+        const R anorm = anorm_base[b];
+        for (int i = 0; i < n; ++i) perm[i] = i;
+        for (int gap = n / 2; gap > 0; gap /= 2) {
+            for (int i = gap; i < n; ++i) {
+                const int key = perm[i];
+                const R kd = d[key];
+                int j = i;
+                while (j >= gap && d[perm[j - gap]] > kd) {
+                    perm[j] = perm[j - gap];
+                    j -= gap;
+                }
+                perm[j] = key;
+            }
+        }
+        for (int i = 0; i < n; ++i) Warray[b][i] = d[perm[i]] * anorm;
+    }
+}
+
+template <typename R>
+__global__ void stedc_fill_gemm_ptrs_kernel(
+    int n, int num_nodes, const int* node_lo, const int* node_hi, int want_sz,
+    R* Z_base, R* U_base, R* Ztmp_base, int batchCount,
+    int* out_count, R** pZ, R** pU, R** pZtmp)
+{
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        int cnt = 0;
+        const std::size_t nn = static_cast<std::size_t>(n) * n;
+        for (int b = 0; b < batchCount; ++b) {
+            for (int nd = 0; nd < num_nodes; ++nd) {
+                const int lo = node_lo[nd];
+                const int sz = node_hi[nd] - lo;
+                if (sz != want_sz) continue;
+                const std::size_t off = static_cast<std::size_t>(b) * nn
+                                      + static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n;
+                pZ[cnt] = Z_base + off;
+                pU[cnt] = U_base + off;
+                pZtmp[cnt] = Ztmp_base + off;
+                ++cnt;
+            }
+        }
+        *out_count = cnt;
+    }
+}
+
+} // namespace
+
+template <typename R>
+std::size_t stedc_batched_gpu_workspace_bytes(int n, int batchCount)
+{
+    if (n <= kLeafMax || batchCount <= 0) return 0;
+    const std::size_t b = static_cast<std::size_t>(batchCount);
+    const std::size_t nn = static_cast<std::size_t>(n);
+    const std::size_t max_nodes = 2 * ((nn + kLeafMax - 1) / kLeafMax); // strictly >= max leaves of balanced mid-split tree
+    const std::size_t max_gemm = b * max_nodes;
+
+    std::size_t total = 0;
+    total += st_align256(b * nn * nn * sizeof(R));         // d_Ztmp
+    total += st_align256(b * nn * nn * sizeof(R));         // d_U
+    total += st_align256(b * nn * sizeof(R));              // d_delta
+    total += st_align256(b * nn * sizeof(R));              // d_zvec
+    total += st_align256(b * nn * sizeof(R));              // d_ztilde
+    total += st_align256(b * nn * sizeof(R));              // d_tau
+    total += st_align256(b * nn * sizeof(int));            // d_org_right
+    total += st_align256(b * max_nodes * sizeof(R));       // d_rho_eff
+    total += st_align256(b * max_nodes * sizeof(R));       // d_rho_cut
+    total += st_align256(b * max_nodes * sizeof(int));     // d_sign_cut
+    total += st_align256(b * max_nodes * sizeof(int));     // d_k
+    total += st_align256(b * sizeof(R));                   // d_anorm
+    total += st_align256(6 * max_nodes * sizeof(int));     // tree metadata (leaf_lo/hi, node_lo/mid/hi/cut)
+    total += st_align256(max_nodes * sizeof(int));         // cut_pos
+    total += st_align256(sizeof(int));                     // d_cnt
+    total += st_align256(3 * max_gemm * sizeof(void*));    // pZ, pU, pZtmp
+    return total;
+}
+
+template <typename R>
+void stedc_batched_gpu_launch(
+    const DdlaHandle_t& handle,
+    int n,
+    R* d_d,
+    R* d_e,
+    R* d_Ztri,
+    R* const* Warray,
+    int* d_perm,
+    int* infoArray,
+    int batchCount,
+    void* ws,
+    std::size_t ws_bytes)
+{
+    auto* const stream = static_cast<gpuStream_t>(handle->stream);
+    const MergeTree tree = build_merge_tree(n);
+    const int num_leaves = tree.num_leaves;
+    const int num_cuts = num_leaves - 1;
+
+    const std::size_t b = static_cast<std::size_t>(batchCount);
+    const std::size_t nn = static_cast<std::size_t>(n);
+    const std::size_t max_nodes = 2 * ((nn + kLeafMax - 1) / kLeafMax);
+    const std::size_t max_gemm = b * max_nodes;
+
+    char* cur = static_cast<char*>(ws);
+    auto carve = [&](std::size_t bytes) -> char* {
+        char* p = cur;
+        cur += st_align256(bytes);
+        return p;
+    };
+
+    R* const d_Ztmp = reinterpret_cast<R*>(carve(b * nn * nn * sizeof(R)));
+    R* const d_U = reinterpret_cast<R*>(carve(b * nn * nn * sizeof(R)));
+    R* const d_delta = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    R* const d_zvec = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    R* const d_ztilde = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    R* const d_tau = reinterpret_cast<R*>(carve(b * nn * sizeof(R)));
+    int* const d_org_r = reinterpret_cast<int*>(carve(b * nn * sizeof(int)));
+    R* const d_rho_eff = reinterpret_cast<R*>(carve(b * max_nodes * sizeof(R)));
+    R* const d_rho_cut = reinterpret_cast<R*>(carve(b * max_nodes * sizeof(R)));
+    int* const d_sign_cut = reinterpret_cast<int*>(carve(b * max_nodes * sizeof(int)));
+    int* const d_k = reinterpret_cast<int*>(carve(b * max_nodes * sizeof(int)));
+    R* const d_anorm = reinterpret_cast<R*>(carve(b * sizeof(R)));
+    int* const d_tree = reinterpret_cast<int*>(carve(6 * max_nodes * sizeof(int)));
+    int* const d_cut_pos = reinterpret_cast<int*>(carve(max_nodes * sizeof(int)));
+    int* const d_cnt = reinterpret_cast<int*>(carve(sizeof(int)));
+    R** const pZ = reinterpret_cast<R**>(carve(3 * max_gemm * sizeof(void*)));
+    R** const pU = pZ + max_gemm;
+    R** const pZtmp = pU + max_gemm;
+    assert(ws != nullptr && static_cast<std::size_t>(cur - static_cast<char*>(ws)) <= ws_bytes);
+    (void)ws_bytes;
+
+    // Gather all internal cut positions in sorted order (= leaf_hi[0..num_leaves-2]).
+    std::vector<int> h_cuts(std::max(1, num_cuts));
+    for (int i = 0; i < num_cuts; ++i) h_cuts[i] = tree.leaf_hi[i];
+    auto find_cut = [&](int mid) -> int {
+        for (int i = 0; i < num_cuts; ++i) if (h_cuts[i] == mid) return i;
+        return 0;
+    };
+
+    GPU_CHECK(gpuMemsetAsync(infoArray, 0, b * sizeof(int), stream));
+    GPU_CHECK(gpuMemsetAsync(d_Ztri, 0, b * nn * nn * sizeof(R), stream));
+    GPU_CHECK(gpuMemcpyAsync(d_cut_pos, h_cuts.data(), std::max(1, num_cuts) * sizeof(int), gpuMemcpyHostToDevice, stream));
+    GPU_CHECK(gpuMemcpyAsync(d_tree, tree.leaf_lo, num_leaves * sizeof(int), gpuMemcpyHostToDevice, stream));
+    GPU_CHECK(gpuMemcpyAsync(d_tree + max_nodes, tree.leaf_hi, num_leaves * sizeof(int), gpuMemcpyHostToDevice, stream));
+
+    // 1. Scale tridiagonal matrix and apply Cuppen rank-1 diagonal subtractions at all cuts.
+    stedc_scale_and_split_kernel<R><<<static_cast<unsigned>(batchCount), 1, 0, stream>>>(
+        n, num_cuts, d_cut_pos, d_d, d_e, d_anorm, d_rho_cut, d_sign_cut, batchCount);
+    GPU_CHECK(gpuGetLastError());
+
+    // 2. Solve all leaves in parallel in LDS.
+    stedc_leaves_kernel<R, kLeafMax><<<dim3(num_leaves, batchCount, 1), 128, 0, stream>>>(
+        n, num_leaves, d_tree, d_tree + max_nodes, d_d, d_e, d_Ztri, infoArray, batchCount);
+    GPU_CHECK(gpuGetLastError());
+
+    // 3. Bottom-up merge levels (depth-1 down to 0).
+    const R one(1), zero(0);
+    std::vector<int> h_nlo, h_nmid, h_nhi, h_ncut;
+    for (int lv = tree.depth - 1; lv >= 0; --lv) {
+        const auto& nodes = tree.levels[lv];
+        const int num_nodes = static_cast<int>(nodes.size());
+        h_nlo.resize(num_nodes); h_nmid.resize(num_nodes);
+        h_nhi.resize(num_nodes); h_ncut.resize(num_nodes);
+        int sz_lo = 1 << 30, sz_hi = 0;
+        for (int i = 0; i < num_nodes; ++i) {
+            h_nlo[i] = nodes[i].lo;
+            h_nmid[i] = nodes[i].mid;
+            h_nhi[i] = nodes[i].hi;
+            h_ncut[i] = find_cut(nodes[i].mid);
+            const int sz = nodes[i].hi - nodes[i].lo;
+            sz_lo = std::min(sz_lo, sz);
+            sz_hi = std::max(sz_hi, sz);
+        }
+        int* const d_lo = d_tree;
+        int* const d_mid = d_tree + max_nodes;
+        int* const d_hi = d_tree + 2 * max_nodes;
+        int* const d_ci = d_tree + 3 * max_nodes;
+        GPU_CHECK(gpuMemcpyAsync(d_lo, h_nlo.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_mid, h_nmid.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_hi, h_nhi.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_ci, h_ncut.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+
+        // 3a. Deflate & permute active columns to front [0..k-1].
+        stedc_deflate_kernel<R><<<dim3(num_nodes, batchCount, 1), 128, 0, stream>>>(
+            n, num_nodes, d_lo, d_mid, d_hi, d_ci, num_cuts,
+            d_rho_cut, d_sign_cut, d_d, d_Ztri, d_Ztmp,
+            d_delta, d_zvec, d_rho_eff, d_k, d_perm, d_U, batchCount);
+        GPU_CHECK(gpuGetLastError());
+
+        // 3b. Parallel secular root solver (1 thread per eigenvalue).
+        const unsigned sx = static_cast<unsigned>((sz_hi + 127) / 128);
+        stedc_secular_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
+            n, num_nodes, d_lo, d_hi, d_delta, d_zvec, d_rho_eff, d_k,
+            d_d, d_tau, d_org_r, batchCount);
+        GPU_CHECK(gpuGetLastError());
+
+        // 3c. Löwner z_tilde and U (k x k).
+        stedc_lowner_ztilde_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
+            n, num_nodes, d_lo, d_delta, d_zvec, d_tau, d_org_r, d_k, d_ztilde, batchCount);
+        GPU_CHECK(gpuGetLastError());
+
+        stedc_build_u_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
+            n, num_nodes, d_lo, d_delta, d_ztilde, d_tau, d_org_r, d_k, d_U, batchCount);
+        GPU_CHECK(gpuGetLastError());
+
+        // 3d. BLAS-3 gemmBatched merge for each of the <= 2 uniform sizes (sz_lo, sz_hi).
+        const int n_sizes = (sz_hi == sz_lo) ? 1 : 2;
+        const int sizes[2] = {sz_lo, sz_hi};
+        for (int si = 0; si < n_sizes; ++si) {
+            const int want = sizes[si];
+            int cnt = 0;
+            // Count on host directly — tree sizes are known on host!
+            for (int i = 0; i < num_nodes; ++i)
+                if (h_nhi[i] - h_nlo[i] == want) ++cnt;
+            const int tot = cnt * batchCount;
+            if (tot <= 0) continue;
+            stedc_fill_gemm_ptrs_kernel<R><<<1, 1, 0, stream>>>(
+                n, num_nodes, d_lo, d_hi, want, d_Ztri, d_U, d_Ztmp, batchCount, d_cnt, pZ, pU, pZtmp);
+            GPU_CHECK(gpuGetLastError());
+            blas_impl::gemmBatched_run<DdlaBackend::GPU, R>(
+                handle, 'N', 'N', want, want, want, one, pZ, n, pU, n, zero, pZtmp, n, tot);
+        }
+        // Copy only merged diagonal blocks back into d_Ztri (preserves untouched leaves in non-pow2 trees).
+        stedc_copy_nodes_kernel<R><<<dim3(num_nodes, batchCount, 1), 256, 0, stream>>>(
+            n, num_nodes, d_lo, d_hi, d_Ztmp, d_Ztri, batchCount);
+        GPU_CHECK(gpuGetLastError());
+    }
+
+    // 4. Final sort and scale eigenvalues into Warray (pack_zrow_kernel gathers by d_perm).
+    stedc_final_sort_and_scale_kernel<R><<<static_cast<unsigned>(batchCount), 1, 0, stream>>>(
+        n, d_anorm, d_d, Warray, d_perm, batchCount);
+    GPU_CHECK(gpuGetLastError());
+}
+
+template std::size_t stedc_batched_gpu_workspace_bytes<float>(int, int);
+template std::size_t stedc_batched_gpu_workspace_bytes<double>(int, int);
+template void stedc_batched_gpu_launch<float>(
+    const DdlaHandle_t&, int, float*, float*, float*, float* const*, int*, int*, int, void*, std::size_t);
+template void stedc_batched_gpu_launch<double>(
+    const DdlaHandle_t&, int, double*, double*, double*, double* const*, int*, int*, int, void*, std::size_t);
+
+#endif // DDLA_HAS_GPU
+
+} // namespace lapack_impl
+} // namespace ddla

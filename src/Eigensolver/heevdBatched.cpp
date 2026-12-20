@@ -67,6 +67,30 @@ std::size_t cpu_slot_bytes(int lwork, int lrwork, int liwork)
 
 namespace lapack_impl {
 
+#if DDLA_HAS_GPU
+
+template <typename T>
+std::size_t heevd_batched_gpu_workspace_bytes(bool vectors, int n, int nev, int batchCount);
+
+template <typename T>
+void heevd_batched_gpu_launch(
+    const DdlaHandle_t& handle,
+    bool vectors,
+    bool upper,
+    int n,
+    int nev,
+    T* const Aarray[],
+    int lda,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[],
+    int ldz,
+    int* infoArray,
+    int batchCount,
+    void* backend_work,
+    std::size_t backend_bytes);
+
+#endif // DDLA_HAS_GPU
+
 template <DdlaBackend Backend, typename T>
 void heevdBatched_check(
     const DdlaHandle_t& handle,
@@ -156,24 +180,16 @@ void heevdBatched_workspace_size(
     if (lda < std::max(1, n))
         throw std::invalid_argument("heevdBatched_workspace_size: lda too small");
 
-    int lwork = 0, lrwork = 0, liwork = 0;
-    std::size_t padding_elements = 0;
-    heevd_workspace_size<T>(handle, eig_job, u, n, nullptr, lda, nullptr, lwork, lrwork, liwork, padding_elements);
-
     if (handle->backend == DdlaBackend::CPU) {
+        int lwork = 0, lrwork = 0, liwork = 0;
+        std::size_t padding_elements = 0;
+        heevd_workspace_size<T>(handle, eig_job, u, n, nullptr, lda, nullptr, lwork, lrwork, liwork, padding_elements);
         const int workers = cpu_worker_count(handle, batchCount);
         *host_bytes = static_cast<std::size_t>(workers) * cpu_slot_bytes<T>(lwork, lrwork, liwork);
     } else {
 #if DDLA_HAS_GPU
-        const int lanes = (batchCount > 1) ? std::min(batchCount, DdlaStream::kBatchedSolverLanes) : 1;
-        const std::size_t lane_bytes =
-            detail::padded_bytes<T>(static_cast<std::size_t>(std::max(0, lwork))) +
-            detail::padded_bytes<T>(padding_elements);
-        *backend_bytes = static_cast<std::size_t>(lanes) * lane_bytes;
-        *host_bytes =
-            detail::padded_bytes<T*>(static_cast<std::size_t>(batchCount)) +
-            detail::padded_bytes<R*>(static_cast<std::size_t>(batchCount)) +
-            (vectors ? detail::padded_bytes<T*>(static_cast<std::size_t>(batchCount)) : 0);
+        *backend_bytes = heevd_batched_gpu_workspace_bytes<T>(vectors, n, nev, batchCount);
+        *host_bytes = 0;
 #endif
     }
 }
@@ -214,12 +230,11 @@ void heevdBatched_run(
     const bool vectors = (j == 'V' && nev > 0);
     const char eig_job = vectors ? 'V' : 'N';
 
-    int lwork = 0, lrwork = 0, liwork = 0;
-    std::size_t padding_elements = 0;
-    heevd_workspace_size<T>(handle, eig_job, u, n, nullptr, lda, nullptr, lwork, lrwork, liwork, padding_elements);
-
     if constexpr (Backend == DdlaBackend::CPU) {
         (void)backend_work; (void)backend_bytes;
+        int lwork = 0, lrwork = 0, liwork = 0;
+        std::size_t padding_elements = 0;
+        heevd_workspace_size<T>(handle, eig_job, u, n, nullptr, lda, nullptr, lwork, lrwork, liwork, padding_elements);
         const int workers = cpu_worker_count(handle, batchCount);
         const std::size_t slot_bytes = cpu_slot_bytes<T>(lwork, lrwork, liwork);
         assert(static_cast<std::size_t>(workers) * slot_bytes <= host_bytes);
@@ -243,69 +258,10 @@ void heevdBatched_run(
         });
     } else {
 #if DDLA_HAS_GPU
-        char* h_cur = static_cast<char*>(host_work);
-        T** const h_A = detail::take<T*>(h_cur, static_cast<std::size_t>(batchCount));
-        R** const h_W = detail::take<R*>(h_cur, static_cast<std::size_t>(batchCount));
-        T** const h_Z = vectors ? detail::take<T*>(h_cur, static_cast<std::size_t>(batchCount)) : nullptr;
-        assert(static_cast<std::size_t>(h_cur - static_cast<char*>(host_work)) <= host_bytes);
-        (void)host_bytes;
-
-        auto* const main_stream = static_cast<gpuStream_t>(handle->stream);
-        const std::size_t ptr_bytes = static_cast<std::size_t>(batchCount) * sizeof(T*);
-        const std::size_t rptr_bytes = static_cast<std::size_t>(batchCount) * sizeof(R*);
-        GPU_CHECK(gpuMemcpyAsync(h_A, Aarray, ptr_bytes, gpuMemcpyDeviceToHost, main_stream));
-        GPU_CHECK(gpuMemcpyAsync(h_W, Warray, rptr_bytes, gpuMemcpyDeviceToHost, main_stream));
-        if (vectors)
-            GPU_CHECK(gpuMemcpyAsync(h_Z, Zarray, ptr_bytes, gpuMemcpyDeviceToHost, main_stream));
-        GPU_CHECK(gpuStreamSynchronize(main_stream));
-
-        for (int b = 0; b < batchCount; ++b) {
-            if (!h_A[b] || !h_W[b] || (vectors && !h_Z[b]))
-                throw std::invalid_argument("heevdBatched/syevdBatched: null device pointer in batch");
-            if (vectors && h_Z[b] == h_A[b] && ldz != lda)
-                throw std::invalid_argument("heevdBatched/syevdBatched: Z[i] aliases A[i] with ldz != lda");
-        }
-
-        const bool multi = handle->batched_lanes_ready && batchCount > 1;
-        const int active_lanes = multi ? std::min(batchCount, DdlaStream::kBatchedSolverLanes) : 1;
-        const std::size_t work_bytes = detail::padded_bytes<T>(static_cast<std::size_t>(std::max(0, lwork)));
-        const std::size_t pad_bytes = detail::padded_bytes<T>(padding_elements);
-        const std::size_t lane_bytes = work_bytes + pad_bytes;
-        assert(static_cast<std::size_t>(active_lanes) * lane_bytes <= backend_bytes);
-        (void)backend_bytes;
-
-        if (multi)
-            GPU_CHECK(gpuEventRecord(static_cast<gpuEvent_t>(handle->batched_start), main_stream));
-
-        for (int l = 0; l < active_lanes; ++l) {
-            void* const st = multi ? handle->batched_streams[l] : handle->stream;
-            void* const sol = multi ? handle->batched_solvers[l] : handle->solverH;
-            auto* const lane_stream = static_cast<gpuStream_t>(st);
-            if (multi)
-                GPU_CHECK(gpuStreamWaitEvent(lane_stream, static_cast<gpuEvent_t>(handle->batched_start), 0));
-
-            char* b_cur = static_cast<char*>(backend_work) + static_cast<std::size_t>(l) * lane_bytes;
-            T* const lane_work = detail::take<T>(b_cur, static_cast<std::size_t>(std::max(0, lwork)));
-            T* const lane_pad = detail::take<T>(b_cur, padding_elements);
-
-            for (int b = l; b < batchCount; b += active_lanes) {
-                heevd_gpu_exec<T>(st, sol, eig_job, u, n, h_A[b], lda, h_W[b], lane_work, lwork, infoArray + b, lane_pad);
-                if (vectors && h_Z[b] != h_A[b]) {
-                    GPU_CHECK(gpuMemcpy2DAsync(
-                        h_Z[b], std::size_t(ldz) * sizeof(T),
-                        h_A[b], std::size_t(lda) * sizeof(T),
-                        std::size_t(n) * sizeof(T), static_cast<std::size_t>(nev),
-                        gpuMemcpyDeviceToDevice, lane_stream));
-                }
-            }
-            if (multi)
-                GPU_CHECK(gpuEventRecord(static_cast<gpuEvent_t>(handle->batched_done[l]), lane_stream));
-        }
-
-        if (multi) {
-            for (int l = 0; l < active_lanes; ++l)
-                GPU_CHECK(gpuStreamWaitEvent(main_stream, static_cast<gpuEvent_t>(handle->batched_done[l]), 0));
-        }
+        (void)host_work; (void)host_bytes;
+        heevd_batched_gpu_launch<T>(
+            handle, vectors, u == 'U', n, nev, Aarray, lda, Warray, Zarray, ldz,
+            infoArray, batchCount, backend_work, backend_bytes);
 #else
         (void)handle; (void)Aarray; (void)Warray; (void)Zarray; (void)ldz;
         (void)infoArray; (void)backend_work; (void)backend_bytes; (void)host_work; (void)host_bytes;
