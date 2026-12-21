@@ -730,8 +730,6 @@ __device__ __forceinline__ void sb2st_apply_event(
 {
     const int lane = static_cast<int>(threadIdx.x); // 0..31
     const int warp = static_cast<int>(threadIdx.y); // 0..3
-    const int lid = warp * 32 + lane;
-    const int nt = 128;
 
     const int start = stage + 1 + sweep * B;
     if (start >= n - 1) return;
@@ -800,10 +798,10 @@ __device__ __forceinline__ void sb2st_apply_event(
     }
     __syncthreads();
 
-    for (int q = lid; q < ell * ell; q += nt) {
-        const int r = q % ell;
-        const int c = q / ell;
-        if (r >= c) {
+    // The warp lane is the row even for a clipped final reflector.
+    for (int c = warp; c < ell; c += 4) {
+        const int r = lane;
+        if (r < ell && r >= c) {
             DevT z = band_get(band, band_ld, start + r, start + c)
                    - sV[r] * detail::device_conj(sW[c])
                    - sW[r] * detail::device_conj(sV[c]);
@@ -1289,7 +1287,7 @@ __global__ void apply_chase_batched_kernel(
 
 template <typename DevT, typename R, int B>
 __global__ void build_wy_chase_wave_kernel(
-    int n, int nev, int num_tiles, const int* tile_i, const int* tile_w,
+    int n, int nev, int num_tiles, int first_tile, int wave,
     const DevT* pkt_base, std::size_t pkt_stride,
     const DevT* Zrow_base,
     DevT* Vc_base, DevT* Vt_base, DevT* Tt_base,
@@ -1309,8 +1307,8 @@ __global__ void build_wy_chase_wave_kernel(
     __shared__ R sTau;
 
     const int tid = static_cast<int>(threadIdx.x); // 0..31
-    const int ti = tile_i[t];
-    const int w = tile_w[t];
+    const int ti = first_tile + t;
+    const int w = wave + 2 * ti;
     const int s_lo = ti * K;
     const int s_hi = min(n - 3, s_lo + K - 1);
     const int s_hi_eff = min(s_hi, n - 3 - w * B);
@@ -1505,7 +1503,6 @@ std::size_t wy_chase_workspace_bytes(int n, int nev, int batchCount)
     total += eig_align256(max_tot * static_cast<std::size_t>(nev) * bb * sizeof(T));   // d_wy_W
     total += eig_align256(max_tot * static_cast<std::size_t>(nev) * bb * sizeof(T));   // d_wy_W2
     total += eig_align256(6 * max_tot * sizeof(void*));                                // ptr arrays
-    total += eig_align256(2 * max_tiles * sizeof(int));                                // tile_i, tile_w
     return total;
 }
 
@@ -1828,48 +1825,21 @@ void heevd_batched_gpu_launch(
         DevT** const pZwy = pTt + max_tot;
         DevT** const pW = pZwy + max_tot;
         DevT** const pW2 = pW + max_tot;
-        int* const d_ti = reinterpret_cast<int*>(wcarve(2 * max_tiles * sizeof(int)));
-        int* const d_tw = d_ti + max_tiles;
-
-        constexpr int kMaxWaveTiles = 2048; // supports n up to 65536
-        const int nblk = (n - 3 + K) / K;
-        if (nblk > kMaxWaveTiles) {
-            throw std::invalid_argument("heevdBatched: n exceeds supported wave tile capacity");
-        }
-        const int d_min = -2 * (nblk - 1);
-        const int d_max = (n - 3) / kBandB;
-        int h_ti[kMaxWaveTiles], h_tw[kMaxWaveTiles];
-        struct TileInfo { int i, w, m; };
-        TileInfo tiles[kMaxWaveTiles];
-        for (int wave = d_min; wave <= d_max; ++wave) {
-            // Collect all valid tiles (i, w) with w - 2*i == wave, split by exact m_tile so Z reads/writes never cross n.
-            int n_tiles = 0;
-            for (int i = 0; i < nblk; ++i) {
-                const int w = wave + 2 * i;
-                if (w < 0) continue;
-                const int s_lo = i * K;
-                const int s_hi = std::min(n - 3, s_lo + K - 1);
-                const int s_hi_eff = std::min(s_hi, n - 3 - w * kBandB);
-                if (s_hi_eff < s_lo) continue;
-                const int r0 = s_lo + 1 + w * kBandB;
-                const int r_end = std::min(n, s_hi_eff + 1 + (w + 1) * kBandB);
-                tiles[n_tiles++] = {i, w, r_end - r0};
-            }
-            if (n_tiles == 0) continue;
-            // Group by uniform m (typically 1 group of m=63 + at most 1 tail tile).
-            std::sort(tiles, tiles + n_tiles, [](const TileInfo& a, const TileInfo& b) { return a.m > b.m; });
-            int pos = 0;
-            while (pos < n_tiles) {
-                const int m_tile = tiles[pos].m;
-                int end = pos + 1;
-                while (end < n_tiles && tiles[end].m == m_tile) ++end;
-                const int nt_grp = end - pos;
-                for (int q = 0; q < nt_grp; ++q) { h_ti[q] = tiles[pos + q].i; h_tw[q] = tiles[pos + q].w; }
-                GPU_CHECK(gpuMemcpyAsync(d_ti, h_ti, nt_grp * sizeof(int), gpuMemcpyHostToDevice, stream));
-                GPU_CHECK(gpuMemcpyAsync(d_tw, h_tw, nt_grp * sizeof(int), gpuMemcpyHostToDevice, stream));
+        // In a wave w = wave + 2*i. A tile exists iff w >= 0 and
+        // (i + w)*B <= n-3. The row starts are 3*B apart, so at most the
+        // last tile is clipped. Pass the range directly to the kernel.
+        const int last = (n - 3) / K;
+        for (int wave = -2 * last; wave <= last; ++wave) {
+            int first = wave < 0 ? (1 - wave) / 2 : 0;
+            const int end = (last - wave) / 3 + 1;
+            const int tail = n - 1 - (3 * (end - 1) + wave) * K;
+            const int full_end = end - (tail < 2 * K - 1);
+            while (first < end) {
+                const int m_tile = first < full_end ? 2 * K - 1 : tail;
+                const int nt_grp = first < full_end ? full_end - first : 1;
 
                 build_wy_chase_wave_kernel<DevT, R, kBandB><<<dim3(nt_grp, gz, 1), kBandB, 0, stream>>>(
-                    n, nev, nt_grp, d_ti, d_tw,
+                    n, nev, nt_grp, first, wave,
                     reinterpret_cast<const DevT*>(d_pkts), pkt_stride,
                     reinterpret_cast<const DevT*>(d_Zrow),
                     d_wy_Vc, d_wy_Vt, d_wy_Tt, d_wy_W, d_wy_W2,
@@ -1893,7 +1863,7 @@ void heevd_batched_gpu_launch(
                     reinterpret_cast<T* const*>(pW2), nev,
                     reinterpret_cast<T* const*>(pVt), K,
                     one, reinterpret_cast<T* const*>(pZwy), nev, tot);
-                pos = end;
+                first += nt_grp;
             }
         }
     }
@@ -1956,8 +1926,7 @@ void heevd_batched_gpu_launch(
 constexpr int kMaxCoopSlots = 128;
 constexpr int kCoopLDS = 1024;
 
-// Multi-CTA cooperative panel kernel using only the lower triangle of A_trail
-// (half the memory traffic of full-matrix GEMV, coalesced column-major).
+// Multi-CTA cooperative panel kernel with coalesced column-major reads.
 // When tiles == 1, no global barriers are issued.
 template <typename DevT, typename R, int B>
 __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
@@ -2046,6 +2015,7 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
                     __syncthreads();
                     for (int r = col + lid; r < n; r += nt) {
                         DevT acc = A[static_cast<long long>(r) + static_cast<long long>(col) * ld];
+                        #pragma unroll 4
                         for (int p = 0; p < j; ++p) {
                             acc -= A[static_cast<long long>(r) + static_cast<long long>(k + p) * ld] * sWc[p]
                                  + W[static_cast<std::size_t>(r) + static_cast<std::size_t>(p) * n] * sVc[p];
@@ -2203,6 +2173,7 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
                         if (r < r_hi) {
                             const int cend = min(256, len - c0);
                             const DevT* a_ptr = A + static_cast<long long>(row0 + r) + static_cast<long long>(row0 + c0) * ld;
+                            #pragma unroll 8
                             for (int cc = 0; cc < cend; ++cc, a_ptr += ld) {
                                 y += (*a_ptr) * sVtile[cc];
                             }
@@ -2210,6 +2181,7 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
                         __syncthreads();
                     }
                     if (r < r_hi) {
+                        #pragma unroll 4
                         for (int p = 0; p < j; ++p) {
                             y -= A[static_cast<long long>(row0 + r) + static_cast<long long>(k + p) * ld] * sG1[p]
                                + W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(p) * n] * sG2[p];
@@ -2239,11 +2211,11 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
                         if (c0 + lid < len) sVtile[lid] = colj[c0 + lid];
                         __syncthreads();
                         const int cend = min(256, len - c0);
-                        const int c_start = warp * 32;
-                        const int c_end = min(cend, c_start + 32);
-                        if (r < r_hi && c_start < c_end) {
+                        const int c_start = warp;
+                        if (r < r_hi && c_start < cend) {
                             const DevT* a_ptr = A + static_cast<long long>(row0 + r) + static_cast<long long>(row0 + c0 + c_start) * ld;
-                            for (int cc = c_start; cc < c_end; ++cc, a_ptr += ld) {
+                            #pragma unroll 8
+                            for (int cc = c_start; cc < cend; cc += 8, a_ptr += 8 * ld) {
                                 y += (*a_ptr) * sVtile[cc];
                             }
                         }
@@ -2255,6 +2227,7 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
                         DevT wv = sYred[0][lane];
                         #pragma unroll
                         for (int w = 1; w < 8; ++w) wv += sYred[w][lane];
+                        #pragma unroll 4
                         for (int p = 0; p < j; ++p) {
                             wv -= A[static_cast<long long>(row0 + r) + static_cast<long long>(k + p) * ld] * sG1[p]
                                 + W[static_cast<std::size_t>(row0 + r) + static_cast<std::size_t>(p) * n] * sG2[p];

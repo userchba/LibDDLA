@@ -522,6 +522,10 @@ int check_eig_batched(const ddla::DdlaHandle_t& h, char jobz, char uplo, int n, 
         const double shift = 0.5 * b;
         double ev_err = 0.0;
         for (int i = 0; i < n; ++i) {
+            if (!std::isfinite(w_all[static_cast<std::size_t>(2 + i)])) {
+                report("heevdBatched", "nonfinite eigenvalue");
+                return failures + 1;
+            }
             const double want = generalized_test::eigenvalue(i, repeated) + shift;
             const double diff = std::abs(double(w_all[static_cast<std::size_t>(2 + i)]) - want);
             ev_err = std::max(ev_err, diff / (eps * std::max(1, n) * std::max(1.0, std::abs(want))));
@@ -571,6 +575,10 @@ int check_eig_batched(const ddla::DdlaHandle_t& h, char jobz, char uplo, int n, 
                             * Tr<T>::wide(z_out[static_cast<std::size_t>(k) + static_cast<std::size_t>(j) * ldz]);
                     }
                     const auto zij = Tr<T>::wide(z_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(j) * ldz]);
+                    if (!std::isfinite(std::abs(zij))) {
+                        report("heevdBatched", "nonfinite eigenvector component");
+                        return failures + 1;
+                    }
                     const double r = std::abs(az - double(w_all[static_cast<std::size_t>(2 + j)]) * zij);
                     rnorm = std::max(rnorm, r);
                     znorm = std::max(znorm, std::abs(zij));
@@ -928,6 +936,15 @@ int check_gpu_evd_algo_modes(const ddla::DdlaHandle_t& h)
         failures += check_eig_batched<std::complex<double>>(h, 'V', 'U', 67, 29, 3, 2, 3, false, false);
         failures += check_eig_batched<std::complex<double>>(h, 'V', 'L', 130, 47, 5, 3, 2, false, false);
         failures += check_geig_batched<std::complex<double>>(h, 'V', 'L', 67, 29, 3, 2, 4, 3, false, false, 1, 3);
+    }
+    // Non-power-of-two merges, deflated columns on both sides of the
+    // selected prefix, and a wave with a full tile plus a clipped tile.
+    for (const char* algo : {"1stage", "2stage"}) {
+        ScopedEnv env("DDLA_EVD_ALGO", algo);
+        failures += check_eig_batched<double>(h, 'V', 'U', 129, 65, 3, 2, 2, false, true);
+        failures += check_eig_batched<std::complex<double>>(h, 'V', 'L', 193, 97, 2, 0, 2, true, true);
+        failures += check_eig_batched<float>(h, 'V', 'L', 128, 128, 3, 2, 2, false, false);
+        failures += check_eig_batched<std::complex<float>>(h, 'V', 'U', 131, 31, 3, 2, 2, false, true);
     }
     {
         ScopedEnv env("DDLA_EVD_ALGO", "auto");

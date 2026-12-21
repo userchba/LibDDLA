@@ -243,6 +243,73 @@ __global__ void stedc_leaves_kernel(
     }
 }
 
+// Sort indices in shared memory. Break ties by original column so the
+// permutation is deterministic even for repeated eigenvalues. Bound LDS
+// consumption for large merges by retaining the in-place fallback.
+constexpr int kSortLimit = 2048;
+
+template <typename R>
+std::size_t sort_bytes(int n)
+{
+    if (n > kSortLimit) return 0;
+    int width = 1;
+    while (width < n) width *= 2;
+    return width * (sizeof(R) + sizeof(int));
+}
+
+template <typename R>
+__device__ void sort_columns(const R* d, int* perm, int n)
+{
+    const int lid = static_cast<int>(threadIdx.x);
+    const int nt = static_cast<int>(blockDim.x);
+    if (n > kSortLimit) {
+        if (lid == 0) {
+            for (int i = 0; i < n; ++i) perm[i] = i;
+            for (int gap = n / 2; gap > 0; gap /= 2) {
+                for (int i = gap; i < n; ++i) {
+                    const int key = perm[i];
+                    int j = i;
+                    while (j >= gap && d[perm[j - gap]] > d[key]) {
+                        perm[j] = perm[j - gap];
+                        j -= gap;
+                    }
+                    perm[j] = key;
+                }
+            }
+        }
+        __syncthreads();
+        return;
+    }
+    extern __shared__ double sort_storage[];
+    int width = 1;
+    while (width < n) width *= 2;
+    R* keys = reinterpret_cast<R*>(sort_storage);
+    int* idx = reinterpret_cast<int*>(keys + width);
+    for (int i = lid; i < width; i += nt) {
+        keys[i] = i < n ? d[i] : R(0);
+        idx[i] = i;
+    }
+    __syncthreads();
+    for (int span = 2; span <= width; span *= 2) {
+        for (int step = span / 2; step; step /= 2) {
+            for (int pair = lid; pair < width / 2; pair += nt) {
+                const int i = 2 * pair - (pair & (step - 1));
+                const int j = i + step;
+                const int x = idx[i], y = idx[j];
+                const bool greater = x >= n || y >= n ? x > y :
+                    (keys[x] > keys[y] || (keys[x] == keys[y] && x > y));
+                if (greater != ((i & span) != 0)) {
+                    idx[i] = y;
+                    idx[j] = x;
+                }
+            }
+            __syncthreads();
+        }
+    }
+    for (int i = lid; i < n; i += nt) perm[i] = idx[i];
+    __syncthreads();
+}
+
 // ---------------------------------------------------------------------------
 // Merge Step A: sort, deflate, permute active columns to front [0..k-1]
 // ---------------------------------------------------------------------------
@@ -280,8 +347,8 @@ __global__ void stedc_deflate_kernel(
     const int lid = static_cast<int>(threadIdx.x);
     const int nt = static_cast<int>(blockDim.x);
 
-    __shared__ int sK, sFullDeflate, sDoRot, sCol0, sCol1;
-    __shared__ R sRhoEff, sRho2, sTol, sC, sS;
+    __shared__ int sFullDeflate, sRotations;
+    __shared__ R sRhoEff;
 
     // 1. Copy Z[lo:hi, lo:hi] into Ztmp[lo:hi, lo:hi] temporarily to gather perm cleanly.
     // Form zvec[i] = (i < n1 ? sgn * Z[mid-1, lo+i] : Z[mid, lo+i]).
@@ -290,7 +357,6 @@ __global__ void stedc_deflate_kernel(
             ? (sgn * Z[static_cast<std::size_t>(mid - 1) + static_cast<std::size_t>(lo + i) * n])
             : Z[static_cast<std::size_t>(mid) + static_cast<std::size_t>(lo + i) * n];
         zvec[i] = zv;
-        perm[i] = i;
     }
     for (int idx = lid; idx < sz * sz; idx += nt) {
         const int r = idx % sz;
@@ -300,104 +366,75 @@ __global__ void stedc_deflate_kernel(
     }
     __syncthreads();
 
-    // 2. Sort perm[0..sz-1] by d[lo + perm[i]] ascending and apply deflation on lid == 0.
-    // Note: keep track of active indices in front [0..k-1] and deflated in [k..sz-1].
-    if (lid == 0) {
-        for (int gap = sz / 2; gap > 0; gap /= 2) {
-            for (int i = gap; i < sz; ++i) {
-                const int key = perm[i];
-                const R kd = d[lo + key];
-                int j = i;
-                while (j >= gap && d[lo + perm[j - gap]] > kd) {
-                    perm[j] = perm[j - gap];
-                    j -= gap;
-                }
-                perm[j] = key;
-            }
-        }
-        R d_max = R(0), z_max = R(0);
-        for (int i = 0; i < sz; ++i) {
-            d_max = fmax(d_max, fabs(d[lo + perm[i]]));
-            z_max = fmax(z_max, fabs(zvec[perm[i]]));
-        }
-        const R rho2 = rho_raw; // zvec already has ||zvec||^2 == 2 (1 from Q1 + 1 from Q2).
-        const R tol = R(8) * eps * fmax(d_max, z_max);
-        // Copy sorted (d, z) into local temporary slots via delta/U col 0? Use Z[lo..hi-1, lo] safely later?
-        // Better: copy sorted (d, z) into delta[0..sz-1] and reuse d[lo..hi-1] after copying back!
-        for (int i = 0; i < sz; ++i) {
-            delta[i] = d[lo + perm[i]];
-        }
-        // Deflate directly on sorted order; store active indices at start of perm, deflated at end via U col!
-        // Use U[lo..lo+sz-1, lo] as scratch for deflated flag and U[lo..lo+sz-1, lo+1] for new_z.
-        R* const sz_arr = &U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n];
-        for (int i = 0; i < sz; ++i) sz_arr[i] = zvec[perm[i]];
-
-        int k = 0;
-        if (rho2 * z_max <= tol) {
-            // Complete deflation (beta negligible).
-            k = 0;
-            for (int i = 0; i < sz; ++i) d[lo + i] = delta[i];
-            sFullDeflate = 1;
-        } else {
-            sFullDeflate = 0;
-            sRho2 = rho2;
-            sTol = tol;
-        }
+    // 2. Gather the sorted diagonal and update vector before deflation.
+    sort_columns(d + lo, perm, sz);
+    R* const sz_arr = U + static_cast<std::size_t>(lo) * n + lo;
+    int* const is_def = reinterpret_cast<int*>(sz_arr + n);
+    // Every internal node has at least 33 columns. Use four more scratch
+    // columns until U is initialized to the identity below.
+    R* const cosines = sz_arr + 2 * n;
+    R* const sines = sz_arr + 3 * n;
+    int* const from = reinterpret_cast<int*>(sz_arr + 4 * n);
+    int* const to = reinterpret_cast<int*>(sz_arr + 5 * n);
+    for (int i = lid; i < sz; i += nt) {
+        delta[i] = d[lo + perm[i]];
+        sz_arr[i] = zvec[perm[i]];
+        is_def[i] = 0;
     }
     __syncthreads();
-
-    if (!sFullDeflate) {
-        int* const is_def = reinterpret_cast<int*>(&U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo + 1) * n]);
-        R* const sz_arr = &U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n];
-        for (int i = lid; i < sz; i += nt) is_def[i] = 0;
-        __syncthreads();
-
-        const R rho2 = sRho2;
-        const R tol = sTol;
-        int last_act = -1;
+    const R rho2 = rho_raw;
+    if (lid == 0) {
+        R d_max = R(0), z_max = R(0);
         for (int i = 0; i < sz; ++i) {
-            if (lid == 0) {
-                sDoRot = 0;
+            d_max = fmax(d_max, fabs(delta[i]));
+            z_max = fmax(z_max, fabs(sz_arr[i]));
+        }
+        const R tol = R(8) * eps * fmax(d_max, z_max);
+        sFullDeflate = rho2 * z_max <= tol;
+        int count = 0;
+        if (sFullDeflate) {
+            for (int i = 0; i < sz; ++i) d[lo + i] = delta[i];
+        } else {
+            int last = -1;
+            for (int i = 0; i < sz; ++i) {
                 if (rho2 * fabs(sz_arr[i]) <= tol) {
                     is_def[i] = 1;
-                } else if (last_act >= 0 && (delta[i] - delta[last_act]) <= tol) {
-                    const R a = sz_arr[last_act];
-                    const R bv = sz_arr[i];
+                    continue;
+                }
+                if (last >= 0 && delta[i] - delta[last] <= tol) {
+                    const R a = sz_arr[last], bv = sz_arr[i];
                     const R r = hypot(a, bv);
-                    sC = bv / r;
-                    sS = a / r; // G = [[c, s], [-s, c]] -> G^T * [a, bv]^T = [0, r]^T
-                    sz_arr[last_act] = R(0);
+                    cosines[count] = bv / r;
+                    sines[count] = a / r;
+                    from[count] = lo + perm[last];
+                    to[count] = lo + perm[i];
+                    ++count;
+                    sz_arr[last] = R(0);
                     sz_arr[i] = r;
-                    sCol0 = lo + perm[last_act];
-                    sCol1 = lo + perm[i];
-                    sDoRot = 1;
-                    is_def[last_act] = 1;
-                    last_act = i;
-                } else {
-                    last_act = i;
+                    is_def[last] = 1;
                 }
+                last = i;
             }
-            __syncthreads();
-            if (sDoRot) {
-                const R c = sC, s = sS;
-                const int col0 = sCol0, col1 = sCol1;
-                for (int rr = lid; rr < sz; rr += nt) {
-                    const R q0 = Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col0) * n];
-                    const R q1 = Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col1) * n];
-                    Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col0) * n] = c * q0 - s * q1;
-                    Ztmp[static_cast<std::size_t>(lo + rr) + static_cast<std::size_t>(col1) * n] = s * q0 + c * q1;
-                }
-                __syncthreads();
-            }
+        }
+        sRotations = count;
+    }
+    __syncthreads();
+    // Replay in order. A row always belongs to the same thread, including
+    // chains of rotations, so no per-eigenvalue barrier is required.
+    for (int i = 0; i < sRotations; ++i) {
+        const R c = cosines[i], s = sines[i];
+        R* const x = Ztmp + static_cast<std::size_t>(from[i]) * n + lo;
+        R* const y = Ztmp + static_cast<std::size_t>(to[i]) * n + lo;
+        for (int rr = lid; rr < sz; rr += nt) {
+            const R q0 = x[rr], q1 = y[rr];
+            x[rr] = c * q0 - s * q1;
+            y[rr] = s * q0 + c * q1;
         }
     }
 
     if (lid == 0) {
         int k = 0;
         if (!sFullDeflate) {
-            const R rho2 = sRho2;
-            R* const sz_arr = &U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n];
-            int* const is_def = reinterpret_cast<int*>(&U[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo + 1) * n]);
             // Compact active entries into [0..k-1] and deflated into [k..sz-1].
             int* const new_perm = reinterpret_cast<int*>(&Z[static_cast<std::size_t>(lo) + static_cast<std::size_t>(lo) * n]);
             R z2_sum = R(0);
@@ -433,7 +470,6 @@ __global__ void stedc_deflate_kernel(
             for (int i = 0; i < sz; ++i) perm[i] = new_perm[i];
         }
         if (k == 0) sRhoEff = R(0);
-        sK = k;
         k_base[static_cast<std::size_t>(b) * num_nodes + nd] = k;
         rho_eff_base[static_cast<std::size_t>(b) * num_nodes + nd] = sRhoEff;
     }
@@ -456,9 +492,17 @@ __global__ void stedc_deflate_kernel(
 }
 
 // ---------------------------------------------------------------------------
-// Merge Step B: Parallel secular root finder (1 thread per eigenvalue!)
+// Merge Step B: Parallel secular root finder
 // ---------------------------------------------------------------------------
-template <typename R>
+template <int Lanes, typename R>
+__device__ __forceinline__ R secular_sum(R x)
+{
+    #pragma unroll
+    for (int step = Lanes / 2; step; step /= 2) x += gpuShflXor32(x, step);
+    return x;
+}
+
+template <typename R, int Lanes>
 __global__ void stedc_secular_kernel(
     int n, int num_nodes, const int* node_lo, const int* node_hi,
     const R* delta_base, const R* zvec_base, const R* rho_eff_base, const int* k_base,
@@ -469,7 +513,8 @@ __global__ void stedc_secular_kernel(
     if (nd >= num_nodes || b >= batchCount) return;
 
     const int k = k_base[static_cast<std::size_t>(b) * num_nodes + nd];
-    const int m = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    const int lane = static_cast<int>(threadIdx.x) % Lanes;
+    const int m = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x) / Lanes;
     if (m >= k) return;
 
     const int lo = node_lo[nd];
@@ -485,11 +530,12 @@ __global__ void stedc_secular_kernel(
     if (m < k - 1) {
         const R gap = delta[m + 1] - delta[m];
         const R mid = R(0.5) * gap;
-        R fm = R(1);
-        for (int j = 0; j < k; ++j) {
+        R fm = lane == 0 ? R(1) : R(0);
+        for (int j = lane; j < k; j += Lanes) {
             const R dj = delta[j] - delta[m];
             fm += (rho * zvec[j] * zvec[j]) / (dj - mid);
         }
+        fm = secular_sum<Lanes>(fm);
         if (fm >= R(0)) {
             org_right = 0;
             org = delta[m];
@@ -506,18 +552,22 @@ __global__ void stedc_secular_kernel(
 
         for (int it = 0; it < 64; ++it) {
             R psi = R(0), dpsi = R(0), phi = R(0), dphi = R(0);
-            for (int j = 0; j <= m; ++j) {
+            for (int j = lane; j <= m; j += Lanes) {
                 const R denom = (delta[j] - org) - tau;
                 const R t = (rho * zvec[j] * zvec[j]) / denom;
                 psi += t;
                 dpsi += t / denom;
             }
-            for (int j = m + 1; j < k; ++j) {
+            for (int j = m + 1 + lane; j < k; j += Lanes) {
                 const R denom = (delta[j] - org) - tau;
                 const R t = (rho * zvec[j] * zvec[j]) / denom;
                 phi += t;
                 dphi += t / denom;
             }
+            psi = secular_sum<Lanes>(psi);
+            dpsi = secular_sum<Lanes>(dpsi);
+            phi = secular_sum<Lanes>(phi);
+            dphi = secular_sum<Lanes>(dphi);
             const R w = R(1) + psi + phi;
             if (w <= R(0)) lo_b = fmax(lo_b, tau);
             else hi_b = fmin(hi_b, tau);
@@ -565,12 +615,14 @@ __global__ void stedc_secular_kernel(
         if (t_init < hi_b) tau = fmax(R(0.5) * t_init, fmin(hi_b * R(0.5), t_init));
         for (int it = 0; it < 64; ++it) {
             R psi = R(0), dpsi = R(0);
-            for (int j = 0; j < k; ++j) {
+            for (int j = lane; j < k; j += Lanes) {
                 const R denom = (delta[j] - org) - tau;
                 const R t = (rho * zvec[j] * zvec[j]) / denom;
                 psi += t;
                 dpsi += t / denom;
             }
+            psi = secular_sum<Lanes>(psi);
+            dpsi = secular_sum<Lanes>(dpsi);
             const R w = R(1) + psi;
             if (w <= R(0)) lo_b = fmax(lo_b, tau);
             else hi_b = fmin(hi_b, tau);
@@ -591,6 +643,7 @@ __global__ void stedc_secular_kernel(
         }
     }
 
+    if (lane != 0) return;
     (void)node_hi;
     tau_base[static_cast<std::size_t>(b) * n + lo + m] = tau;
     org_right_base[static_cast<std::size_t>(b) * n + lo + m] = org_right;
@@ -714,25 +767,11 @@ __global__ void stedc_final_sort_and_scale_kernel(
 {
     const int b = static_cast<int>(blockIdx.x);
     if (b >= batchCount) return;
-    if (threadIdx.x == 0) {
-        R* const d = d_base + static_cast<std::size_t>(b) * n;
-        int* const perm = perm_base + static_cast<std::size_t>(b) * n;
-        const R anorm = anorm_base[b];
-        for (int i = 0; i < n; ++i) perm[i] = i;
-        for (int gap = n / 2; gap > 0; gap /= 2) {
-            for (int i = gap; i < n; ++i) {
-                const int key = perm[i];
-                const R kd = d[key];
-                int j = i;
-                while (j >= gap && d[perm[j - gap]] > kd) {
-                    perm[j] = perm[j - gap];
-                    j -= gap;
-                }
-                perm[j] = key;
-            }
-        }
-        for (int i = 0; i < n; ++i) Warray[b][i] = d[perm[i]] * anorm;
-    }
+    const R* d = d_base + static_cast<std::size_t>(b) * n;
+    int* perm = perm_base + static_cast<std::size_t>(b) * n;
+    sort_columns(d, perm, n);
+    for (int i = static_cast<int>(threadIdx.x); i < n; i += static_cast<int>(blockDim.x))
+        Warray[b][i] = d[perm[i]] * anorm_base[b];
 }
 
 template <typename R>
@@ -756,8 +795,9 @@ __global__ void stedc_fill_gemm_ptrs_kernel(
 }
 
 template <typename R>
-__global__ void stedc_pack_u_sel_kernel(
-    int n, int nev, const R* U_base, const int* perm_base, R* Usel_base,
+__global__ void stedc_build_selected_u_kernel(
+    int n, int nev, const R* delta_base, const R* ztilde_base, const R* tau_base,
+    const int* org_right_base, const int* k_base, const int* perm_base, R* Usel_base,
     R** pZ, R** pUsel, R** pZtmp, R* Z_base, R* Ztmp_base, int batchCount)
 {
     const int b = static_cast<int>(blockIdx.y);
@@ -770,13 +810,34 @@ __global__ void stedc_pack_u_sel_kernel(
         pUsel[b] = Usel_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * nev);
         pZtmp[b] = Ztmp_base + static_cast<std::size_t>(b) * nn;
     }
-    const int src_col = perm_base[static_cast<std::size_t>(b) * n + col];
-    const R* const Ucol = U_base + static_cast<std::size_t>(b) * nn + static_cast<std::size_t>(src_col) * n;
-    R* const dst = Usel_base + static_cast<std::size_t>(b) * (static_cast<std::size_t>(n) * nev)
-                 + static_cast<std::size_t>(col) * n;
-    for (int r = static_cast<int>(threadIdx.x); r < n; r += static_cast<int>(blockDim.x)) {
-        dst[r] = Ucol[r];
+    const std::size_t off = static_cast<std::size_t>(b) * n;
+    const int src_col = perm_base[off + col];
+    const int k = k_base[b];
+    R* const dst = Usel_base + (static_cast<std::size_t>(b) * nev + col) * n;
+    const int tid = static_cast<int>(threadIdx.x);
+    const int nt = static_cast<int>(blockDim.x);
+    if (src_col >= k) {
+        // Deflated columns pass through the merge unchanged.
+        for (int r = tid; r < n; r += nt) dst[r] = R(r == src_col);
+        return;
     }
+    const R org = delta_base[off + src_col + org_right_base[off + src_col]];
+    const R tau = tau_base[off + src_col];
+    R norm2 = R(0);
+    for (int r = tid; r < n; r += nt) {
+        const R v = r < k ? ztilde_base[off + r] / ((delta_base[off + r] - org) - tau) : R(0);
+        dst[r] = v;
+        norm2 += v * v;
+    }
+    __shared__ R partial[128];
+    partial[tid] = norm2;
+    __syncthreads();
+    for (int stride = nt / 2; stride > 0; stride /= 2) {
+        if (tid < stride) partial[tid] += partial[tid + stride];
+        __syncthreads();
+    }
+    const R inv = partial[0] > R(0) ? R(1) / sqrt(partial[0]) : R(1);
+    for (int r = tid; r < k; r += nt) dst[r] *= inv;
 }
 
 template <typename R>
@@ -923,36 +984,40 @@ void stedc_batched_gpu_launch(
         GPU_CHECK(gpuMemcpyAsync(d_ci, h_ncut, num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
 
         // 3a. Deflate & permute active columns to front [0..k-1].
-        stedc_deflate_kernel<R><<<dim3(num_nodes, batchCount, 1), 128, 0, stream>>>(
+        // A level can straddle the shared-memory sort cutoff.
+        const auto sort_smem = std::max(sort_bytes<R>(sz_lo), sort_bytes<R>(sz_hi));
+        stedc_deflate_kernel<R><<<dim3(num_nodes, batchCount, 1), 128, sort_smem, stream>>>(
             n, num_nodes, d_lo, d_mid, d_hi, d_ci, num_cuts,
             d_rho_cut, d_sign_cut, d_d, d_Ztri, d_Ztmp,
             d_delta, d_zvec, d_rho_eff, d_k, d_perm, d_U, batchCount);
         GPU_CHECK(gpuGetLastError());
 
-        // 3b. Parallel secular root solver (1 thread per eigenvalue).
+        // 3b. Give each large secular equation a full logical warp.
         const unsigned sx = static_cast<unsigned>((sz_hi + 127) / 128);
-        stedc_secular_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
-            n, num_nodes, d_lo, d_hi, d_delta, d_zvec, d_rho_eff, d_k,
-            d_d, d_tau, d_org_r, batchCount);
+        if (sz_hi >= 128) {
+            stedc_secular_kernel<R, 32><<<dim3((sz_hi + 3) / 4, num_nodes, batchCount), 128, 0, stream>>>(
+                n, num_nodes, d_lo, d_hi, d_delta, d_zvec, d_rho_eff, d_k, d_d, d_tau, d_org_r, batchCount);
+        } else {
+            stedc_secular_kernel<R, 1><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
+                n, num_nodes, d_lo, d_hi, d_delta, d_zvec, d_rho_eff, d_k, d_d, d_tau, d_org_r, batchCount);
+        }
         GPU_CHECK(gpuGetLastError());
 
-        // 3c. Löwner z_tilde and U (k x k).
+        // 3c. Löwner weights for the full active spectrum.
         stedc_lowner_ztilde_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
             n, num_nodes, d_lo, d_delta, d_zvec, d_tau, d_org_r, d_k, d_ztilde, batchCount);
-        GPU_CHECK(gpuGetLastError());
-
-        stedc_build_u_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
-            n, num_nodes, d_lo, d_delta, d_ztilde, d_tau, d_org_r, d_k, d_U, batchCount);
         GPU_CHECK(gpuGetLastError());
 
         // 3d. BLAS-3 gemmBatched merge; at root (lv == 0) with nev < n, sort first and multiply only nev columns.
         const bool trunc_root = (lv == 0 && num_nodes == 1 && nev > 0 && nev < n && opt_u_sel != nullptr);
         if (trunc_root) {
-            stedc_final_sort_and_scale_kernel<R><<<static_cast<unsigned>(batchCount), 1, 0, stream>>>(
+            stedc_final_sort_and_scale_kernel<R><<<static_cast<unsigned>(batchCount), 128, sort_bytes<R>(n), stream>>>(
                 n, d_anorm, d_d, Warray, d_perm, batchCount);
             GPU_CHECK(gpuGetLastError());
-            stedc_pack_u_sel_kernel<R><<<dim3(static_cast<unsigned>(nev), static_cast<unsigned>(batchCount), 1), 256, 0, stream>>>(
-                n, nev, d_U, d_perm, opt_u_sel, pZ, pU, pZtmp, d_Ztri, d_Ztmp, batchCount);
+            // All secular roots enter the Löwner product, but only the requested
+            // columns need to be formed and normalized for the final GEMM.
+            stedc_build_selected_u_kernel<R><<<dim3(nev, batchCount), 128, 0, stream>>>(
+                n, nev, d_delta, d_ztilde, d_tau, d_org_r, d_k, d_perm, opt_u_sel, pZ, pU, pZtmp, d_Ztri, d_Ztmp, batchCount);
             GPU_CHECK(gpuGetLastError());
             blas_impl::gemmBatched_run<DdlaBackend::GPU, R>(
                 handle, 'N', 'N', n, nev, n, one, pZ, n, pU, n, zero, pZtmp, n, batchCount);
@@ -961,6 +1026,10 @@ void stedc_batched_gpu_launch(
             GPU_CHECK(gpuGetLastError());
             return;
         }
+        stedc_build_u_kernel<R><<<dim3(sx, num_nodes, batchCount), 128, 0, stream>>>(
+            n, num_nodes, d_lo, d_delta, d_ztilde, d_tau, d_org_r, d_k, d_U, batchCount);
+        GPU_CHECK(gpuGetLastError());
+
         const int n_sizes = (sz_hi == sz_lo) ? 1 : 2;
         const int sizes[2] = {sz_lo, sz_hi};
         for (int si = 0; si < n_sizes; ++si) {
@@ -986,7 +1055,7 @@ void stedc_batched_gpu_launch(
     }
 
     // 4. Final sort and scale eigenvalues into Warray (pack_zrow_kernel gathers by d_perm).
-    stedc_final_sort_and_scale_kernel<R><<<static_cast<unsigned>(batchCount), 1, 0, stream>>>(
+    stedc_final_sort_and_scale_kernel<R><<<static_cast<unsigned>(batchCount), 128, sort_bytes<R>(n), stream>>>(
         n, d_anorm, d_d, Warray, d_perm, batchCount);
     GPU_CHECK(gpuGetLastError());
 }

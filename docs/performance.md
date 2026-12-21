@@ -243,7 +243,16 @@ For GPU `syevdBatched`, `heevdBatched`, `sygvdBatched`, and `hegvdBatched`,
   `(n >= 768 && batchCount <= 4) || (n >= 1024 && batchCount <= 8)` on CUDA or
   `(n >= 768 && batchCount == 1) || (n >= 1536 && batchCount <= 2)` on HIP;
   uses `1stage` for `n <= 512 || (n <= 768 && batchCount <= 8) || (n <= 1024 && batchCount <= 4)`;
-  and uses `2stage` otherwise.
+  on HIP also uses `1stage` for partial vectors with `513 <= n <= 544` and
+  `floor(n/4) <= nev <= floor(n/3)` for double (batch 32 through 64) and
+  complex double (batch 32 or 64). Other cases use `2stage`.
+
+For stage timings on custom GPU routes above n=32, set `DDLA_EVD_PROFILE=1`.
+S1 is the reduction, S2 the two-stage band chase, S3 the tridiagonal solve,
+and S4 the vector back-transform (S4c and S4w on two-stage). Unset the
+variable before benchmarking since profiling synchronizes the stream.
+Restore the input matrix between solves and synchronize before stopping
+the timer. Both routes compute all eigenvalues even for partial vectors.
 
 When `DDLA_EVD_ALGO` is set, compare `1stage`, `2stage`, and `loop` with the
 same `n`, `nev`, and `batchCount`, and verify residuals before keeping an
