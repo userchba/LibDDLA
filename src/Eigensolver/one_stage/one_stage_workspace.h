@@ -29,12 +29,13 @@ struct OneStagePlan : HetrdPlan {
 template<class T> OneStagePlan one_stage_check(const DdlaHandle_t&,DdlaBackend,char,char,int,
     const T*,const int*,const typename real_type<T>::type*,const T*,const int*,int nev);
 template<class T> OneStagePlan one_stage_check(const DdlaHandle_t&,DdlaBackend,char,char,int,
-    const T*,const int*,const typename real_type<T>::type*,const T*,const int*,int nev,bool stored_only);
+    const T*,const int*,const typename real_type<T>::type*,const T*,const int*,int nev,bool stored_only,
+    std::optional<double> target=std::nullopt);
 
 
 // The scratch of one_stage_run on this rank (none for n == 0).  Backend, in carving
 // order: the reflector scalars tau (n - 1), then a region shared by Hermitian completion,
-// the reduction, then eigenvalue-only D&C, or the prepared row solver followed by
+// the reduction, then eigenvalue-only solve, or the prepared row solver followed by
 // redistribution (plus a compact real 2D tile for complex output), then the
 // back-transform. The row slab stays live through redistribution. Overlapping ranks
 // keep the smaller of their active input and output tiles from redistribution through

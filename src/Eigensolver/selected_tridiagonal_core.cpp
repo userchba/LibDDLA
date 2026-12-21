@@ -41,15 +41,54 @@ template<class R> void sterf(int n,R* d,R* e,int& info) {
     if constexpr (std::is_same<R,float>::value) ssterf_(&n,d,e,&info);
     else dsterf_(&n,d,e,&info);
 }
-template<class R> void stebz(int n,int k,const R* d,const R* e,int& m,int& ns,
+template<class R> void stebz(int n,int first,int last,const R* d,const R* e,int& m,int& ns,
     R* w,int* blocks,int* splits,R* work,int* iw,int& info) {
     const char range='I',order='B';
     const R zero=0,abstol=R(2)*std::numeric_limits<R>::min();
-    const int one=1;
     if constexpr (std::is_same<R,float>::value)
-        sstebz_(&range,&order,&n,&zero,&zero,&one,&k,&abstol,d,e,&m,&ns,w,blocks,splits,work,iw,&info);
-    else dstebz_(&range,&order,&n,&zero,&zero,&one,&k,&abstol,d,e,&m,&ns,w,blocks,splits,work,iw,&info);
+        sstebz_(&range,&order,&n,&zero,&zero,&first,&last,&abstol,d,e,&m,&ns,w,blocks,splits,work,iw,&info);
+    else dstebz_(&range,&order,&n,&zero,&zero,&first,&last,&abstol,d,e,&m,&ns,w,blocks,splits,work,iw,&info);
 }
+// Count eigenvalues <= sigma from the inertia of T - sigma I. The core
+// scales |d|, |e| below one, so the STEBZ pivot floor is the safe minimum.
+// Match its block splits and choose the negative side for a zero pivot.
+template<class R> int sturm_count(int n,const R* d,const R* e,double sigma) {
+    if (sigma<=-3) return 0;
+    if (sigma>=3) return n;
+    const R floor=std::numeric_limits<R>::min();
+    const R eps=std::numeric_limits<R>::epsilon();
+    R pivot=0;
+    int count=0;
+    for (int i=0;i<n;++i) {
+        R next=d[i]-R(sigma);
+        if (i) {
+            const R square=e[i-1]*e[i-1];
+            if (square>=std::abs(d[i]*d[i-1])*(eps*eps)+floor)
+                next-=square/pivot;
+        }
+        pivot=std::abs(next)<floor?-floor:next;
+        count+=pivot<=0;
+    }
+    return count;
+}
+
+// On each side of sigma only the nearest k entries can be selected.
+// The winners are contiguous in ascending order. Discard the further
+// endpoint, dropping the larger eigenvalue on a distance tie.
+template<class R> void nearest_window(int* order,int m,int k,const R* beta,double sigma) {
+    int first=0,last=m-1;
+    while (last-first+1>k) {
+        const double left=beta[order[first]],right=beta[order[last]];
+        // A rounded midpoint can equal sigma even for unequal distances
+        // a few ulps apart. Conversely, opposite signs can hide a small
+        // nonzero sigma in both subtractions. Resolve that tie by the sum.
+        const double dl=sigma-left,dr=right-sigma;
+        if (dl>dr || (dl==dr && sigma>(left+right)*0.5)) ++first;
+        else --last;
+    }
+    if (first) std::copy(order+first,order+first+k,order);
+}
+
 template<class R> void lagtf(int n,R* a,R shift,R* b,R* c,R* d,int* piv,int& info) {
     const R tolerance=0;
     if constexpr (std::is_same<R,float>::value) slagtf_(&n,a,&shift,b,c,&tolerance,d,piv,&info);
@@ -214,48 +253,80 @@ Status run(const Plan& p,const R* d,const R* e,R* w,R* Y,void* work) {
         return status; // Only caller scratch has been written; w/Y untouched.
     }
     MPI_Bcast(ds,n,datatype<R>(),0,p.comm); MPI_Bcast(es,n,datatype<R>(),0,p.comm);
-    if (!p.rank) {
-        std::copy_n(ds,n,w); std::copy_n(es,n,phase);
-        sterf(n,w,phase,control[0]);
+    const bool targeted=p.selection!=Selection::lowest;
+    if (!targeted) {
+        if (!p.rank) {
+            std::copy_n(ds,n,w); std::copy_n(es,n,phase);
+            sterf(n,w,phase,control[0]);
+        }
+        MPI_Bcast(control,1,MPI_INT,0,p.comm);
+        if (control[0]) { status.code=Code::sterf_failed; status.native_info=control[0]; return status; }
+        MPI_Bcast(w,n,datatype<R>(),0,p.comm);
     }
-    MPI_Bcast(control,1,MPI_INT,0,p.comm);
-    if (control[0]) { status.code=Code::sterf_failed; status.native_info=control[0]; return status; }
-    MPI_Bcast(w,n,datatype<R>(),0,p.comm);
+    // The targeted caller supplies only k slots. Until candidates have been
+    // selected they are uninitialized, including on a bisection failure.
+    int published_count=targeted?0:n;
     const auto finish=[&](Status result) {
         bool finite=true;
-        for (int i=0;i<n;++i) { w[i]=std::scalbn(w[i],status.scale_exponent); finite=finite && std::isfinite(w[i]); }
+        for (int i=0;i<published_count;++i) {
+            w[i]=std::scalbn(w[i],status.scale_exponent);
+            finite=finite && std::isfinite(w[i]);
+        }
         if (!finite) result.code=Code::unrepresentable_values;
         return result;
     };
     if (!k) return finish(status);
     int m=0,ns=0,info=0;
-    if (!p.rank) stebz(n,k,ds,es,m,ns,beta,blocks,splits,phase,piv,info);
-    control[0]=info; control[1]=m; control[2]=ns;
+    double sigma=0;
+    if (!p.rank) {
+        int first=1,last=k;
+        if (targeted) {
+            // Scaled eigenvalues are in [-3,3]. Saturate distant targets
+            // before scaling to avoid overflow for tiny matrices.
+            int exponent=0;
+            std::frexp(p.target,&exponent);
+            sigma=p.target!=0 && exponent-status.scale_exponent>2
+                ?std::copysign(4.0,p.target):std::scalbn(p.target,-status.scale_exponent);
+            const int left=sturm_count(n,ds,es,sigma);
+            first=std::max(1,left-k+1);
+            last=std::min(n,left+k);
+        }
+        stebz(n,first,last,ds,es,m,ns,beta,blocks,splits,phase,piv,info);
+        control[0]=info;
+        control[1]=m==last-first+1?m:0;
+        control[2]=ns;
+    }
     MPI_Bcast(control,3,MPI_INT,0,p.comm);
     if (control[0]) { status.code=Code::stebz_failed; status.native_info=control[0]; return finish(status); }
-    if (control[1]!=k || control[2]<1 || control[2]>n) { status.code=Code::count_mismatch; return finish(status); }
+    m=control[1];
+    if (m<k || control[2]<1 || control[2]>n) { status.code=Code::count_mismatch; return finish(status); }
     // STEBZ is finished with its 3*n integers. Reuse the aligned head for
     // independent certificate dot products and the last n integers for LAGTF.
     static_assert(sizeof(R)<=2*sizeof(int),"certificate workspace is too small");
     R* coefficients=reinterpret_cast<R*>(base+p.integer_phase);
     piv+=2*n;
     ns=control[2];
-    MPI_Bcast(beta,k,datatype<R>(),0,p.comm); MPI_Bcast(blocks,k,MPI_INT,0,p.comm);
+    MPI_Bcast(beta,m,datatype<R>(),0,p.comm); MPI_Bcast(blocks,m,MPI_INT,0,p.comm);
     MPI_Bcast(splits,ns,MPI_INT,0,p.comm);
-    for (int j=0;j<k;++j) if (!std::isfinite(beta[j]) || blocks[j]<1 || blocks[j]>ns) {
+    for (int j=0;j<m;++j) if (!std::isfinite(beta[j]) || blocks[j]<1 || blocks[j]>ns) {
         status.code=Code::count_mismatch; return finish(status);
     }
     for (int j=0;j<ns;++j) if (splits[j]<(j?splits[j-1]+1:1) || splits[j]>n || (j+1==ns && splits[j]!=n)) {
         status.code=Code::count_mismatch; return finish(status);
     }
     if (!p.rank) {
-        for (int j=0;j<k;++j) order[j]=j;
-        std::sort(order,order+k,[&](int a,int b) {
+        for (int j=0;j<m;++j) order[j]=j;
+        std::sort(order,order+m,[&](int a,int b) {
             if (beta[a]!=beta[b]) return beta[a]<beta[b];
             return blocks[a]!=blocks[b]?blocks[a]<blocks[b]:a<b;
         });
+        if (targeted) nearest_window(order,m,k,beta,sigma);
     }
     MPI_Bcast(order,k,MPI_INT,0,p.comm);
+    if (targeted) {
+        for (int j=0;j<k;++j) w[j]=beta[order[j]];
+        published_count=k;
+    }
     const R tn=norm1(n,ds,es);
     for (int j=0;j<k;++j) {
         const int at=order[j];
@@ -272,13 +343,14 @@ Status run(const Plan& p,const R* d,const R* e,R* w,R* Y,void* work) {
     }
     // Informational only: a small or zero cutoff does not reject an
     // accurately targeted normwise eigenpair or claim a forward-angle bound.
-    if (k<n) {
+    if (!targeted && k<n) {
         const R low=std::scalbn(std::scalbn(w[k-1],status.scale_exponent),-status.scale_exponent);
         const R high=std::scalbn(std::scalbn(w[k],status.scale_exponent),-status.scale_exponent);
         if (!std::isfinite(high)) { status.code=Code::unrepresentable_values; return finish(status); }
         status.cutoff_gap=double(high)-double(low);
         status.selection_budget=tolerance<R>(p)*(double(tn)+std::max(std::abs(double(low)),std::abs(double(high))));
     }
+    if (p.selection==Selection::target_values) return finish(status);
     long double accepted_residual_squared=0;
     for (int q=0;q<p.ranks;++q) { counts[q]=::ddla::detail::RowShare(n,p.ranks).count(q); disps[q]=::ddla::detail::RowShare(n,p.ranks).lo(q); }
     R* a=phase; R* b=a+n; R* c=b+n; R* upper2=c+n; R* x=upper2+n;
@@ -291,7 +363,7 @@ Status run(const Plan& p,const R* d,const R* e,R* w,R* Y,void* work) {
             shift=std::max(shift,beta[order[previous]]+separation);
             break;
         }
-        beta[at]=shift; // Private shifts only; public STERF values never change.
+        beta[at]=shift; // Private shifts only. Published values never change.
         bool accepted=false;
         status.last_residual=status.last_orthogonality=std::numeric_limits<double>::infinity();
         for (int restart=0;restart<p.max_restarts && !accepted;++restart) {

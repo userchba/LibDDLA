@@ -475,6 +475,7 @@ add_test_executable(test_api_grid_pheevd)
 add_test_executable(test_pheevd_one_stage)
 add_test_executable(test_pheevd_uplo)
 add_test_executable(test_pheevd_nev)
+add_test_executable(test_pheevd_krylov)
 add_test_executable(test_pheevd_method)
 add_test_executable(test_heevd)
 # Focused cold-workspace controls and optional benchmark; invoked explicitly.

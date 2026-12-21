@@ -1,5 +1,6 @@
 #include "BLAS/blas_impl.h"
 #include "Eigensolver/chebyshev_impl.h"
+#include "Eigensolver/iterative_matrix.h"
 #include "PBLAS/pgeadd_impl.h"
 #include "PBLAS/pblas_workspace.h"
 #include "backend_api.h"
@@ -1260,6 +1261,47 @@ DDLA_FOR_EACH_TYPE(INSTANTIATE_TYPE)
 DDLA_FOR_EACH_BACKEND_TYPE(INSTANTIATE)
 #undef INSTANTIATE
 } // namespace chebyshev
+
+// The direct Krylov operator needs the same componentwise validation,
+// reversible binary scaling and norm as the polynomial filter. Its basis,
+// projection and random starts are owned separately.
+template<DdlaBackend B, class T>
+int prepare_iterative_matrix(const DdlaHandle_t& h, char uplo, int n, T* a,
+                             const int* da, int& exponent, double& norm)
+{
+    chebyshev::Plan p;
+    p.n = n;
+    p.uplo = uplo;
+    p.bA = da[DDLA_MB_];
+    p.pr = h->nprows_;
+    p.pc = h->npcols_;
+    p.r = h->myprow_;
+    p.c = h->mypcol_;
+    p.threads = h->host_threads;
+    p.rows = num_loc(n, p.bA, p.r, 0, p.pr);
+    std::copy_n(da, DDLA_DLEN_, p.a.begin());
+    // Zero requested filter columns leave all solver resources empty.
+    chebyshev::Resources<T> r(h, p);
+    detail::agree_local(h, "iterative matrix statistics", [&] {
+        const int count = 2 * std::max(chebyshev::scan_blocks, p.rows);
+        r.stats.resize(count);
+        if constexpr (B == DdlaBackend::GPU) r.device_stats.resize(count);
+    });
+    const auto input = chebyshev::scan<B>(h, p, r, a, 0, 0);
+    if (input.second) return 3;
+    exponent = 0;
+    if (input.first) std::frexp(input.first, &exponent);
+    if (chebyshev::scan<B>(h, p, r, a, 1, exponent).second) return 6;
+    chebyshev::scan<B>(h, p, r, a, 2, exponent);
+    ddla::pherm_complete<B,T>(h, uplo, n, a, da);
+    norm = chebyshev::bounds<B>(h, p, r, a)[2];
+    return 0;
+}
+
+#define INST_ITERATIVE_MATRIX(B,T) \
+    template int prepare_iterative_matrix<B,T>(const DdlaHandle_t&, char, int, T*, const int*, int&, double&)
+DDLA_FOR_EACH_BACKEND_TYPE(INST_ITERATIVE_MATRIX)
+#undef INST_ITERATIVE_MATRIX
 } // namespace spectral_impl
 } // namespace ddla
 

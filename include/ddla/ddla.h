@@ -3006,6 +3006,59 @@ void pheevd_one_stage(const DdlaHandle_t& handle, char jobz, char uplo, int n, i
     T* Z, const int* descZ, int& info);
 
 /**
+ * @brief Find the nev eigenvalues nearest a real target and optionally their vectors.
+ *
+ * Collective standard symmetric/Hermitian problem. All ranks supply the same
+ * finite target and 0 <= nev <= n. On success info is zero and w holds only
+ * nev ascending eigenvalues on each host. Equal computed distances prefer the
+ * smaller eigenvalue. JOBZ='V' writes the corresponding n by nev distributed
+ * columns of Z. JOBZ='N' ignores Z and descZ. For nev=0 no data is accessed.
+ * Use pheevd_one_stage's A/Z descriptor and overwrite rules. Keep w disjoint
+ * from A and Z. Invalid arguments and numerical failures throw collectively.
+ *
+ * Uses distributed one-stage reduction, host tridiagonal bisection and, for
+ * vectors, selected inverse iteration and distributed back-transformation.
+ * Ignores DDLA_EIGEN_METHOD and DDLA_EIG_TRIDIAGONAL.
+ */
+template <typename T>
+void pheevd_target(const DdlaHandle_t& handle, char jobz, char uplo, int n, int nev,
+    typename real_type<T>::type target, T* A, const int* descA,
+    typename real_type<T>::type* w, T* Z, const int* descZ, int& info);
+
+/**
+ * @brief Thick-restarted Hermitian Krylov-Schur for a few distributed eigenpairs.
+ *
+ * which is "LA" (largest algebraic), "SA" (smallest algebraic), "LM"
+ * (largest magnitude), or "TM" (nearest to target by shift-and-invert).
+ * Only TM factors a shifted matrix. It uses pivoted distributed LU and
+ * reuses the factors. A singular shift returns info=4. Use pheevd_target
+ * when the shift may coincide with an eigenvalue.
+ *
+ * For nev>0 require nev < ncv <= n, or nev=ncv=n for a full space.
+ * ncv is the maximum basis dimension. max_iterations >= 1 counts complete
+ * expansion/projection cycles. tolerance must be positive and finite.
+ * Optional host counters report completed cycles and converged pairs.
+ * On info=0 or 1, w holds nev ascending values on every host, with matching
+ * columns in the leading n-by-nev block of Z. The residual test uses
+ * ||Ax-wx||_2 <= tolerance (||A||_inf + |w|) ||x||_2 on the original problem.
+ * Selection assumes adequate starting overlap. A small residual alone does
+ * not certify the global spectral index. Equal selection scores favor the
+ * lower algebraic value. nev=0 ignores matrix data and outputs.
+ *
+ * Read UPLO of A with square source-zero blocks. A is destroyed by scaling
+ * and Hermitian completion. Z may use any valid 2D block-cyclic layout.
+ * A, w and Z must be disjoint. Invalid arguments throw collectively.
+ * info=0 means convergence, 1 iteration limit, 2 numerical breakdown,
+ * 3 nonfinite input, 4 singular shift, 5 projected solve failure, 6 scaling
+ * or representability failure. Only 0 and 1 promise eigenpair outputs.
+ */
+template <typename T>
+void pheevd_krylov(const DdlaHandle_t& handle, char uplo, int n, int nev,
+    const char* which, int ncv, T* A, const int* descA, typename real_type<T>::type* w,
+    T* Z, const int* descZ, double tolerance, int max_iterations, int& info,
+    typename real_type<T>::type target = 0, int* iterations = nullptr, int* converged = nullptr);
+
+/**
  * @brief Hermitian eigensolvers that access only the UPLO triangle of A.
  *
  * Use 'U' for the upper triangle or 'L' for the lower triangle in ordinary
