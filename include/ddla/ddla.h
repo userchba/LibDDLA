@@ -2737,7 +2737,9 @@ void sygvd(const DdlaHandle_t& handle, char jobz, char uplo, int n,
  * Zarray[i] receive orthonormal eigenvectors; Zarray may alias Aarray (with
  * ldz == lda), and separate Zarray leaves rows [n, ldz) and columns >= nev
  * untouched. Pointer arrays, matrices, Warray[i] and infoArray live in the
- * handle's memory domain.
+ * handle's memory domain. On GPU handles, `DDLA_EVD_ALGO` selects the solver
+ * route (`auto` by default, or `1stage`, `2stage`, `loop`); `sygvdBatched`,
+ * `heevdBatched`, and `hegvdBatched` share the same selector.
  */
 template <typename T>
 void syevdBatched(

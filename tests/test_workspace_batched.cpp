@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <array>
 #include <complex>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -259,6 +261,27 @@ void check_hegvd_workspace(const DdlaHandle_t& h, char jobz, char uplo, int n, i
     }
 }
 
+#if DDLA_HAS_GPU
+struct ScopedEnv {
+    const char* name;
+    bool had;
+    std::string prev;
+    ScopedEnv(const char* n, const char* val) : name(n), had(false)
+    {
+        if (const char* old = std::getenv(name)) {
+            had = true;
+            prev = old;
+        }
+        setenv(name, val, 1);
+    }
+    ~ScopedEnv()
+    {
+        if (had) setenv(name, prev.c_str(), 1);
+        else unsetenv(name);
+    }
+};
+#endif
+
 template <DdlaBackend Backend>
 void run_backend_workspace()
 {
@@ -279,6 +302,17 @@ void run_backend_workspace()
         check_hegvd_workspace<Backend, double>(h, 'V', uplo, 7, 3, 5, false);
         check_hegvd_workspace<Backend, std::complex<double>>(h, 'V', uplo, 7, 3, 5, true);
     }
+#if DDLA_HAS_GPU
+    if constexpr (Backend == DdlaBackend::GPU) {
+        // Cover n > 32 batched GPU paths (1stage, 2stage, loop) and mixed-batch routing fallback.
+        for (const char* algo : {"1stage", "2stage", "loop"}) {
+            ScopedEnv env("DDLA_EVD_ALGO", algo);
+            check_heevd_workspace<Backend, double>(h, 'V', 'L', 67, 29, 3);
+            check_heevd_workspace<Backend, std::complex<double>>(h, 'V', 'U', 67, 29, 3);
+            check_hegvd_workspace<Backend, std::complex<double>>(h, 'V', 'L', 67, 29, 3, true);
+        }
+    }
+#endif
     DDLA_CHECK(ddlaDestroy(h));
 }
 

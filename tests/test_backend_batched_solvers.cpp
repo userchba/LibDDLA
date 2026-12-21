@@ -8,6 +8,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -897,6 +898,45 @@ int check_cpu_openmp_and_blas_restore()
     return failures;
 }
 
+#if DDLA_HAS_GPU
+struct ScopedEnv {
+    const char* name;
+    bool had;
+    std::string prev;
+    ScopedEnv(const char* n, const char* val) : name(n), had(false)
+    {
+        if (const char* old = std::getenv(name)) {
+            had = true;
+            prev = old;
+        }
+        setenv(name, val, 1);
+    }
+    ~ScopedEnv()
+    {
+        if (had) setenv(name, prev.c_str(), 1);
+        else unsetenv(name);
+    }
+};
+
+int check_gpu_evd_algo_modes(const ddla::DdlaHandle_t& h)
+{
+    int failures = 0;
+    for (const char* algo : {"1stage", "2stage", "loop"}) {
+        ScopedEnv env("DDLA_EVD_ALGO", algo);
+        // Exercise n > 32, partial nev, complex Z, and b = 2 (multi-worker S2 on 2stage).
+        failures += check_eig_batched<double>(h, 'V', 'L', 67, 29, 3, 2, 3, false, false);
+        failures += check_eig_batched<std::complex<double>>(h, 'V', 'U', 67, 29, 3, 2, 3, false, false);
+        failures += check_eig_batched<std::complex<double>>(h, 'V', 'L', 130, 47, 5, 3, 2, false, false);
+        failures += check_geig_batched<std::complex<double>>(h, 'V', 'L', 67, 29, 3, 2, 4, 3, false, false, 1, 3);
+    }
+    {
+        ScopedEnv env("DDLA_EVD_ALGO", "auto");
+        failures += check_geig_batched<std::complex<double>>(h, 'V', 'L', 67, 29, 3, 2, 4, 3, false, false, 1, 3);
+    }
+    return failures;
+}
+#endif
+
 template <ddla::DdlaBackend Backend>
 int run_backend(const ddla::DdlaHandle_t& other)
 {
@@ -908,6 +948,11 @@ int run_backend(const ddla::DdlaHandle_t& other)
     failures += run_type<Backend, double>(h);
     failures += run_type<Backend, std::complex<float>>(h);
     failures += run_type<Backend, std::complex<double>>(h);
+#if DDLA_HAS_GPU
+    if constexpr (Backend == ddla::DdlaBackend::GPU) {
+        failures += check_gpu_evd_algo_modes(h);
+    }
+#endif
     failures += check_rejections<Backend>(h, other);
     ddla::ddlaDestroy(h);
     return failures;

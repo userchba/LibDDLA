@@ -226,6 +226,29 @@ rank. Forcing a method can bypass the automatic single-rank local solver.
 See [method selection](../README.md#hermitian-eigensolver-method) and
 [partial vectors](../README.md#partial-eigenvector-output).
 
+### Batched GPU eigensolvers
+
+For GPU `syevdBatched`, `heevdBatched`, `sygvdBatched`, and `hegvdBatched`,
+`DDLA_EVD_ALGO` selects the internal eigensolver route (default `auto`):
+
+- `1stage`: blocked tridiagonal reduction (multi-CTA cooperative panel when
+  `batchCount` is smaller than the SM/CU count) + batched `STEDC` + 256-thread
+  compact-WY back-transform.
+- `2stage`: band reduction (`B = 32`) + persistent wavefront bulge chase +
+  batched `STEDC` + wavefront compact-WY back-transform.
+- `loop`: vendor single-matrix `heevd`/`syevd` over `DdlaStream` solver lanes
+  (up to four lanes on CUDA; capped at one lane on HIP for `n >= 1024` because
+  DTK 25.04 `hipSOLVER` retains multi-GiB per-handle buffers).
+- `auto`: keeps `n <= 32` on single-block LDS kernels; uses `loop` for
+  `(n >= 768 && batchCount <= 4) || (n >= 1024 && batchCount <= 8)` on CUDA or
+  `(n >= 768 && batchCount == 1) || (n >= 1536 && batchCount <= 2)` on HIP;
+  uses `1stage` for `n <= 512 || (n <= 768 && batchCount <= 8) || (n <= 1024 && batchCount <= 4)`;
+  and uses `2stage` otherwise.
+
+When `DDLA_EVD_ALGO` is set, compare `1stage`, `2stage`, and `loop` with the
+same `n`, `nev`, and `batchCount`, and verify residuals before keeping an
+override.
+
 ## Verify a configuration
 
 With `BUILD_TESTS=ON` and four local MPI slots, check the CPU GEMM example

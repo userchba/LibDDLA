@@ -15,8 +15,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <stdexcept>
 #include <type_traits>
-#include <vector>
 
 namespace ddla {
 namespace lapack_impl {
@@ -1831,14 +1831,19 @@ void heevd_batched_gpu_launch(
         int* const d_ti = reinterpret_cast<int*>(wcarve(2 * max_tiles * sizeof(int)));
         int* const d_tw = d_ti + max_tiles;
 
+        constexpr int kMaxWaveTiles = 2048; // supports n up to 65536
         const int nblk = (n - 3 + K) / K;
+        if (nblk > kMaxWaveTiles) {
+            throw std::invalid_argument("heevdBatched: n exceeds supported wave tile capacity");
+        }
         const int d_min = -2 * (nblk - 1);
         const int d_max = (n - 3) / kBandB;
-        std::vector<int> h_ti, h_tw, h_m;
+        int h_ti[kMaxWaveTiles], h_tw[kMaxWaveTiles];
+        struct TileInfo { int i, w, m; };
+        TileInfo tiles[kMaxWaveTiles];
         for (int wave = d_min; wave <= d_max; ++wave) {
             // Collect all valid tiles (i, w) with w - 2*i == wave, split by exact m_tile so Z reads/writes never cross n.
-            struct TileInfo { int i, w, m; };
-            std::vector<TileInfo> tiles;
+            int n_tiles = 0;
             for (int i = 0; i < nblk; ++i) {
                 const int w = wave + 2 * i;
                 if (w < 0) continue;
@@ -1848,21 +1853,20 @@ void heevd_batched_gpu_launch(
                 if (s_hi_eff < s_lo) continue;
                 const int r0 = s_lo + 1 + w * kBandB;
                 const int r_end = std::min(n, s_hi_eff + 1 + (w + 1) * kBandB);
-                tiles.push_back({i, w, r_end - r0});
+                tiles[n_tiles++] = {i, w, r_end - r0};
             }
-            if (tiles.empty()) continue;
+            if (n_tiles == 0) continue;
             // Group by uniform m (typically 1 group of m=63 + at most 1 tail tile).
-            std::sort(tiles.begin(), tiles.end(), [](const TileInfo& a, const TileInfo& b) { return a.m > b.m; });
-            std::size_t pos = 0;
-            while (pos < tiles.size()) {
+            std::sort(tiles, tiles + n_tiles, [](const TileInfo& a, const TileInfo& b) { return a.m > b.m; });
+            int pos = 0;
+            while (pos < n_tiles) {
                 const int m_tile = tiles[pos].m;
-                std::size_t end = pos + 1;
-                while (end < tiles.size() && tiles[end].m == m_tile) ++end;
-                const int nt_grp = static_cast<int>(end - pos);
-                h_ti.resize(nt_grp); h_tw.resize(nt_grp);
+                int end = pos + 1;
+                while (end < n_tiles && tiles[end].m == m_tile) ++end;
+                const int nt_grp = end - pos;
                 for (int q = 0; q < nt_grp; ++q) { h_ti[q] = tiles[pos + q].i; h_tw[q] = tiles[pos + q].w; }
-                GPU_CHECK(gpuMemcpyAsync(d_ti, h_ti.data(), nt_grp * sizeof(int), gpuMemcpyHostToDevice, stream));
-                GPU_CHECK(gpuMemcpyAsync(d_tw, h_tw.data(), nt_grp * sizeof(int), gpuMemcpyHostToDevice, stream));
+                GPU_CHECK(gpuMemcpyAsync(d_ti, h_ti, nt_grp * sizeof(int), gpuMemcpyHostToDevice, stream));
+                GPU_CHECK(gpuMemcpyAsync(d_tw, h_tw, nt_grp * sizeof(int), gpuMemcpyHostToDevice, stream));
 
                 build_wy_chase_wave_kernel<DevT, R, kBandB><<<dim3(nt_grp, gz, 1), kBandB, 0, stream>>>(
                     n, nev, nt_grp, d_ti, d_tw,
@@ -1961,7 +1965,7 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
     DevT* const* Aarray, int lda,
     DevT* W_base,
     R* d_base, R* e_base, R* tau_base, DevT* phase_base,
-    DevT* wpart_base, DevT* dvw_base, DevT* g_base, int* bar_base,
+    DevT* dvw_base, DevT* g_base, int* bar_base,
     int batchCount)
 {
     const int lane = static_cast<int>(threadIdx.x); // 0..31
@@ -1992,7 +1996,6 @@ __global__ void __launch_bounds__(256) hetrd_panel_coop_kernel(
         DevT* const dvw_slot = dvw_base ? (dvw_base + static_cast<std::size_t>(b) * tiles) : nullptr;
         DevT* const g_buf = g_base ? (g_base + static_cast<std::size_t>(b) * (2 * B)) : nullptr;
         int* const bar = bar_base ? (bar_base + static_cast<std::size_t>(b) * 2) : nullptr;
-        (void)wpart_base;
 
         int local_sense = 1;
         if (tiles > 1) {
@@ -2806,7 +2809,7 @@ void heevd_batched_1stage_gpu_launch(
                 k, n, jb, coop_tiles, reinterpret_cast<DevT* const*>(Aarray), lda,
                 reinterpret_cast<DevT*>(d_W), d_d, d_e, d_tau,
                 reinterpret_cast<DevT*>(d_phase),
-                nullptr, reinterpret_cast<DevT*>(d_dvw),
+                reinterpret_cast<DevT*>(d_dvw),
                 reinterpret_cast<DevT*>(d_g), d_bar, batchCount);
         } else {
             hetrd_panel_kernel<DevT, R, kBandB><<<bgrid, dim3(32, 8, 1), 0, stream>>>(

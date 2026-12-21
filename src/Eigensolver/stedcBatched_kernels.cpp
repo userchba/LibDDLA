@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include <stdexcept>
 
 namespace ddla {
 namespace lapack_impl {
@@ -19,34 +19,43 @@ namespace lapack_impl {
 namespace {
 
 constexpr int kLeafMax = 32;
-constexpr int kMaxTreeDepth = 12; // handles up to n = 32 * 2^12 = 131072
+constexpr int kMaxLeaves = 4096; // handles up to n = 32 * 4096 = 131072
+constexpr int kMaxLevelNodes = kMaxLeaves / 2;
 
 inline std::size_t st_align256(std::size_t bytes)
 {
     return ((bytes + 255) / 256) * 256;
 }
 
-struct TreeNode {
-    int lo, mid, hi;
-};
-
 struct MergeTree {
     int num_leaves = 0;
-    int leaf_lo[4096];
-    int leaf_hi[4096];
+    int leaf_lo[kMaxLeaves];
+    int leaf_hi[kMaxLeaves];
     int depth = 0;
-    std::vector<std::vector<TreeNode>> levels; // levels[0] = root, levels[depth-1] = smallest merges
 };
 
-inline void build_tree_rec(int lo, int hi, int d, MergeTree& tree)
+inline void compute_tree_depth_rec(int lo, int hi, int d, int& depth)
 {
     if (hi - lo <= kLeafMax) return;
     const int mid = lo + (hi - lo) / 2;
-    if (static_cast<int>(tree.levels.size()) <= d) tree.levels.resize(d + 1);
-    tree.levels[d].push_back({lo, mid, hi});
-    tree.depth = std::max(tree.depth, d + 1);
-    build_tree_rec(lo, mid, d + 1, tree);
-    build_tree_rec(mid, hi, d + 1, tree);
+    if (d + 1 > depth) depth = d + 1;
+    compute_tree_depth_rec(lo, mid, d + 1, depth);
+    compute_tree_depth_rec(mid, hi, d + 1, depth);
+}
+
+inline void collect_level_rec(int lo, int hi, int d, int target_d, int* nlo, int* nmid, int* nhi, int& count)
+{
+    if (hi - lo <= kLeafMax) return;
+    const int mid = lo + (hi - lo) / 2;
+    if (d == target_d) {
+        nlo[count] = lo;
+        nmid[count] = mid;
+        nhi[count] = hi;
+        ++count;
+        return;
+    }
+    collect_level_rec(lo, mid, d + 1, target_d, nlo, nmid, nhi, count);
+    collect_level_rec(mid, hi, d + 1, target_d, nlo, nmid, nhi, count);
 }
 
 inline void collect_leaves_rec(int lo, int hi, int& count, int* l_lo, int* l_hi)
@@ -64,12 +73,12 @@ inline void collect_leaves_rec(int lo, int hi, int& count, int* l_lo, int* l_hi)
 
 inline MergeTree build_merge_tree(int n)
 {
-    MergeTree t;
-    build_tree_rec(0, n, 0, t);
-    // Support up to 4096 leaves (n <= 131072) without heap churn for typical n <= 4096.
-    if (n <= 4096 * kLeafMax) {
-        collect_leaves_rec(0, n, t.num_leaves, t.leaf_lo, t.leaf_hi);
+    if (n > kMaxLeaves * kLeafMax) {
+        throw std::invalid_argument("stedcBatched: n exceeds supported merge tree capacity");
     }
+    MergeTree t;
+    compute_tree_depth_rec(0, n, 0, t.depth);
+    collect_leaves_rec(0, n, t.num_leaves, t.leaf_lo, t.leaf_hi);
     return t;
 }
 
@@ -811,7 +820,6 @@ std::size_t stedc_batched_gpu_workspace_bytes(int n, int batchCount)
     total += st_align256(b * sizeof(R));                   // d_anorm
     total += st_align256(6 * max_nodes * sizeof(int));     // tree metadata (leaf_lo/hi, node_lo/mid/hi/cut)
     total += st_align256(max_nodes * sizeof(int));         // cut_pos
-    total += st_align256(sizeof(int));                     // d_cnt
     total += st_align256(3 * max_gemm * sizeof(void*));    // pZ, pU, pZtmp
     return total;
 }
@@ -863,25 +871,21 @@ void stedc_batched_gpu_launch(
     R* const d_anorm = reinterpret_cast<R*>(carve(b * sizeof(R)));
     int* const d_tree = reinterpret_cast<int*>(carve(6 * max_nodes * sizeof(int)));
     int* const d_cut_pos = reinterpret_cast<int*>(carve(max_nodes * sizeof(int)));
-    int* const d_cnt = reinterpret_cast<int*>(carve(sizeof(int)));
-    (void)d_cnt;
     R** const pZ = reinterpret_cast<R**>(carve(3 * max_gemm * sizeof(void*)));
     R** const pU = pZ + max_gemm;
     R** const pZtmp = pU + max_gemm;
     assert(ws != nullptr && static_cast<std::size_t>(cur - static_cast<char*>(ws)) <= ws_bytes);
     (void)ws_bytes;
 
-    // Gather all internal cut positions in sorted order (= leaf_hi[0..num_leaves-2]).
-    std::vector<int> h_cuts(std::max(1, num_cuts));
-    for (int i = 0; i < num_cuts; ++i) h_cuts[i] = tree.leaf_hi[i];
+    // Internal cut positions in sorted order are tree.leaf_hi[0..num_cuts-1].
     auto find_cut = [&](int mid) -> int {
-        for (int i = 0; i < num_cuts; ++i) if (h_cuts[i] == mid) return i;
+        for (int i = 0; i < num_cuts; ++i) if (tree.leaf_hi[i] == mid) return i;
         return 0;
     };
 
     GPU_CHECK(gpuMemsetAsync(infoArray, 0, b * sizeof(int), stream));
     GPU_CHECK(gpuMemsetAsync(d_Ztri, 0, b * nn * nn * sizeof(R), stream));
-    GPU_CHECK(gpuMemcpyAsync(d_cut_pos, h_cuts.data(), std::max(1, num_cuts) * sizeof(int), gpuMemcpyHostToDevice, stream));
+    GPU_CHECK(gpuMemcpyAsync(d_cut_pos, tree.leaf_hi, std::max(1, num_cuts) * sizeof(int), gpuMemcpyHostToDevice, stream));
     GPU_CHECK(gpuMemcpyAsync(d_tree, tree.leaf_lo, num_leaves * sizeof(int), gpuMemcpyHostToDevice, stream));
     GPU_CHECK(gpuMemcpyAsync(d_tree + max_nodes, tree.leaf_hi, num_leaves * sizeof(int), gpuMemcpyHostToDevice, stream));
 
@@ -895,21 +899,17 @@ void stedc_batched_gpu_launch(
         n, num_leaves, d_tree, d_tree + max_nodes, d_d, d_e, d_Ztri, infoArray, batchCount);
     GPU_CHECK(gpuGetLastError());
 
-    // 3. Bottom-up merge levels (depth-1 down to 0).
+    // 3. Bottom-up merge levels (depth-1 down to 0) without host heap allocation.
     const R one(1), zero(0);
-    std::vector<int> h_nlo, h_nmid, h_nhi, h_ncut;
+    int h_nlo[kMaxLevelNodes], h_nmid[kMaxLevelNodes], h_nhi[kMaxLevelNodes], h_ncut[kMaxLevelNodes];
+    int h_match_nd[kMaxLevelNodes];
     for (int lv = tree.depth - 1; lv >= 0; --lv) {
-        const auto& nodes = tree.levels[lv];
-        const int num_nodes = static_cast<int>(nodes.size());
-        h_nlo.resize(num_nodes); h_nmid.resize(num_nodes);
-        h_nhi.resize(num_nodes); h_ncut.resize(num_nodes);
+        int num_nodes = 0;
+        collect_level_rec(0, n, 0, lv, h_nlo, h_nmid, h_nhi, num_nodes);
         int sz_lo = 1 << 30, sz_hi = 0;
         for (int i = 0; i < num_nodes; ++i) {
-            h_nlo[i] = nodes[i].lo;
-            h_nmid[i] = nodes[i].mid;
-            h_nhi[i] = nodes[i].hi;
-            h_ncut[i] = find_cut(nodes[i].mid);
-            const int sz = nodes[i].hi - nodes[i].lo;
+            h_ncut[i] = find_cut(h_nmid[i]);
+            const int sz = h_nhi[i] - h_nlo[i];
             sz_lo = std::min(sz_lo, sz);
             sz_hi = std::max(sz_hi, sz);
         }
@@ -917,10 +917,10 @@ void stedc_batched_gpu_launch(
         int* const d_mid = d_tree + max_nodes;
         int* const d_hi = d_tree + 2 * max_nodes;
         int* const d_ci = d_tree + 3 * max_nodes;
-        GPU_CHECK(gpuMemcpyAsync(d_lo, h_nlo.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
-        GPU_CHECK(gpuMemcpyAsync(d_mid, h_nmid.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
-        GPU_CHECK(gpuMemcpyAsync(d_hi, h_nhi.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
-        GPU_CHECK(gpuMemcpyAsync(d_ci, h_ncut.data(), num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_lo, h_nlo, num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_mid, h_nmid, num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_hi, h_nhi, num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
+        GPU_CHECK(gpuMemcpyAsync(d_ci, h_ncut, num_nodes * sizeof(int), gpuMemcpyHostToDevice, stream));
 
         // 3a. Deflate & permute active columns to front [0..k-1].
         stedc_deflate_kernel<R><<<dim3(num_nodes, batchCount, 1), 128, 0, stream>>>(
@@ -966,13 +966,12 @@ void stedc_batched_gpu_launch(
         for (int si = 0; si < n_sizes; ++si) {
             int* const d_match_nd = d_tree + (4 + si) * max_nodes;
             const int want = sizes[si];
-            std::vector<int> h_match_nd;
+            int cnt = 0;
             for (int i = 0; i < num_nodes; ++i)
-                if (h_nhi[i] - h_nlo[i] == want) h_match_nd.push_back(i);
-            const int cnt = static_cast<int>(h_match_nd.size());
+                if (h_nhi[i] - h_nlo[i] == want) h_match_nd[cnt++] = i;
             const int tot = cnt * batchCount;
             if (tot <= 0) continue;
-            GPU_CHECK(gpuMemcpyAsync(d_match_nd, h_match_nd.data(), cnt * sizeof(int), gpuMemcpyHostToDevice, stream));
+            GPU_CHECK(gpuMemcpyAsync(d_match_nd, h_match_nd, cnt * sizeof(int), gpuMemcpyHostToDevice, stream));
             const unsigned fgrid = static_cast<unsigned>((tot + 255) / 256);
             stedc_fill_gemm_ptrs_kernel<R><<<fgrid, 256, 0, stream>>>(
                 n, cnt, d_lo, d_match_nd, d_Ztri, d_U, d_Ztmp, batchCount, pZ, pU, pZtmp);
