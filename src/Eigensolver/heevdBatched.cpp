@@ -78,22 +78,34 @@ inline bool env_equals_ci(const char* val, const char* target)
     return *val == '\0' && *target == '\0';
 }
 
-inline EvdBatchedAlgo select_evd_batched_algo(bool vectors, int n, int batchCount)
+template <typename T>
+inline EvdBatchedAlgo select_evd_batched_algo(bool vectors, int n, int nev, int batchCount)
 {
     if (const char* env = std::getenv("DDLA_EVD_ALGO")) {
         if (env_equals_ci(env, "1stage")) return EvdBatchedAlgo::OneStage;
         if (env_equals_ci(env, "2stage")) return EvdBatchedAlgo::TwoStage;
         if (env_equals_ci(env, "loop")) return EvdBatchedAlgo::SingleLoop;
     }
-    (void)vectors;
     // Keep tiny problems on the register/LDS single-block kernels.
     if (n <= 32) return EvdBatchedAlgo::TwoStage;
 #if defined(DDLA_USE_CUDA)
+    (void)vectors;
+    (void)nev;
     // Tuned on V100 (CUDA 11.8): 4-lane cuSOLVER loop beats batched solvers
     // for large n with small batch.
     if ((n >= 768 && batchCount <= 4) || (n >= 1024 && batchCount <= 8))
         return EvdBatchedAlgo::SingleLoop;
 #else
+    // Partial-vector batches near the first two-stage crossover spend
+    // more time chasing and replaying the band than reducing directly.
+    // Keep the middle of the batch range on two-stage for complex
+    // matrices: on gfx906 it still wins at n=520, batch=48.
+    if (vectors && n > 512 && n <= 544 && nev >= n / 4 && nev <= n / 3) {
+        if (std::is_same_v<T, double> && batchCount >= 32 && batchCount <= 64)
+            return EvdBatchedAlgo::OneStage;
+        if (std::is_same_v<T, std::complex<double>> && (batchCount == 32 || batchCount == 64))
+            return EvdBatchedAlgo::OneStage;
+    }
     // Tuned on Hygon DCU (DTK 25.04): rocSOLVER loop beats batched 1-stage/2-stage
     // only at very small batch for n >= 1536 (1-stage coop now beats rocSOLVER at 1024x2).
     if ((n >= 768 && batchCount == 1) || (n >= 1536 && batchCount <= 2))
@@ -318,7 +330,7 @@ void heevdBatched_workspace_size(
         *host_bytes = static_cast<std::size_t>(workers) * cpu_slot_bytes<T>(lwork, lrwork, liwork);
     } else {
 #if DDLA_HAS_GPU
-        const EvdBatchedAlgo algo = select_evd_batched_algo(vectors, n, batchCount);
+        const EvdBatchedAlgo algo = select_evd_batched_algo<T>(vectors, n, nev, batchCount);
         if (algo == EvdBatchedAlgo::SingleLoop) {
             heevd_batched_gpu_loop_workspace_size<T>(
                 handle, eig_job, u, n, nev, lda, batchCount, backend_bytes, host_bytes);
@@ -397,7 +409,7 @@ void heevdBatched_run(
         });
     } else {
 #if DDLA_HAS_GPU
-        const EvdBatchedAlgo algo = select_evd_batched_algo(vectors, n, batchCount);
+        const EvdBatchedAlgo algo = select_evd_batched_algo<T>(vectors, n, nev, batchCount);
         if (algo == EvdBatchedAlgo::SingleLoop) {
             const std::size_t nbatch = static_cast<std::size_t>(batchCount);
             const int lanes = evd_loop_lanes(n, batchCount);
