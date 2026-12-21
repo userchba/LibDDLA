@@ -1586,7 +1586,7 @@ eigensolver method options and resources are read.
 
 ## Version
 
-**0.0.8 (in preparation)** — defined in `src/version.h`. The shared library
+**0.0.8** was released on 2026-12-21. See `src/version.h`. The shared library
 SONAME tracks the major version. An unchanged major/SONAME does not imply API
 or ABI compatibility for this release; rebuild downstream applications.
 See the [changelog](CHANGELOG.md) and [migration guide](docs/releases/0.0.8.md).

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.8 — in preparation
+## 0.0.8 — 2026-12-21
 
 Changes since `v0.0.7`. Read the [upgrade guide](docs/releases/0.0.8.md)
 before deploying a GPU build. The [performance report](docs/releases/performance-0.0.8/README.md)
