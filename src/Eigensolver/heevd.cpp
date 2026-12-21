@@ -166,6 +166,15 @@ void heevd_run(const DdlaHandle_t& h, char job, char uplo, int n, T* a, int lda,
         detail::ScopedBlasThreads threads(h->host_threads);
         cpu_heevd(job, uplo, n, a, lda, w, work, lwork, rwork, lrwork, iwork, liwork, info);
     } else {
+#if defined(DDLA_USE_HIP)
+        // DTK 25.04 hipSOLVER EVD on gfx906 can raise a VMFault on a
+        // stream-ordered pool workspace that nothing has written yet;
+        // whether it does depends on the matrix (MnF2 Coulomb, n=1184).
+        // Writing the workspace once on the handle queue avoids it.
+        if (lwork > 0)
+            GPU_CHECK(gpuMemsetAsync(work, 0, std::size_t(lwork) * sizeof(T),
+                static_cast<gpuStream_t>(h->stream)));
+#endif
         heevd_gpu_exec<T>(h->stream, h->solverH, job, uplo, n, a, lda, w, work, lwork, info, padding);
     }
 }

@@ -72,6 +72,10 @@ final contracts below supersede intermediate `develop` interfaces.
   takes the branch with the smallest logical payload instead of keeping `C`
   stationary. On four DCUs this removed 1.8-4.4x penalties at
   `(1024, 1024, 32768)`.
+- HIP local `heevd`/`syevd` (and single-rank `pheevd`) write the vendor
+  workspace once before the hipSOLVER call, as the CUDA path already did. On
+  gfx906 with DTK 25.04 an untouched stream-ordered workspace made hipSOLVER
+  raise a VMFault for some matrices (MnF2 Coulomb blocks, `n = 1184`).
 
 Release-wide validation and publication remain pending; the release guide
 records the scope of checks actually run for this preparation.
