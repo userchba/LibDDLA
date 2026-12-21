@@ -1,6 +1,41 @@
 # Changelog
 
-## 0.0.7 — in preparation
+## 0.0.8 — in preparation
+
+Changes since `v0.0.7`. Read the [upgrade guide](docs/releases/0.0.8.md)
+before deploying a GPU build.
+
+### Breaking change
+
+- Removed `HostStagedMPI` and its Fortran and Python selectors. GPU
+  communication requires GPU-aware MPI or a build with NCCL/RCCL. Mode
+  `1` is invalid. MPI and CCL retain values `0` and `2`.
+
+### Added
+
+- Batched standard and generalized symmetric and Hermitian eigensolvers,
+  Cholesky factorization, triangular solves and matrix completion.
+- Distributed `pheevd_target` for eigenpairs near a real shift and
+  `pheevd_krylov` for restarted Krylov–Schur iteration.
+- Local and distributed vector and matrix-vector routines, distributed LU
+  and Cholesky inversion, and trace-truncated pivoted Cholesky (`ppstrf`).
+- Public grid, row and column buffer operations (`ddlaBroadcast` and
+  `ddlaExchange`), cross-grid redistribution and the `DDLA_HAS_CCL` macro.
+
+### Fixes and performance
+
+- GPU batched eigensolvers parallelize tridiagonal merges and limit the
+  final eigenvector construction to the requested columns.
+- Distributed GEMM chooses a lower-traffic schedule for long NN products.
+  Distributed triangular and QR operations reuse panels and workspace.
+- HIP local symmetric and Hermitian eigensolvers initialize vendor workspace
+  before hipSOLVER calls to avoid faults seen with DTK 25.04 on gfx906.
+- Avoid overflow in block-cyclic index arithmetic. Regression tests reject
+  nonfinite errors in values-only distributed eigensolver results.
+- Restore macOS CPU builds with optional BLAS thread controls. Keep direct
+  GPU MPI traffic opt-in in the GPU initialization recovery test.
+
+## 0.0.7 — 2026-11-22
 
 Changes since `v0.0.6`. This release changes public signatures and memory
 contracts. Rebuild downstream applications; see the
@@ -23,15 +58,13 @@ contracts. Rebuild downstream applications; see the
   generalized Hermitian-definite solvers. `phegst` can reuse a Cholesky factor.
 - Opt-in Chebyshev-filtered partial Hermitian solver and opt-in selected
   tridiagonal eigenvectors for partial one-stage/two-stage solves.
-- Per-handle runtime communication selection: MPI and compiled-in GPU
-  collectives. Explicit-queue transfers support panel pipelining.
-- Reusable internal check/query/run workspaces and allocation diagnostics; generated public dispatch consistency checks and
+- Per-handle runtime communication selection: MPI, host-staged MPI and
+  compiled-in GPU collectives. Explicit-queue transfers support panel pipelining.
+- Reusable internal check/query/run workspaces, transport-cache sizing and
+  allocation diagnostics; generated public dispatch consistency checks and
   relocated installed-package tests.
 
 ### Changed and incompatible
-
-- GPU communication uses device-aware MPI or compiled-in NCCL/RCCL. The
-  host-staged MPI transport and its public selectors were removed.
 
 Spectral APIs added after the 0.0.6 tag also evolved during development; their
 final contracts below supersede intermediate `develop` interfaces.
@@ -42,7 +75,6 @@ final contracts below supersede intermediate `develop` interfaces.
   building the implementation still requires C++17.
 - Public GPU capability is expressed by `DDLA_HAS_GPU`; obsolete CPU capability
   guards and private backend definitions are unnecessary for public consumers.
-  `DDLA_HAS_CCL` reports whether GPU handles default to NCCL/RCCL.
 - Distributed LU pivots use handle-selected memory, including GPU device memory.
 - `ppotrf` returns `void` and reports through `info`; obsolete head correction
   arguments and behavior are removed. Rectangular process grids are supported.
@@ -63,22 +95,13 @@ final contracts below supersede intermediate `develop` interfaces.
 - NaN-safe zero-product handling in active GPU variable-batch GEMM paths and
   mixed batched leading-dimension overflow checks.
 - Bounded QR logical panels independently of descriptor blocks; phased solver
-  workspace reuse before numerical updates.
+  workspace reuse and host-staging reservation before numerical updates.
 - CPU packing/thread policies, mixed GEMM layout reuse, SUMMA panel pipelining,
   and hardware-scoped eigensolver routing. These are workload-dependent changes,
   not a release-wide speedup guarantee. A small large-case CPU PSTEDC regression
   was accepted; see the [performance notes](docs/releases/0.0.7.md#performance-and-limitations).
-- Automatic PGEMM selection for nontransposed long contractions, `k >= 8 max(m, n)`, now
-  takes the branch with the smallest logical payload instead of keeping `C`
-  stationary. On four DCUs this removed 1.8-4.4x penalties at
-  `(1024, 1024, 32768)`.
-- HIP local `heevd`/`syevd` (and single-rank `pheevd`) write the vendor
-  workspace once before the hipSOLVER call, as the CUDA path already did. On
-  gfx906 with DTK 25.04 an untouched stream-ordered workspace made hipSOLVER
-  raise a VMFault for some matrices (MnF2 Coulomb blocks, `n = 1184`).
 
-Release-wide validation and publication remain pending; the release guide
-records the scope of checks actually run for this preparation.
+[Published as v0.0.7](https://github.com/userchba/LibDDLA/releases/tag/v0.0.7).
 
 ## 0.0.6
 
