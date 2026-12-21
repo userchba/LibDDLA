@@ -27,7 +27,7 @@ void require(bool condition, const char* message)
     MPI_Allreduce(MPI_IN_PLACE, &good, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
     if (!good) throw std::runtime_error(message);
 }
-void recovery(DdlaHandle_t h, int ranks)
+void recovery(DdlaHandle_t h, int ranks, bool device_mpi)
 {
     const int n = 2 * ranks + 1;
     const int cols = num_loc(n, 2, ddlaGetRank(h), 0, ranks);
@@ -42,12 +42,19 @@ void recovery(DdlaHandle_t h, int ranks)
         DDLA_CHECK(ddlaMemcpy(h, b.data(), input.data(), count * sizeof(double)));
         DDLA_CHECK(ddlaMemcpy(h, c.data(), output.data(), count * sizeof(double)));
     }
-    pgemm<double>(h, 'N', 'N', n, n, n, 1., a.data(), descriptor,
-                  b.data(), descriptor, 1., c.data(), descriptor);
+    // Selecting MPI does not prove it can transport device buffers. Exercise
+    // the recovered stream and BLAS handle on every rank even on host-only MPI.
+    const bool distributed = ddlaGetCommunication(h) == DdlaCommunication::CCL || device_mpi;
+    if (distributed)
+        pgemm<double>(h, 'N', 'N', n, n, n, 1., a.data(), descriptor,
+                      b.data(), descriptor, 1., c.data(), descriptor);
+    else
+        gemm<double>(h, 'N', 'N', n, cols, cols, 1., a.data(), n,
+                     b.data(), n, 1., c.data(), n);
     if (count) DDLA_CHECK(ddlaMemcpy(h, output.data(), c.data(), count * sizeof(double)));
     DDLA_CHECK(ddlaSynchronize(h));
     bool good = true;
-    for (double value : output) good = good && value == 2. * n + 3.;
+    for (double value : output) good = good && value == 2. * (distributed ? n : cols) + 3.;
     require(good, "GPU setup recovery GEMM failed");
 }
 }
@@ -59,6 +66,9 @@ int main(int argc, char** argv)
     MPI_Comm_size(MPI_COMM_WORLD, &ranks);
     if (ranks < 2) { MPI_Finalize(); return 77; }
     try {
+        const bool device_mpi = argc == 2 && std::strcmp(argv[1], "--gpu-aware-mpi") == 0;
+        if (argc != 1 && !device_mpi)
+            throw std::invalid_argument("usage: test_gpu_init_agreement [--gpu-aware-mpi]");
         const auto reset = symbol<decltype(&stream_ownership_trace_reset)>("stream_ownership_trace_reset");
         const auto snapshot = symbol<decltype(&stream_ownership_trace_snapshot)>("stream_ownership_trace_snapshot");
         const auto arm = symbol<decltype(&stream_ownership_trace_fail_once)>("stream_ownership_trace_fail_once");
@@ -87,14 +97,15 @@ int main(int argc, char** argv)
                     require(state.creates == state.destroys && state.default_destroys == 0,
                             "failed GPU setup leaked/destroyed an unowned stream");
                     DDLA_CHECK(ddlaSet(h, MPI_COMM_WORLD, 1, ranks));
-                    recovery(h, ranks);
+                    require(ddlaGetCommunication(h) == mode, "recovery changed communication mode");
+                    recovery(h, ranks, device_mpi);
                     DDLA_CHECK(ddlaDestroy(h));
                     snapshot(&state);
                     require(state.creates == state.destroys && state.default_destroys == 0,
                             "recovered GPU handle leaked streams");
                     ++cases;
                 }
-        if (!rank) std::printf("GPU_INIT_AGREEMENT_PASS cases=%d\n", cases);
+        if (!rank) std::printf("GPU_INIT_AGREEMENT_PASS cases=%d device_mpi=%d\n", cases, int(device_mpi));
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         MPI_Abort(MPI_COMM_WORLD, 1);

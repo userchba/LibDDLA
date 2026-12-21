@@ -1668,7 +1668,9 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
                        c_tail_wait = 0, c_tail = 0, c_barrier = 0;
     long long prof_steps = 0;
     struct rusage ru0 {}, ru1 {};
+#ifdef RUSAGE_THREAD
     if (prof) getrusage(RUSAGE_THREAD, &ru0);
+#endif
 
     for (int i = 1; i <= n - 2; ++i) {
         for (int k = kdn + 1; k >= 2; --k) {
@@ -2018,7 +2020,13 @@ void host_chase_team(const ChaseTeam<T>& v, int n, int kd, int m)
     }
     (void)barrier();
     if (prof) {
+#ifdef RUSAGE_THREAD
         getrusage(RUSAGE_THREAD, &ru1);
+#else
+        // Per-thread counters are unavailable on macOS. Report -1 for each
+        // delta so that process-wide activity is never attributed to a thread.
+        ru1.ru_minflt = ru1.ru_majflt = ru1.ru_nivcsw = -1;
+#endif
         const double us = v.tsc_ghz > 0 ? 1.0 / (v.tsc_ghz * 1000.0) : 0.0; // cycles -> us
         std::printf("TEAMPROF myid=%d member=%d steps=%lld tsc_ghz=%.3f "
                     "pass1=%.1fus create_wait=%.1fus pass2=%.1fus "

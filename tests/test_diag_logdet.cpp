@@ -21,9 +21,14 @@ template<class T> std::complex<long double> wide(T x) {
 template<class T> std::complex<long double> reference(const std::vector<T>& d) {
     long double magnitude=0,phase=0;bool zero=false;
     for(auto x:d) {
-        const auto z=wide(x);const auto r=std::hypot(z.real(),z.imag());
-        if(r==0)zero=true;
-        else {magnitude+=std::log(r);phase+=std::atan2(z.imag(),z.real());}
+        const auto z=wide(x);
+        // The magnitude itself can overflow even in long double on arm64.
+        const auto scale=std::max(std::abs(z.real()),std::abs(z.imag()));
+        if(scale==0)zero=true;
+        else {
+            magnitude+=std::log(scale)+std::log(std::hypot(z.real()/scale,z.imag()/scale));
+            phase+=std::atan2(z.imag(),z.real());
+        }
     }
     if(zero)return {-std::numeric_limits<long double>::infinity(),0};
     return {magnitude,std::remainder(phase,2*std::acos(-1.L))};

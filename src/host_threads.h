@@ -16,13 +16,35 @@
 #include <sched.h>
 #endif
 
-// Optional BLAS thread controls (weak: null unless the linked BLAS exports them), used by ScopedBlasThreads below.
+// Optional BLAS thread controls used by ScopedBlasThreads below.
+#if defined(__APPLE__)
+// Mach-O requires even weak imports to resolve at link time. Look up only
+// these optional controls at runtime, keeping all other link checks intact.
+#include <dlfcn.h>
+namespace ddla {
+namespace detail {
+inline const auto openblas_set_num_threads =
+    reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT, "openblas_set_num_threads"));
+inline const auto openblas_get_num_threads =
+    reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "openblas_get_num_threads"));
+inline const auto mkl_set_num_threads =
+    reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT, "mkl_set_num_threads"));
+inline const auto mkl_get_max_threads =
+    reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "mkl_get_max_threads"));
+} // namespace detail
+} // namespace ddla
+using ddla::detail::openblas_set_num_threads;
+using ddla::detail::openblas_get_num_threads;
+using ddla::detail::mkl_set_num_threads;
+using ddla::detail::mkl_get_max_threads;
+#else
 extern "C" {
 void openblas_set_num_threads(int) __attribute__((weak));
 int  openblas_get_num_threads(void) __attribute__((weak));
 void mkl_set_num_threads(int) __attribute__((weak));
 int  mkl_get_max_threads(void) __attribute__((weak));
 }
+#endif
 
 namespace ddla {
 namespace detail {
@@ -55,7 +77,7 @@ int host_thread_budget(MPI_Comm comm, int& node_ranks);
 // does for MKL (mkl_get_max_threads / mkl_set_num_threads around its loop), the count is saved, set to `n`, and restored -- here by
 // the destructor, so an exception cannot leave the BLAS pinned.
 //
-// The entry points are reached through WEAK symbols: they are called only if the BLAS this library is linked with exports them
+// The entry points are optional: they are called only if the BLAS this library is linked with exports them
 // (OpenBLAS: openblas_{get,set}_num_threads; MKL: mkl_get_max_threads / mkl_set_num_threads).  With any other BLAS the object does
 // nothing, and no build option or configure-time probe is needed.  The setting is process-global: make the object once, outside the
 // parallel region, in code no other host thread of the process runs BLAS from at the same time.

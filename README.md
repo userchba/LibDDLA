@@ -1,25 +1,26 @@
 # LibDDLA — Dense Distributed Linear Algebra
 
-LibDDLA 0.0.7 is a library for **dense distributed linear algebra**.
+LibDDLA is a library for **dense distributed linear algebra**.
 Building LibDDLA requires C++17; applications using its public headers need C++11 or newer.
 It provides ScaLAPACK-style APIs with 2D block-cyclic data distribution over an
 MPI process grid. Every build includes the CPU backend (OpenBLAS/vendor
 BLAS). CUDA or HIP can add GPU support to the same library, with backend
 selection per handle at runtime. All functions live in the `ddla` namespace.
 
-Version 0.0.7 is in preparation. It includes source-incompatible API changes;
-rebuild applications and follow the [0.0.7 migration guide](docs/releases/0.0.7.md).
-See the [changelog](CHANGELOG.md) for changes since 0.0.6.
+**Upgrading to 0.0.8?** GPU handles no longer support host-staged MPI.
+Check the [migration guide](docs/releases/0.0.8.md) before rebuilding.
+The [changelog](CHANGELOG.md) lists changes since 0.0.7.
 
 ## Documentation
 
+- [0.0.8 performance report](docs/releases/performance-0.0.8/README.md) compares batched CUDA and HIP eigensolvers and four-DCU distributed operations.
 - [Tuning distributed calculations](docs/performance.md) covers CPU threads, GPU communication, matrix products, solves and eigensolvers.
 - Installation and dependencies ([English](docs/install.md) · [简体中文](docs/install.zh-CN.md)), [runtime backend selection](#runtime-backend-selection), and [communication modes](#communication-modes)
 - [Data model and lifecycle](#data-model-and-lifecycle) and [API overview](#api-overview)
 - Distributed algorithm guide ([English](docs/algorithms/en/README.md) · [简体中文](docs/algorithms/README.md))
 - [Hermitian and tridiagonal eigensolvers](#hermitian-and-tridiagonal-eigensolvers), including partial and generalized problems
 - [Internal workspace interfaces](docs/workspace.md) for library developers
-- [Testing](#testing) and [0.0.7 release checks](docs/releases/0.0.7.md#release-checklist)
+- [Testing](#testing) and [0.0.8 release checks](docs/releases/0.0.8.md#release-checklist)
 
 ## Key facts and caveats
 
@@ -1126,6 +1127,18 @@ mpirun -np 4 build-cuda/tests/test_random_generate
 mpirun -np 4 build-cuda/tests/test_api_grid_ptrtrs --grid 2x2
 ```
 
+The GPU initialization recovery test injects solver and BLAS failures on
+the first and last ranks. After recovery it checks distributed GEMM with
+CCL and local GPU GEMM with MPI. On a verified GPU-aware MPI stack, use
+`--gpu-aware-mpi` to exercise distributed GEMM in MPI mode too. Keep
+the stream fault injector from the CTest environment loaded, for example
+on Linux with a CUDA and CCL build
+
+```bash
+LD_PRELOAD="$PWD/build-cuda/tests/libstream_ownership_trace.so" \
+  mpirun -np 4 build-cuda/tests/test_gpu_init_agreement --gpu-aware-mpi
+```
+
 The files `tests/test_cuda.sh` and `tests/test_hip.sh` are cluster-specific
 Slurm batch scripts.  They load modules, build, and run the test suite on
 particular machines; adapt their module/partition settings to your own cluster.
@@ -1304,6 +1317,21 @@ Panel extraction and redistribution use `pgeadd` followed by row/column
 broadcasts. `pgeadd` accepts independent block sizes, owners, and submatrix
 offsets for N/T/C. Aligned panel copies retain the direct packing path.
 The former public `transport_block` interface has been removed.
+
+### Batched eigenproblems
+
+Use `syevdBatched` (real) or `heevdBatched` (complex) for a batch of
+independent matrices of the same order. For `A X = B X Λ` with positive
+definite `B`, use `sygvdBatched` or `hegvdBatched`. Put the pointer arrays,
+matrices, eigenvalues and per-matrix `infoArray` in the handle's memory
+domain. Check each status before consuming its result.
+
+Each successful solve writes all `n` eigenvalues in ascending order. With
+`jobz='V'`, `nev` limits the number of leading eigenvectors written to `Z`.
+The driver may overwrite `A`. For generalized problems it also factors `B`.
+See the [C++ declarations](include/ddla/ddla.h) for aliasing and leading
+dimensions and the [performance guide](docs/performance.md) for GPU
+route selection with `DDLA_EVD_ALGO`.
 
 ### Partial eigenvector output
 
@@ -1558,10 +1586,10 @@ eigensolver method options and resources are read.
 
 ## Version
 
-**0.0.7 (in preparation)** — defined in `src/version.h`. The shared library
+**0.0.8** was released on 2026-12-21. See `src/version.h`. The shared library
 SONAME tracks the major version. An unchanged major/SONAME does not imply API
 or ABI compatibility for this release; rebuild downstream applications.
-See the [changelog](CHANGELOG.md) and [migration guide](docs/releases/0.0.7.md).
+See the [changelog](CHANGELOG.md) and [migration guide](docs/releases/0.0.8.md).
 
 ## License
 
