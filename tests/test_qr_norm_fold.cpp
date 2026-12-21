@@ -64,32 +64,29 @@ void set_entry(std::vector<rt>& x, int i, rt re, rt im)
     else { (void)im; x[i] = re; }
 }
 
-// ||x||_2 in long double (the exponent range of long double covers the squares of every
-// double / float component, denormals included).
-template <typename rt, bool Cplx>
-long double ref_norm(const std::vector<rt>& x, int n)
-{
-    long double acc = 0.0L;
-    for (int i = 0; i < n; ++i) {
-        const long double re = x[Cplx ? 2 * i : i];
-        acc += re * re;
-        if constexpr (Cplx) {
-            const long double im = x[2 * i + 1];
-            acc += im * im;
-        }
-    }
-    return std::sqrt(acc);
-}
-
+// Scale before squaring: on Apple Silicon long double has the same
+// exponent range as double. Keep the exponent separate until both norms
+// have been formed so a subnormal result cannot round the scaled reference.
 template <typename rt, bool Cplx>
 void check_norm(const std::vector<rt>& x, int n, const char* what)
 {
     rt nn = rt(0), ns = rt(0);
     if (n > 0)
         ddla::detail::qr_norm_pair_serial<rt, Cplx>(x.data(), n, nn, ns);
-    const long double r = ref_norm<rt, Cplx>(x, n);
-    // ns = ||rsafmn x|| = rsafmn * ||x|| (a power of two scaling), when it does not overflow
-    const long double rs = std::ldexp(r, std::is_same<rt, float>::value ? 102 : 969);
+    const int count = Cplx ? 2 * n : n;
+    long double largest = 0;
+    for (int i = 0; i < count; ++i)
+        largest = std::max(largest, std::fabs(static_cast<long double>(x[i])));
+    int exponent = 0;
+    std::frexp(largest, &exponent);
+    long double sum = 0;
+    for (int i = 0; i < count; ++i) {
+        const long double v = std::ldexp(static_cast<long double>(x[i]), -exponent);
+        sum += v * v;
+    }
+    const long double norm = std::sqrt(sum);
+    const long double r = std::ldexp(norm, exponent);
+    const long double rs = std::ldexp(norm, exponent + (std::is_same<rt, float>::value ? 102 : 969));
     const bool ns_ok = rs > static_cast<long double>(std::numeric_limits<rt>::max())
                        || rel_eps<rt>(ns, rs) <= 4.0L;
     // n itself is a subnormal number when ||x|| is: it can only be right to within one denorm_min.

@@ -762,7 +762,7 @@ if(TARGET test_pheevd_cpu_replay)
 endif()
 
 # CPU handle even in dual builds; executable LAPACK interposition needs ELF/dl.
-if(UNIX AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_pstedc_threads.cpp")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_pstedc_threads.cpp")
     add_executable(test_pstedc_threads test_pstedc_threads.cpp)
     target_link_libraries(test_pstedc_threads PRIVATE ddla_lib ${CMAKE_DL_LIBS})
     target_compile_definitions(test_pstedc_threads PRIVATE DDLA_USE_CPU)

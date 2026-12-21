@@ -54,7 +54,7 @@ void* allocate(std::size_t bytes,std::align_val_t alignment,void* caller) {
 #define DDLA_ALLOCATION_CALLER __builtin_extract_return_addr(__builtin_return_address(0))
 void* operator new(std::size_t n) {return allocation_probe::allocate(n,DDLA_ALLOCATION_CALLER);}
 void* operator new[](std::size_t n) {return allocation_probe::allocate(n,DDLA_ALLOCATION_CALLER);}
-extern "C" int posix_memalign(void** p,std::size_t a,std::size_t n) noexcept {
+extern "C" int posix_memalign(void** p,std::size_t a,std::size_t n) noexcept(noexcept(::posix_memalign(p,a,n))) {
     return allocation_probe::allocate_aligned(p,a,n,DDLA_ALLOCATION_CALLER);
 }
 void* operator new(std::size_t n,std::align_val_t a) {return allocation_probe::allocate(n,a,DDLA_ALLOCATION_CALLER);}
