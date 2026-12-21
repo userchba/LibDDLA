@@ -2728,6 +2728,88 @@ void sygvd(const DdlaHandle_t& handle, char jobz, char uplo, int n,
            T* A, int lda, T* B, int ldb, T* w, int* info);
 
 /**
+ * @brief Batched real symmetric eigensolver over pointer arrays (float/double).
+ *
+ * For each i in [0, batchCount), solves A[i] Z[i] = Z[i] diag(W[i]) in the
+ * ascending eigenvalue order. All n eigenvalues are stored in Warray[i][0..n-1].
+ * Only the `uplo` triangle of each Aarray[i] is read; Aarray[i] is destroyed
+ * on exit. When jobz == 'V' and nev > 0, the leading n x nev columns of
+ * Zarray[i] receive orthonormal eigenvectors; Zarray may alias Aarray (with
+ * ldz == lda), and separate Zarray leaves rows [n, ldz) and columns >= nev
+ * untouched. Pointer arrays, matrices, Warray[i] and infoArray live in the
+ * handle's memory domain. On GPU handles, `DDLA_EVD_ALGO` selects the solver
+ * route (`auto` by default, or `1stage`, `2stage`, `loop`); `sygvdBatched`,
+ * `heevdBatched`, and `hegvdBatched` share the same selector.
+ */
+template <typename T>
+void syevdBatched(
+    const DdlaHandle_t& handle,
+    char jobz, char uplo,
+    int n, int nev,
+    T* const Aarray[], int lda,
+    T* const Warray[],
+    T* const Zarray[], int ldz,
+    int* infoArray,
+    int batchCount);
+
+/**
+ * @brief Batched complex Hermitian eigensolver over pointer arrays.
+ *
+ * Same storage, nev, Zarray aliasing, Warray, infoArray and pointer-placement
+ * contract as syevdBatched; Warray[i] holds elements of typename real_type<T>::type.
+ */
+template <typename T>
+void heevdBatched(
+    const DdlaHandle_t& handle,
+    char jobz, char uplo,
+    int n, int nev,
+    T* const Aarray[], int lda,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[], int ldz,
+    int* infoArray,
+    int batchCount);
+
+/**
+ * @brief Batched generalized real symmetric-definite eigensolver:
+ *        A[i] X[i] = B[i] X[i] diag(W[i]) for positive-definite B[i].
+ *
+ * Only the `uplo` triangles of A[i] and B[i] are read. B[i] is overwritten by
+ * its Cholesky factor; if B[i] is not positive definite at leading minor k,
+ * infoArray[i] = n + k and A[i], W[i] (and separate Z[i]) remain unchanged.
+ * All n eigenvalues are written to Warray[i]; when jobz == 'V' and nev > 0,
+ * B-orthonormal eigenvectors for the lowest nev eigenvalues are written to
+ * Zarray[i] (Zarray may alias Aarray when ldz == lda).
+ */
+template <typename T>
+void sygvdBatched(
+    const DdlaHandle_t& handle,
+    char jobz, char uplo,
+    int n, int nev,
+    T* const Aarray[], int lda,
+    T* const Barray[], int ldb,
+    T* const Warray[],
+    T* const Zarray[], int ldz,
+    int* infoArray,
+    int batchCount);
+
+/**
+ * @brief Batched generalized complex Hermitian-definite eigensolver over pointer arrays.
+ *
+ * Complex counterpart of sygvdBatched with real eigenvalue pointers Warray[i].
+ */
+template <typename T>
+void hegvdBatched(
+    const DdlaHandle_t& handle,
+    char jobz, char uplo,
+    int n, int nev,
+    T* const Aarray[], int lda,
+    T* const Barray[], int ldb,
+    typename real_type<T>::type* const Warray[],
+    T* const Zarray[], int ldz,
+    int* infoArray,
+    int batchCount);
+
+/**
  * @brief Distributed type-1 Hermitian/symmetric reduction using a fixed factor.
  *
  * factorB is a caller-owned triangular factor, such as the result of ppotrf.

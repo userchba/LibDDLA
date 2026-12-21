@@ -779,6 +779,10 @@ ddlaStatus_t ddlaSetStream(const DdlaHandle_t& handle, void* stream)
     if (handle->communication_group_depth != 0 ||
         (stream && (stream == handle->stream_data || stream == handle->stream_level)))
         return ddlaStatus_t::DDLA_STATUS_INVALID_VALUE;
+    if (stream) {
+        for (void* st : handle->batched_streams)
+            if (stream == st) return ddlaStatus_t::DDLA_STATUS_INVALID_VALUE;
+    }
 
     GPU_CHECK(gpuSetDevice(handle->local_device));
     // All three queues can reference work submitted with the previous compute
@@ -789,6 +793,8 @@ ddlaStatus_t ddlaSetStream(const DdlaHandle_t& handle, void* stream)
         GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(handle->stream_data)));
     if (handle->stream_level)
         GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(handle->stream_level)));
+    for (void* st : handle->batched_streams)
+        if (st) GPU_CHECK(gpuStreamSynchronize(static_cast<gpuStream_t>(st)));
 
     const auto old = static_cast<gpuStream_t>(handle->stream);
     const auto next = static_cast<gpuStream_t>(stream);

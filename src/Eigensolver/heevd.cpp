@@ -97,6 +97,61 @@ void heevd_workspace_size(const DdlaHandle_t& h, char job, char uplo, int n,
     }
 }
 
+template <class T>
+void heevd_cpu_exec(char job, char uplo, int n, T* a, int lda,
+    typename real_type<T>::type* w, T* work, int lwork,
+    typename real_type<T>::type* rwork, int lrwork, int* iwork, int liwork, int* info)
+{
+    cpu_heevd(job, uplo, n, a, lda, w, work, lwork, rwork, lrwork, iwork, liwork, info);
+}
+
+template <class T>
+void heevd_gpu_exec(void* stream_ptr, void* solver_ptr, char job, char uplo, int n,
+    T* a, int lda, typename real_type<T>::type* w, T* work, int lwork, int* info, T* padding)
+{
+#if DDLA_HAS_GPU
+    auto* const stream = static_cast<gpuStream_t>(stream_ptr);
+    auto* const solver = static_cast<gpusolverHandle_t>(solver_ptr);
+    const std::size_t width = std::size_t(lda - n) * sizeof(T);
+    if (width)
+        GPU_CHECK(gpuMemcpy2DAsync(padding, width, a + n, std::size_t(lda) * sizeof(T),
+            width, n, gpuMemcpyDeviceToDevice, stream));
+    try {
+#if defined(DDLA_USE_CUDA)
+        // CUDA 11.8 standard EVD can read caller workspace before
+        // writing it (scale_max at n>1). Preserve the prior all-n ZHEEVD
+        // initialization for its separately observed SYTRD read at n=65.
+        if (n > 1 || std::is_same_v<T, std::complex<double>>)
+            GPU_CHECK(gpuMemsetAsync(work, 0, std::size_t(lwork) * sizeof(T), stream));
+#endif
+#if defined(DDLA_USE_HIP)
+        if constexpr (!std::is_same_v<T, typename real_type<T>::type>) {
+            using R = typename real_type<T>::type;
+            GPU_CHECK(gpuMemset2DAsync(reinterpret_cast<R*>(a) + 1,
+                (std::size_t(lda) + 1) * sizeof(T), 0, sizeof(R), n, stream));
+        }
+#endif
+        SOLVER_CHECK(gpu_heevd_call(solver,
+            job == 'V' ? GPUSOLVER_EIG_MODE_VECTOR : GPUSOLVER_EIG_MODE_NOVECTOR,
+            uplo == 'U' ? GPUSOLVER_FILL_MODE_UPPER : GPUSOLVER_FILL_MODE_LOWER,
+            n, a, lda, w, work, lwork, info));
+    } catch (...) {
+        if (width) {
+            (void)gpuMemcpy2DAsync(a + n, std::size_t(lda) * sizeof(T), padding, width,
+                width, n, gpuMemcpyDeviceToDevice, stream);
+            (void)gpuStreamSynchronize(stream);
+        }
+        throw;
+    }
+    if (width)
+        GPU_CHECK(gpuMemcpy2DAsync(a + n, std::size_t(lda) * sizeof(T), padding, width,
+            width, n, gpuMemcpyDeviceToDevice, stream));
+#else
+    (void)stream_ptr; (void)solver_ptr; (void)job; (void)uplo; (void)n;
+    (void)a; (void)lda; (void)w; (void)work; (void)lwork; (void)info; (void)padding;
+#endif
+}
+
 template <DdlaBackend B, class T>
 void heevd_run(const DdlaHandle_t& h, char job, char uplo, int n, T* a, int lda,
     typename real_type<T>::type* w, T* work, int lwork,
@@ -111,38 +166,7 @@ void heevd_run(const DdlaHandle_t& h, char job, char uplo, int n, T* a, int lda,
         detail::ScopedBlasThreads threads(h->host_threads);
         cpu_heevd(job, uplo, n, a, lda, w, work, lwork, rwork, lrwork, iwork, liwork, info);
     } else {
-#if DDLA_HAS_GPU
-        const std::size_t width=std::size_t(lda-n)*sizeof(T);
-        if(width)DDLA_CHECK(ddlaMemcpy2D(h,padding,width,a+n,std::size_t(lda)*sizeof(T),width,n));
-        try {
-#if defined(DDLA_USE_CUDA)
-            // CUDA 11.8 standard EVD can read caller workspace before
-            // writing it (scale_max at n>1). Preserve the prior all-n ZHEEVD
-            // initialization for its separately observed SYTRD read at n=65.
-            if (n>1 || std::is_same_v<T, std::complex<double>>)
-                DDLA_CHECK(ddlaMemset(h, work, 0, std::size_t(lwork) * sizeof(T)));
-#endif
-#if defined(DDLA_USE_HIP)
-            if constexpr (!std::is_same_v<T, typename real_type<T>::type>) {
-                using R = typename real_type<T>::type;
-                GPU_CHECK(gpuMemset2DAsync(reinterpret_cast<R*>(a) + 1,
-                    (std::size_t(lda) + 1) * sizeof(T), 0, sizeof(R), n,
-                    static_cast<gpuStream_t>(h->stream)));
-            }
-#endif
-            SOLVER_CHECK(gpu_heevd_call(static_cast<gpusolverHandle_t>(h->solverH),
-                job == 'V' ? GPUSOLVER_EIG_MODE_VECTOR : GPUSOLVER_EIG_MODE_NOVECTOR,
-                uplo == 'U' ? GPUSOLVER_FILL_MODE_UPPER : GPUSOLVER_FILL_MODE_LOWER,
-                n, a, lda, w, work, lwork, info));
-        } catch(...) {
-            if(width) {
-                (void)ddlaMemcpy2D(h,a+n,std::size_t(lda)*sizeof(T),padding,width,width,n);
-                (void)ddlaSynchronize(h);
-            }
-            throw;
-        }
-        if(width)DDLA_CHECK(ddlaMemcpy2D(h,a+n,std::size_t(lda)*sizeof(T),padding,width,width,n));
-#endif
+        heevd_gpu_exec<T>(h->stream, h->solverH, job, uplo, n, a, lda, w, work, lwork, info, padding);
     }
 }
 
@@ -159,7 +183,10 @@ void heevd_allocate(const DdlaHandle_t& h,char job,char uplo,int n,T* a,int lda,
     heevd_run<B,T>(h,job,uplo,n,a,lda,w,work.data(),lwork,
         rwork.data(),lrwork,iwork.data(),liwork,info,padding.data());
 }
-#define SIZE(T) template void heevd_workspace_size<T>(const DdlaHandle_t&, char, char, int, T*, int, typename real_type<T>::type*, int&, int&, int&, std::size_t&)
+#define SIZE(T) \
+    template void heevd_workspace_size<T>(const DdlaHandle_t&, char, char, int, T*, int, typename real_type<T>::type*, int&, int&, int&, std::size_t&); \
+    template void heevd_cpu_exec<T>(char, char, int, T*, int, typename real_type<T>::type*, T*, int, typename real_type<T>::type*, int, int*, int, int*); \
+    template void heevd_gpu_exec<T>(void*, void*, char, char, int, T*, int, typename real_type<T>::type*, T*, int, int*, T*)
 #define RUN(B,T) \
     template void heevd_run<B,T>(const DdlaHandle_t&, char, char, int, T*, int, typename real_type<T>::type*, T*, int, typename real_type<T>::type*, int, int*, int, int*, T*); \
     template void heevd_allocate<B,T>(const DdlaHandle_t&,char,char,int,T*,int,typename real_type<T>::type*,int*)

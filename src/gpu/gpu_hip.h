@@ -38,6 +38,7 @@ using gpuPointerAttributes = hipPointerAttribute_t;
 constexpr auto gpuDevAttrComputeCapabilityMajor = hipDeviceAttributeComputeCapabilityMajor;
 constexpr auto gpuDevAttrComputeCapabilityMinor = hipDeviceAttributeComputeCapabilityMinor;
 constexpr auto gpuDevAttrMaxSharedMemoryPerBlock = hipDeviceAttributeMaxSharedMemoryPerBlock;
+constexpr auto gpuDevAttrMultiProcessorCount = hipDeviceAttributeMultiprocessorCount;
 constexpr auto gpuHostAllocDefault = hipHostMallocDefault;
 
 // ---- BLAS --------------------------------------------------------------------------------------
@@ -158,6 +159,11 @@ template <typename T>
 __device__ __forceinline__ T gpuShflDown32(T v, int off)
 {
     return __shfl_down(v, off, 32);
+}
+template <typename T>
+__device__ __forceinline__ T gpuShflXor32(T v, int mask)
+{
+    return __shfl_xor(v, mask, 32);
 }
 #endif
 

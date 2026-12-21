@@ -41,6 +41,12 @@ public:
     void* stream_data = nullptr;
     // Private LEVEL queue of the eigensolver back-transform (Hb2stAccum), see level_queue().
     void* stream_level = nullptr;
+    static constexpr int kBatchedSolverLanes = 4;
+    void* batched_streams[kBatchedSolverLanes] = {};
+    void* batched_solvers[kBatchedSolverLanes] = {};
+    void* batched_blas[kBatchedSolverLanes] = {};
+    ddlaEvent_t batched_start = nullptr;
+    ddlaEvent_t batched_done[kBatchedSolverLanes] = {};
     // Prepared once with the GPU handle, never created inside borrowed GEMM.
     // Metadata fences retire host reads; ready/reuse fence device panel slots.
     ddlaEvent_t summa_ready[2] = {};
@@ -54,6 +60,7 @@ public:
     // This object is private; the installed handle remains an opaque pointer.
     char major = 'R';
     bool initialized = false;
+    bool batched_lanes_ready = false;
     bool destroyed   = false;
     bool hip_gfx906  = false;  // local kernels only
     bool all_hip_gfx906 = false;  // communicator-wide schedules
@@ -79,6 +86,7 @@ public:
     int host_threads = 1;
 
     void* level_queue();
+    void ensure_batched_solver_lanes();
     int getLocalDevice(MPI_Comm local_comm) const;
     void set_local_device(int dev);
     bool agree_device_binding(MPI_Comm group, bool failed);

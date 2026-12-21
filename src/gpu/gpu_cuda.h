@@ -42,6 +42,7 @@ using gpuPointerAttributes = cudaPointerAttributes;
 constexpr auto gpuDevAttrComputeCapabilityMajor = cudaDevAttrComputeCapabilityMajor;
 constexpr auto gpuDevAttrComputeCapabilityMinor = cudaDevAttrComputeCapabilityMinor;
 constexpr auto gpuDevAttrMaxSharedMemoryPerBlock = cudaDevAttrMaxSharedMemoryPerBlock;
+constexpr auto gpuDevAttrMultiProcessorCount = cudaDevAttrMultiProcessorCount;
 constexpr auto gpuHostAllocDefault = cudaHostAllocDefault;
 
 // ---- BLAS --------------------------------------------------------------------------------------
@@ -173,6 +174,11 @@ template <typename T>
 __device__ __forceinline__ T gpuShflDown32(T v, int off)
 {
     return __shfl_down_sync(0xffffffffu, v, off, 32);
+}
+template <typename T>
+__device__ __forceinline__ T gpuShflXor32(T v, int mask)
+{
+    return __shfl_xor_sync(0xffffffffu, v, mask, 32);
 }
 #endif
 
