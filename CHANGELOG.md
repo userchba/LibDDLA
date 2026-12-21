@@ -29,6 +29,8 @@ includes timings, error measurements and the benchmark driver.
   final eigenvector construction to the requested columns.
 - Distributed GEMM chooses a lower-traffic schedule for long NN products.
   Distributed triangular and QR operations reuse panels and workspace.
+- CPU generalized eigensolvers enforce LAPACK workspace minima when the
+  library reports insufficient space for a single matrix or a batch.
 - HIP local symmetric and Hermitian eigensolvers initialize vendor workspace
   before hipSOLVER calls to avoid faults seen with DTK 25.04 on gfx906.
 - Avoid overflow in block-cyclic index arithmetic. Regression tests reject

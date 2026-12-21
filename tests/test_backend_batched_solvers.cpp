@@ -1,5 +1,6 @@
 #include <ddla/ddla.h>
 #include "backend_api.h"
+#include "Eigensolver/hegvd_cpu_workspace.h"
 #include "ddla_stream.h"
 #include "generalized_eigen_test_common.h"
 #include "host_threads.h"
@@ -23,6 +24,32 @@ using namespace ddla;
 namespace {
 
 int g_rank = 0;
+
+int check_hegvd_workspace()
+{
+    using lapack_impl::hegvd_min_workspace;
+    using lapack_impl::hegvd_work_size;
+    // Model a successful DSYGVD query reporting zero for n=11.
+    const auto real = hegvd_min_workspace(11, true, false);
+    const auto complex_sizes = hegvd_min_workspace(11, true, true);
+    const auto values = hegvd_min_workspace(11, false, true);
+    if (hegvd_work_size(0, real.work) != 309 || real.iwork != 58 ||
+        hegvd_work_size(512, real.work) != 512 ||
+        hegvd_min_workspace(11, false, false).work != 23 ||
+        complex_sizes.work != 143 || complex_sizes.rwork != 298 ||
+        values.work != 12 || values.rwork != 11 || values.iwork != 1 ||
+        hegvd_min_workspace(1, true, false).work != 1) {
+        std::cerr << "FAIL: generalized eigenproblem workspace bounds\n";
+        return 1;
+    }
+    try {
+        (void)hegvd_min_workspace(32768, true, false);
+    } catch (const std::overflow_error&) {
+        return 0;
+    }
+    std::cerr << "FAIL: unrepresentable SYGVD workspace accepted\n";
+    return 1;
+}
 
 template <typename T>
 struct Tr {
@@ -982,7 +1009,7 @@ int main(int argc, char** argv)
     MPI_Init(&argc, &argv);
     MPI_Comm_rank(MPI_COMM_WORLD, &g_rank);
 
-    int failures = 0;
+    int failures = check_hegvd_workspace();
 #if DDLA_HAS_GPU
     ddla::DdlaHandle_t gpu_other = nullptr, cpu_other = nullptr;
     ddla::ddlaInit(gpu_other, ddla::DdlaBackend::GPU);

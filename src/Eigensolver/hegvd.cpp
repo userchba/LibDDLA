@@ -3,6 +3,7 @@
 #include "ddla_connector.h"
 #include "ddla_stream.h"
 #include "helpers.h"
+#include "hegvd_cpu_workspace.h"
 #include "host_threads.h"
 #include "instantiate.h"
 #include "lapack_impl.h"
@@ -152,15 +153,17 @@ void hegvd_cpu_workspace_size(char job, char uplo, int n, int& lwork, int& lrwor
     using R = typename real_type<T>::type;
     lwork = lrwork = liwork = 0;
     if (n <= 0) return;
+    constexpr bool complex_data = !std::is_same_v<T, R>;
+    const auto minimum = hegvd_min_workspace(n, job == 'V' || job == 'v', complex_data);
     T query{};
     R real_query{};
     int int_query = 0, status = 0;
     cpu_hegvd<T>(job, uplo, n, nullptr, std::max(1, n), nullptr, std::max(1, n), nullptr,
         &query, -1, &real_query, -1, &int_query, -1, &status);
     if (status) throw std::runtime_error("hegvd/sygvd: LAPACK workspace query failed");
-    lwork = std::max(1, static_cast<int>(std::real(query)));
-    if constexpr (!std::is_same_v<T, R>) lrwork = std::max(1, static_cast<int>(real_query));
-    liwork = std::max(1, int_query);
+    lwork = hegvd_work_size(std::real(query), minimum.work);
+    if constexpr (complex_data) lrwork = hegvd_work_size(real_query, minimum.rwork);
+    liwork = std::max(minimum.iwork, int_query);
 }
 
 template <class T>
