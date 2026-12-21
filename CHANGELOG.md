@@ -3,7 +3,8 @@
 ## 0.0.8 — in preparation
 
 Changes since `v0.0.7`. Read the [upgrade guide](docs/releases/0.0.8.md)
-before deploying a GPU build.
+before deploying a GPU build. The [performance report](docs/releases/performance-0.0.8/README.md)
+includes timings, error measurements and the benchmark driver.
 
 ### Breaking change
 

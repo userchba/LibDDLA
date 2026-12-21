@@ -247,6 +247,10 @@ For GPU `syevdBatched`, `heevdBatched`, `sygvdBatched`, and `hegvdBatched`,
   `floor(n/4) <= nev <= floor(n/3)` for double (batch 32 through 64) and
   complex double (batch 32 or 64). Other cases use `2stage`.
 
+The [0.0.8 measurements](releases/performance-0.0.8/README.md#batched-eigensolvers)
+show how automatic dispatch performed on gfx906 and V100 for a fixed batch
+of 32 and for partial-vector cases at order 536.
+
 For stage timings on custom GPU routes above n=32, set `DDLA_EVD_PROFILE=1`.
 S1 is the reduction, S2 the two-stage band chase, S3 the tridiagonal solve,
 and S4 the vector back-transform (S4c and S4w on two-stage). Unset the
